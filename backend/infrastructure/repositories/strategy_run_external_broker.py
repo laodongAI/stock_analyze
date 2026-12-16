@@ -94,6 +94,35 @@ class StrategyRunExternalBrokerRepository:
                     "ALTER TABLE strategy_run_external_order_mapping "
                     "ADD COLUMN context_digest TEXT NOT NULL DEFAULT ''"
                 )
+            execute_schema_transaction(db, """
+                CREATE TABLE IF NOT EXISTS strategy_run_external_reconciliation (
+                    source TEXT NOT NULL,
+                    external_account_id TEXT NOT NULL,
+                    trade_date TEXT NOT NULL,
+                    external_deal_id TEXT NOT NULL,
+                    batch_id TEXT NOT NULL,
+                    run_id TEXT,
+                    internal_order_id TEXT,
+                    internal_fill_id TEXT,
+                    status TEXT NOT NULL CHECK(status IN ('matched','unmatched','ambiguous','variance')),
+                    blockers_json TEXT NOT NULL DEFAULT '[]',
+                    comparison_json TEXT NOT NULL,
+                    context_digest TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(source,external_account_id,trade_date,external_deal_id,batch_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_run_external_reconciliation_run
+                  ON strategy_run_external_reconciliation(run_id,batch_id,status);
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_run_external_reconciliation_fill
+                  ON strategy_run_external_reconciliation(run_id,internal_fill_id)
+                  WHERE status='matched' AND internal_fill_id IS NOT NULL;
+                CREATE TRIGGER IF NOT EXISTS strategy_run_external_reconciliation_no_update
+                  BEFORE UPDATE ON strategy_run_external_reconciliation
+                  BEGIN SELECT RAISE(ABORT, 'external reconciliation is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS strategy_run_external_reconciliation_no_delete
+                  BEFORE DELETE ON strategy_run_external_reconciliation
+                  BEGIN SELECT RAISE(ABORT, 'external reconciliation is immutable'); END;
+            """)
 
     @staticmethod
     def _required_text(row: Mapping[str, Any], key: str) -> str:
@@ -255,6 +284,88 @@ class StrategyRunExternalBrokerRepository:
             raw = json.loads(item.pop("raw_payload_json"))
             item["raw_payload"] = raw
             item["mapped"] = bool(item.get("run_id") and item.get("internal_order_id"))
+            result.append(item)
+        return result
+
+
+    def persist_reconciliations(
+        self, *, results: Sequence[Mapping[str, Any]],
+    ) -> dict[str, int]:
+        inserted = replayed = 0
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for result in results:
+                    source = self._required_text(result, "source")
+                    account = self._required_text(result, "external_account_id")
+                    trade_date = self._required_text(result, "trade_date")
+                    deal = self._required_text(result, "external_deal_id")
+                    batch = self._required_text(result, "batch_id")
+                    status = self._required_text(result, "status")
+                    if status not in {"matched", "unmatched", "ambiguous", "variance"}:
+                        raise StrategyRunExternalBrokerError("invalid reconciliation status")
+                    payload = json.dumps(
+                        dict(result), ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False,
+                    )
+                    key = (source, account, trade_date, deal, batch)
+                    existing = db.execute(
+                        """SELECT run_id,internal_order_id,internal_fill_id,status,
+                                  blockers_json,comparison_json,context_digest
+                           FROM strategy_run_external_reconciliation
+                           WHERE source=? AND external_account_id=? AND trade_date=?
+                             AND external_deal_id=? AND batch_id=?""", key,
+                    ).fetchone()
+                    values = (
+                        result.get("run_id"), result.get("internal_order_id"),
+                        result.get("internal_fill_id"), status,
+                        json.dumps(result.get("blockers") or [], ensure_ascii=False),
+                        payload, str(result.get("context_digest") or ""),
+                    )
+                    if existing is not None:
+                        if tuple(existing) != values:
+                            raise StrategyRunExternalBrokerError(
+                                "reconciliation identity already exists with different result"
+                            )
+                        replayed += 1
+                        continue
+                    db.execute(
+                        """INSERT INTO strategy_run_external_reconciliation
+                           (source,external_account_id,trade_date,external_deal_id,batch_id,
+                            run_id,internal_order_id,internal_fill_id,status,blockers_json,
+                            comparison_json,context_digest)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (*key, *values),
+                    )
+                    inserted += 1
+                db.commit()
+            except Exception:
+                if db.in_transaction:
+                    db.rollback()
+                raise
+        return {"inserted": inserted, "replayed": replayed}
+
+    def list_reconciliations(
+        self, *, run_id: str | None = None, batch_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses, params = [], []
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        if batch_id is not None:
+            clauses.append("batch_id=?")
+            params.append(batch_id)
+        query = "SELECT * FROM strategy_run_external_reconciliation"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at,external_deal_id"
+        with closing(self._connect()) as db:
+            rows = db.execute(query, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["blockers"] = json.loads(item.pop("blockers_json"))
+            item["comparison"] = json.loads(item.pop("comparison_json"))
             result.append(item)
         return result
 
