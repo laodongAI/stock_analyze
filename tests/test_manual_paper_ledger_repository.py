@@ -1,3 +1,4 @@
+import multiprocessing
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -875,3 +876,89 @@ def test_manual_cancel_and_partial_fill_race_is_serialized_across_connections(tm
         assert order_state[1] == 0
         assert position is None
         assert cash[0] == pytest.approx(100_000)
+
+
+def _manual_cancel_or_fill_process(db_path, order_id, action, barrier, queue, bar_at):
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    worker = ManualPaperLedgerRepository(connection_factory=connect)
+    try:
+        barrier.wait(timeout=15)
+        if action == "cancel":
+            result = worker.cancel_order(order_id)
+        else:
+            result = worker.apply_manual_order_fill(
+                order_id=order_id,
+                bar_at=bar_at,
+                fill_calculator=lambda current, position: _buy_fill_plan(
+                    current, position, max_quantity=50, price=99, fee=1,
+                ),
+            )
+        queue.put((action, "ok", result))
+    except Exception as exc:
+        queue.put((action, "error", type(exc).__name__, str(exc)))
+
+
+def test_manual_cancel_partial_fill_race_is_serialized_across_processes(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "cancel-fill-process-race", stop_price=95,
+    )
+    db_path = str(tmp_path / "manual-paper-restart.sqlite")
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_manual_cancel_or_fill_process,
+            args=(db_path, order["order_id"], action, barrier, queue, now.isoformat()),
+        )
+        for action in ("cancel", "fill")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert worker.exitcode == 0
+
+    outcomes = [queue.get(timeout=5) for _ in workers]
+    check = sqlite3.connect(db_path)
+    order_state = check.execute(
+        "SELECT status,filled_quantity,reserved_cash,reserved_quantity "
+        "FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    account_state = check.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    position = check.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    fill_total, fill_count = check.execute(
+        "SELECT COALESCE(SUM(f.quantity),0),COUNT(*) FROM fusion_manual_fill f "
+        "WHERE f.order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert order_state[0] == "cancelled"
+    assert order_state[2:] == (0.0, 0)
+    assert account_state[1] == pytest.approx(0)
+    assert fill_total == order_state[1]
+    assert fill_count in (0, 1)
+    assert any(item[0] == "cancel" and item[1] == "ok" for item in outcomes)
+    if fill_total:
+        assert fill_total == 50
+        assert position[0] == 50
+        assert account_state[0] == pytest.approx(100_000 - 50 * 99 - 1)
+    else:
+        assert position is None
+        assert account_state[0] == pytest.approx(100_000)
+    check.close()
