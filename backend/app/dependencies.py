@@ -978,12 +978,13 @@ def get_fusion_paper_entry_decision_service():
 
 
 def get_fusion_paper_execution_service():
-    """Compose fusion-paper Application commands over the V1 ledger gateway."""
+    """Compose fusion-paper Application commands over the V1 ledger repository."""
     from application.services.fusion_paper_execution import FusionPaperExecutionService
     from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
-    from stock_analysis import fusion_live
 
-    return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fusion_live))
+    return FusionPaperExecutionService(
+        LegacyFusionPaperExecutionGateway(get_fusion_paper_ledger_repository())
+    )
 
 
 def get_manual_paper_ledger_repository():
