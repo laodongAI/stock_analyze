@@ -402,3 +402,22 @@ The latest source update at
 `49723145095` and Windows compatibility run `49723145106`. All three jobs
 again concluded as failure with empty step lists. This repeats the runner/log
 diagnostic blocker; no pytest or frontend execution result is available.
+
+
+### Latest validation attempt after stable run-level context split
+
+The V1 run context now has a stable digest independent of individual orders;
+each broker mapping also carries a separate order-context digest. This allows
+one run-level review report to link a batch containing multiple internal
+orders, while preserving per-order code/side/quantity/fill-state attestation.
+The resolver also supports runs with no orders, and historical strategy
+versions remain resolvable if later disabled. V1 selection run/item/change
+snapshots now have database-level UPDATE/DELETE guards.
+
+Latest source commit:
+`18df69200453f6c705a74cecd26e334348e0c42e`.
+Its CI run `49723359717` and Windows compatibility run `49723359690`
+again concluded failure; Ubuntu backend, Ubuntu frontend and Windows backend
+jobs all returned empty step lists. No pytest/typecheck/build execution or
+diagnostic logs were available. The current code therefore remains
+source-reviewed but not regression-accepted.
