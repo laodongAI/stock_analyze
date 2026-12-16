@@ -49,7 +49,18 @@ def create_v1_store_services(
 
 
 
-def get_shared_strategy_regression_service():
+
+
+def get_strategy_run_external_broker_repository():
+    """Compose append-only external broker evidence on the active V1 run-ledger database."""
+    from infrastructure.repositories.strategy_run_external_broker import (
+        StrategyRunExternalBrokerRepository,
+    )
+    from stock_analysis import store
+
+    return StrategyRunExternalBrokerRepository(connection_factory=store.connect)
+
+\ndef get_shared_strategy_regression_service():
     """Compose the V1-compatible shared-runtime regression use case."""
     from application.services.shared_strategy_regression import SharedStrategyRegressionService
     from infrastructure.legacy.strategy_regression_gateway import LegacySharedStrategyRegressionGateway
