@@ -119,6 +119,9 @@ class StrategyRunExternalBrokerRepository:
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_run_external_reconciliation_fill
                   ON strategy_run_external_reconciliation(run_id,internal_fill_id)
                   WHERE status='matched' AND internal_fill_id IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_run_external_reconciliation_deal
+                  ON strategy_run_external_reconciliation(source,external_account_id,trade_date,external_deal_id)
+                  WHERE status='matched';
                 CREATE TRIGGER IF NOT EXISTS strategy_run_external_reconciliation_no_update
                   BEFORE UPDATE ON strategy_run_external_reconciliation
                   BEGIN SELECT RAISE(ABORT, 'external reconciliation is immutable'); END;
