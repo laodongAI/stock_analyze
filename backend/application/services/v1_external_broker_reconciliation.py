@@ -143,7 +143,11 @@ class V1ExternalBrokerReconciliationService:
                     or actual_context_digest != result["context_digest"]
                     or order_context_digest != actual_order_digest
                     or str(context_run.get("run_id") or "") != run_key
-                    or str(context_order.get("order_id") or "") != str(external.get("internal_order_id") or "")):
+                    or str(context_order.get("order_id") or "") != str(external.get("internal_order_id") or "")
+                    or str(context_order.get("code") or "") != str(external.get("internal_symbol") or "")
+                    or str(context_order.get("side") or "").upper() != str(external.get("internal_side") or "").upper()
+                    or int(context_order.get("quantity") or 0) != int(external.get("internal_order_quantity") or 0)
+                    or int(context_order.get("filled_quantity") or 0) > int(external.get("internal_filled_quantity") or 0)):
                 result["blockers"].append("PINNED_RUN_CONTEXT_DIGEST_OR_IDENTITY_MISMATCH")
                 result["status"] = "variance"
                 results.append(result)
