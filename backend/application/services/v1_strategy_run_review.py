@@ -33,6 +33,12 @@ class V1StrategyRunReviewService:
         resolved_context = self._contexts.resolve(run_id=run_id, internal_order_id=order_id)
         if dict(resolved_context) != dict(run_context):
             raise ValueError("review context no longer matches the persisted V1 run lineage")
+        # Review artifacts are run-scoped, not tied to whichever order happened
+        # to be used to revalidate the run context.
+        review_context = {
+            key: value for key, value in dict(run_context).items()
+            if key not in {"internal_order", "order_context_digest"}
+        }
         available = self._fills(run_id)
         available_ids = {str(item.get("fill_id")) for item in available}
         selected_ids = sorted(available_ids if source_fill_ids is None
@@ -67,7 +73,7 @@ class V1StrategyRunReviewService:
             "report_contract": "v1-run-review/1",
         }
         return self._reviews.create_report(
-            run_context=run_context, report=payload,
+            run_context=review_context, report=payload,
             source_fill_ids=selected_ids,
             reconciliation_batch_id=reconciliation_batch_id,
         )
