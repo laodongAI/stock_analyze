@@ -1062,3 +1062,16 @@ __all__ = [
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
 ]
+
+def get_postgres_pool_dependency(request):
+    """Resolve the lifespan-owned PostgreSQL pool for injected adapters."""
+    from app.postgres import get_postgres_pool
+
+    return get_postgres_pool(request)
+
+
+def get_postgres_unit_of_work_dependency(request):
+    """Create one PostgreSQL transaction scope from the application pool."""
+    from app.postgres import get_postgres_unit_of_work
+
+    return get_postgres_unit_of_work(request)
