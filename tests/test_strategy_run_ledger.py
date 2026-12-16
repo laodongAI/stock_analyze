@@ -44,6 +44,28 @@ def test_events_are_scoped_to_run_and_deduplicated(memory_store):
     assert ledger.list_events("run-b")[0]["payload"]["reason"] == "other"
 
 
+def test_v1_run_ledger_fill_rows_are_append_only(memory_store):
+    ledger.initialize_account("run-a", 100_000, 8)
+    memory_store.execute(
+        """INSERT INTO strategy_run_ledger_fill
+           (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        ("run-a", "fill-immutable", "order-1", "110001", "BUY",
+         "2026-12-16T09:35:00", 100, 10, 1, "2026-12-16T09:35:00", "{}"),
+    )
+    memory_store.commit()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        memory_store.execute(
+            "UPDATE strategy_run_ledger_fill SET price=101 WHERE run_id='run-a' AND fill_id='fill-immutable'"
+        )
+    memory_store.rollback()
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        memory_store.execute(
+            "DELETE FROM strategy_run_ledger_fill WHERE run_id='run-a' AND fill_id='fill-immutable'"
+        )
+    memory_store.rollback()
+
+
 def test_buy_risk_preflight_fails_closed_on_limits_and_stale_quotes():
     # 根因修复（测试数据边界问题）：原 fixture current_exposure=40_000 +
     # proposed_notional=20_000 = 权益的恰好 60%，而实现按“超过上限”用严格大于
