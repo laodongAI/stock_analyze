@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
+from typing import Any
 
 
 def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
