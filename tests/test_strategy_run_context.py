@@ -89,6 +89,25 @@ def test_resolves_full_four_part_run_context_and_stable_digest():
     assert len(first["context_digest"]) == 64
 
 
+def test_run_context_digest_is_stable_across_orders_but_order_attestations_differ():
+    resolver, run, versions, selection, first_order = _fixture()
+    first = resolver.resolve(run_id="run-1", internal_order_id="order-1")
+    second_order = {
+        "run_id": "run-1", "order_id": "order-2", "code": "110001",
+        "side": "SELL", "quantity": 50, "filled": 10,
+        "status": "partial", "signal_at": "2026-12-16T10:00:00",
+    }
+    second_resolver = StrategyRunContextResolver(
+        run_reader=lambda run_id: run,
+        strategy_reader=lambda strategy_id, version: versions.get(strategy_id),
+        selection_reader=lambda selection_run_id: selection,
+        order_reader=lambda run_id, order_id: second_order if order_id == "order-2" else first_order,
+    )
+    second = second_resolver.resolve(run_id="run-1", internal_order_id="order-2")
+    assert first["context_digest"] == second["context_digest"]
+    assert first["order_context_digest"] != second["order_context_digest"]
+
+
 @pytest.mark.parametrize("mutation,match", [
     ("wrong_combo_kind", "combination version"),
     ("wrong_buy_kind", "buy strategy version"),
