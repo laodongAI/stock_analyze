@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Callable, Mapping
 
 
@@ -123,16 +124,22 @@ class StrategyRunContextResolver:
             if not isinstance(item, Mapping) or item.get("selected") not in (1, True, "1"):
                 continue
             code = str(item.get("code") or "").strip()
-            if not code:
-                raise StrategyRunContextError("selection snapshot contains an empty selected code")
+            if len(code) != 6 or not code.isdigit():
+                raise StrategyRunContextError("selection snapshot contains an invalid six-digit bond code")
+            rank = _as_int(item.get("rank_order"), "selection item rank")
+            score = item.get("score")
+            if score is not None and not math.isfinite(float(score)):
+                raise StrategyRunContextError("selection snapshot contains a non-finite score")
             normalized_items.append({
                 "code": code,
-                "rank": _as_int(item.get("rank_order"), "selection item rank"),
-                "score": item.get("score"),
+                "rank": rank,
+                "score": float(score) if score is not None else None,
                 "reason": item.get("reason"),
             })
         if len(normalized_items) != 10 or len({item["code"] for item in normalized_items}) != 10:
             raise StrategyRunContextError("pinned selection snapshot must contain exactly ten unique selected codes")
+        if sorted(item["rank"] for item in normalized_items) != list(range(1, 11)):
+            raise StrategyRunContextError("pinned selection snapshot ranks must be exactly 1 through 10")
         normalized_items.sort(key=lambda item: (item["rank"], item["code"]))
 
         order = self._order_reader(run_key, order_key)
