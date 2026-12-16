@@ -111,11 +111,12 @@ class V1ExternalBrokerReconciliationService:
                 separators=(",", ":"), allow_nan=False,
             )
             actual_context_digest = hashlib.sha256(canonical_context.encode("utf-8")).hexdigest()
-            context_run = context.get("run") if isinstance(context, Mapping) else {}
-            context_order = context.get("internal_order") if isinstance(context, Mapping) else {}
-            if (actual_context_digest != result["context_digest"]
-                    or str((context_run or {}).get("run_id") or "") != run_key
-                    or str((context_order or {}).get("order_id") or "") != str(external.get("internal_order_id") or "")):
+            context_run = context.get("run") if isinstance(context, Mapping) else None
+            context_order = context.get("internal_order") if isinstance(context, Mapping) else None
+            if (not isinstance(context_run, Mapping) or not isinstance(context_order, Mapping)
+                    or actual_context_digest != result["context_digest"]
+                    or str(context_run.get("run_id") or "") != run_key
+                    or str(context_order.get("order_id") or "") != str(external.get("internal_order_id") or "")):
                 result["blockers"].append("PINNED_RUN_CONTEXT_DIGEST_OR_IDENTITY_MISMATCH")
                 result["status"] = "variance"
                 results.append(result)
