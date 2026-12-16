@@ -594,10 +594,14 @@ def test_multiprocess_duplicate_buy_sell_fills_replay_and_recover_after_restart(
         assert len({item[2] for item in outcomes}) == 1
 
     race_duplicate("BUY", buy["order_id"], buy_bar)
+    repo.apply_paper_fill(
+        buy["order_id"], (signal + timedelta(minutes=2)).isoformat(),
+        100, 10, fee=1, volume_metadata=_VOLUME, bar_volume=100,
+    )
     buy_trace = repo.get_paper_order_trace(buy["order_id"])
-    assert buy_trace["order"]["filled_quantity"] == 10
-    assert len(buy_trace["fills"]) == 1
-    assert len([e for e in buy_trace["lifecycle_events"] if e["event_type"] == "partial_fill"]) == 1
+    assert buy_trace["order"]["filled_quantity"] == 20
+    assert len(buy_trace["fills"]) == 2
+    assert len([e for e in buy_trace["lifecycle_events"] if e["event_type"] == "partial_fill"]) == 2
 
     sell = repo.enqueue_paper_exit_order(
         buy_trace["position"]["position_id"],
@@ -624,8 +628,8 @@ def test_multiprocess_duplicate_buy_sell_fills_replay_and_recover_after_restart(
     assert trace["order"]["filled_quantity"] == 10
     assert trace["order"]["status"] == "pending"
     assert len(trace["fills"]) == 1
-    assert trace["position"]["quantity"] == 0
-    assert trace["position"]["status"] == "closed"
+    assert trace["position"]["quantity"] == 10
+    assert trace["position"]["status"] == "open"
     assert trace["position"]["exit_quantity"] == 10
     assert trace["position"]["realized_pnl"] == pytest.approx(48.5)
     assert [event["event_type"] for event in trace["lifecycle_events"]] == [
