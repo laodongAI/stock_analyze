@@ -39,6 +39,7 @@ The older `archive/*`, `feat/*`, `feature/*` and `fix/*` branches are retained. 
 - Added a lifecycle-managed `psycopg_pool` adapter with health checks and an optional `postgres` project extra.
 - Added a versioned migration runner with checksum drift detection, advisory locking and per-migration transactions.
 - Added initial business schemas: `market`, `bonds`, `strategy`, `trading`, `backtest`, `audit`.
+- Added a standalone migration CLI: `python -m infrastructure.persistence.postgres.migration_runner` (requires `SA_POSTGRES_DSN` or `--dsn` and the optional postgres extra).
 - Added migration-control tables for batches, source-to-target row identity/checksums, exceptions and restart checkpoints.
 
 These are migration foundations, not a completed database cutover. No production domain tables have been generated yet because source schema and key semantics must come from the real SQLite files.
