@@ -343,6 +343,33 @@ class StrategyRunExternalBrokerRepository:
                         separators=(",", ":"), allow_nan=False,
                     )
                     key = (source, account, trade_date, deal, batch)
+                    evidence = db.execute(
+                        """SELECT f.external_order_id,m.run_id,m.internal_order_id,m.context_digest
+                           FROM strategy_run_external_fill_evidence f
+                           LEFT JOIN strategy_run_external_order_mapping m
+                             ON m.source=f.source
+                            AND m.external_account_id=f.external_account_id
+                            AND m.external_order_id=f.external_order_id
+                           WHERE f.source=? AND f.external_account_id=?
+                             AND f.trade_date=? AND f.external_deal_id=?""",
+                        (source, account, trade_date, deal),
+                    ).fetchone()
+                    if evidence is None:
+                        raise StrategyRunExternalBrokerError("reconciliation references missing external deal evidence")
+                    if (str(result.get("run_id") or "") != str(evidence["run_id"] or "")
+                            or str(result.get("internal_order_id") or "") != str(evidence["internal_order_id"] or "")
+                            or str(result.get("context_digest") or "") != str(evidence["context_digest"] or "")):
+                        raise StrategyRunExternalBrokerError("reconciliation lineage does not match immutable broker mapping")
+                    if status == "matched":
+                        if not result.get("internal_fill_id") or not result.get("run_id") or not result.get("internal_order_id"):
+                            raise StrategyRunExternalBrokerError("matched reconciliation requires run/order/fill identity")
+                        internal_fill = db.execute(
+                            """SELECT order_id FROM strategy_run_ledger_fill
+                               WHERE run_id=? AND fill_id=?""",
+                            (result["run_id"], result["internal_fill_id"]),
+                        ).fetchone()
+                        if internal_fill is None or str(internal_fill[0]) != str(result["internal_order_id"]):
+                            raise StrategyRunExternalBrokerError("matched internal fill does not belong to mapped V1 order")
                     existing = db.execute(
                         """SELECT run_id,internal_order_id,internal_fill_id,status,
                                   blockers_json,comparison_json,context_digest
