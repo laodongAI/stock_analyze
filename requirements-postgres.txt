@@ -1,0 +1,2 @@
+# Optional PostgreSQL runtime driver. Install only when configuring the PostgreSQL migration target.
+psycopg[binary,pool]>=3.2,<4
