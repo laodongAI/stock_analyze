@@ -56,7 +56,7 @@ class StrategyRunContextResolver:
         if not run_key:
             raise StrategyRunContextError("run_id is required")
         run = self._run_reader(run_key)
-        if not run or str(run.get("run_id") or "") != run_key:
+        if not isinstance(run, Mapping) or str(run.get("run_id") or "") != run_key:
             raise StrategyRunContextError("V1 strategy run does not exist")
         combination_id = str(run.get("combination_id") or "").strip()
         try:
@@ -68,11 +68,16 @@ class StrategyRunContextResolver:
             raise StrategyRunContextError("V1 run is missing pinned combination or selection snapshot")
 
         combination = self._strategy_reader(combination_id, combination_version)
-        if (not combination or combination.get("kind") != "combination"
+        if (not isinstance(combination, Mapping) or combination.get("kind") != "combination"
                 or _as_int(combination.get("version"), "combination version") != combination_version
                 or str(combination.get("strategy_id") or "") != combination_id):
             raise StrategyRunContextError("pinned V1 combination version is missing or inconsistent")
-        definition = (combination.get("snapshot") or {}).get("definition") or {}
+        snapshot = combination.get("snapshot")
+        if not isinstance(snapshot, Mapping):
+            raise StrategyRunContextError("pinned V1 combination snapshot is malformed")
+        definition = snapshot.get("definition")
+        if not isinstance(definition, Mapping):
+            raise StrategyRunContextError("pinned V1 combination definition is malformed")
         refs = definition.get("refs")
         if not isinstance(refs, Mapping) or set(refs) != set(_REQUIRED_KINDS):
             raise StrategyRunContextError("combination must pin exactly selection/buy/sell/risk refs")
@@ -90,7 +95,7 @@ class StrategyRunContextResolver:
             if not strategy_id or version < 1:
                 raise StrategyRunContextError(f"{kind} strategy reference is incomplete")
             asset = self._strategy_reader(strategy_id, version)
-            if (not asset or asset.get("kind") != kind
+            if (not isinstance(asset, Mapping) or asset.get("kind") != kind
                     or str(asset.get("strategy_id") or "") != strategy_id
                     or _as_int(asset.get("version"), f"{kind} strategy version") != version
                     or asset.get("lifecycle") == "disabled"):
@@ -103,7 +108,7 @@ class StrategyRunContextResolver:
                 raise StrategyRunContextError(f"{kind} strategy version has no immutable digest")
 
         selection = self._selection_reader(selection_run_id)
-        if not selection or not isinstance(selection.get("header"), Mapping):
+        if not isinstance(selection, Mapping) or not isinstance(selection.get("header"), Mapping):
             raise StrategyRunContextError("pinned V1 selection snapshot is missing")
         header = selection["header"]
         expected_selection = resolved_refs["selection"]
