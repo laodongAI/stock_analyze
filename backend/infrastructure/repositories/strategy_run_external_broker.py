@@ -178,14 +178,18 @@ class StrategyRunExternalBrokerRepository:
                     raise StrategyRunExternalBrokerError("run_context is missing run/order identity")
                 try:
                     context_quantity = int(run_context_order.get("quantity") or 0)
+                    context_filled = int(run_context_order.get("filled_quantity") or 0)
                 except (TypeError, ValueError, OverflowError) as exc:
                     db.rollback()
-                    raise StrategyRunExternalBrokerError("run_context order quantity is invalid") from exc
+                    raise StrategyRunExternalBrokerError("run_context order quantity/fill is invalid") from exc
                 if (str(run_context_run.get("run_id") or "") != run_id
                         or str(run_context_order.get("order_id") or "") != internal_order
                         or str(run_context_order.get("code") or "") != str(order["code"])
                         or str(run_context_order.get("side") or "").upper() != str(order["side"]).upper()
-                        or context_quantity != int(order["quantity"])):
+                        or context_quantity != int(order["quantity"])
+                        or context_filled != int(order["filled"])
+                        or str(run_context_order.get("status") or "") != str(order["status"])
+                        or str(run_context_order.get("signal_at") or "") != str(order["signal_at"])):
                     db.rollback()
                     raise StrategyRunExternalBrokerError(
                         "run context no longer matches the persisted internal order"
