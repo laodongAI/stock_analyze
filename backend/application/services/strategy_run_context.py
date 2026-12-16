@@ -133,12 +133,16 @@ class StrategyRunContextResolver:
                 raise StrategyRunContextError("selection snapshot contains an invalid six-digit bond code")
             rank = _as_int(item.get("rank_order"), "selection item rank")
             score = item.get("score")
-            if score is not None and not math.isfinite(float(score)):
+            try:
+                score_value = float(score) if score is not None else None
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise StrategyRunContextError("selection snapshot score is invalid") from exc
+            if score_value is not None and not math.isfinite(score_value):
                 raise StrategyRunContextError("selection snapshot contains a non-finite score")
             normalized_items.append({
                 "code": code,
                 "rank": rank,
-                "score": float(score) if score is not None else None,
+                "score": score_value,
                 "reason": item.get("reason"),
             })
         if len(normalized_items) != 10 or len({item["code"] for item in normalized_items}) != 10:
