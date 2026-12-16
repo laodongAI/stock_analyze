@@ -148,13 +148,22 @@ class StrategyRunExternalBrokerRepository:
             context_payload = dict(context)
             digest_payload = dict(context_payload)
             digest_payload.pop("context_digest", None)
+            digest_payload.pop("internal_order", None)
+            order_context_digest = self._required_text(context, "order_context_digest")
+            digest_payload.pop("order_context_digest", None)
             canonical = json.dumps(
                 digest_payload, ensure_ascii=False, sort_keys=True,
                 separators=(",", ":"), allow_nan=False,
             )
             actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-            if context_digest != actual_digest:
-                raise StrategyRunExternalBrokerError("run_context digest does not match its canonical content")
+            order_context = context_payload.get("internal_order")
+            order_canonical = json.dumps(
+                {"context_digest": context_digest, "internal_order": order_context},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_order_digest = hashlib.sha256(order_canonical.encode("utf-8")).hexdigest()
+            if context_digest != actual_digest or order_context_digest != actual_order_digest:
+                raise StrategyRunExternalBrokerError("run/order context digest does not match canonical content")
             context_json = json.dumps(
                 context_payload, ensure_ascii=False, sort_keys=True,
                 separators=(",", ":"), allow_nan=False,
