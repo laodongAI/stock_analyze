@@ -4,7 +4,21 @@ import pandas as pd
 import pytest
 
 from server.routers import quotes
-from stock_analysis import bonds
+from application.services.bond_sr_query import BondSupportResistanceQueryService
+
+
+
+class _QueryCache:
+    def __init__(self, trading):
+        self.trading = trading
+        self.seen = {}
+
+    def is_trading_time(self):
+        return self.trading
+
+    def get_or_build(self, key, ttl, loader):
+        self.seen.update(key=key, seconds=ttl)
+        return loader()
 
 
 @pytest.mark.parametrize(("trading", "expected_ttl"), [(True, 10), (False, 600)])
@@ -16,19 +30,15 @@ def test_bond_sr_returns_only_ohlc_and_uses_market_ttl(monkeypatch, trading, exp
         "high": [10.8, 11.8],
         "volume": [100.0, 120.0],
     })
-    monkeypatch.setattr(bonds, "fetch_bond_kline_tail", lambda *args, **kwargs: df)
-    monkeypatch.setattr(quotes.store, "is_trading_time", lambda *args, **kwargs: trading)
-    seen = {}
-
-    def fake_ttl(key, seconds, fn):
-        seen["key"] = key
-        seen["seconds"] = seconds
-        return fn()
-
-    monkeypatch.setattr(quotes.store, "ttl", fake_ttl)
+    cache = _QueryCache(trading)
+    service = BondSupportResistanceQueryService(
+        fetch_bond_tail=lambda _code, _period: df,
+        quote_cache=cache, supported_periods=("5", "15"),
+    )
+    monkeypatch.setattr(quotes, "get_bond_sr_query_service", lambda: service)
     result = quotes.bond_sr("123456", "15")
 
-    assert seen == {"key": "bond_sr_ohlc_123456_15", "seconds": expected_ttl}
+    assert cache.seen == {"key": "bond_sr_ohlc_123456_15", "seconds": expected_ttl}
     assert result == {
         "code": "123456",
         "period": "15",
@@ -38,9 +48,11 @@ def test_bond_sr_returns_only_ohlc_and_uses_market_ttl(monkeypatch, trading, exp
 
 
 def test_bond_sr_empty_history_returns_empty_ohlc(monkeypatch):
-    monkeypatch.setattr(bonds, "fetch_bond_kline_tail", lambda *args, **kwargs: pd.DataFrame())
-    monkeypatch.setattr(quotes.store, "is_trading_time", lambda *args, **kwargs: False)
-    monkeypatch.setattr(quotes.store, "ttl", lambda key, seconds, fn: fn())
+    service = BondSupportResistanceQueryService(
+        fetch_bond_tail=lambda _code, _period: pd.DataFrame(),
+        quote_cache=_QueryCache(False), supported_periods=("daily",),
+    )
+    monkeypatch.setattr(quotes, "get_bond_sr_query_service", lambda: service)
 
     assert quotes.bond_sr("123456", "daily") == {
         "code": "123456", "period": "daily", "ohlc": [],
