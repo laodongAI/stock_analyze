@@ -25,7 +25,12 @@ def normalize_ohlc(frame: pd.DataFrame, time_col: str) -> pd.DataFrame:
     frame[time_col] = pd.to_datetime(frame[time_col])
     for column in ("open", "close", "high", "low", "volume"):
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    return frame.dropna().sort_values(time_col).reset_index(drop=True)
+    return (
+        frame.dropna()
+        .sort_values(time_col, kind="mergesort")
+        .drop_duplicates(subset=[time_col], keep="last")
+        .reset_index(drop=True)
+    )
 
 
 __all__ = ["normalize_ohlc"]
