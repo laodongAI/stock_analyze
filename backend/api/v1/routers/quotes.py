@@ -546,17 +546,31 @@ def bond_detail(code: str, period: str = "15"):
         return err("转债详情K线查询失败，详情见服务端日志", 500)
 
 @bp.get("/api/bond/{code}/profile-history")
-def bond_profile_history(code: str, limit: int = Query(default=100, ge=1, le=500)):
-    """读取单债已持久化档案历史；只读本地版本，不触发外部行情同步。"""
+def bond_profile_history(code: str, as_of_date: str = Query(default="")):
+    """档案实际观测版本与历史时点查询；无证据时不回退当前值。"""
     ve = code_error(code)
     if ve:
         return err(ve)
     try:
-        history = get_bond_profile_query_service().history(code, limit)
-        return {"code": code, "history": history, "count": len(history)}
-    except Exception:
-        log.exception("转债档案历史查询失败 code=%s", code)
-        return err("转债档案历史查询失败，详情见服务端日志", 500)
+        if as_of_date:
+            return {"ok": True, "profile": get_bond_profile_query_service().as_of(code, as_of_date)}
+        return {"ok": True, "history": get_bond_profile_query_service().history(code)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/bond/{code}/events")
+def bond_profile_events(code: str, as_of_date: str = Query(default="")):
+    """强赎/赎回公告历史；只返回指定日期前已观测到的版本。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    try:
+        if not as_of_date:
+            return err("请提供 as_of_date（YYYY-MM-DD）")
+        return {"ok": True, "events": get_bond_profile_query_service().events_as_of(code, as_of_date)}
+    except ValueError as exc:
+        return err(str(exc))
 
 
 @bp.get("/api/opening")
