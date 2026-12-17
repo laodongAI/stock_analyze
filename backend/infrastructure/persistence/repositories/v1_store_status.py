@@ -50,7 +50,7 @@ class SQLiteV1StoreStatusRepository:
             ),
             "daily_bars": count("SELECT COUNT(*) FROM daily_bar"),
             "minute_bars": count("SELECT COUNT(*) FROM minute_bar"),
-            "db_mb": round(os.path.getsize(self.database_path) / 1e6, 1)
+            "db_mb": round(os.path.getsize(self.database_path) / 1e6, 3)
                 if os.path.exists(self.database_path) else 0,
             **self.tick_status(),
         }
