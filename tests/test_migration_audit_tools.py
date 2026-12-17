@@ -74,7 +74,7 @@ def test_backend_architecture_audit_groups_legacy_imports_by_layer(tmp_path: Pat
 def test_backend_architecture_audit_reports_syntax_errors(tmp_path: Path) -> None:
     backend = tmp_path / "backend"
     (backend / "application").mkdir(parents=True)
-    (backend / "application" / "broken.py").write_text("def broken(:\\n    pass\\n", encoding="utf-8")
+    (backend / "application" / "broken.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
 
     report = inspect_tree(tmp_path)
 
