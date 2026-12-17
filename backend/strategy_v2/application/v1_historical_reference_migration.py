@@ -22,7 +22,9 @@ from backend.strategy_v2.infrastructure.v1_migration_repository import (
 HISTORY_TABLES = (
     "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
     "rs_position", "rs_order", "rs_account", "rs_backtest", "rs_review",
-    "rs_iteration", "selection_snapshot",
+    "rs_iteration", "selection_snapshot", "strategy_definition",
+    "strategy_definition_version", "strategy_lifecycle_event",
+    "strategy_validation_evidence",
 )
 
 def _rows(conn, table: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
@@ -108,7 +110,14 @@ def _invalid_json_fields(record: dict[str, Any]) -> list[str]:
 
 
 def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
-                              version: int) -> tuple[dict[str, Any] | None, str, str | None]:
+                              version: int, source_table: str | None = None
+                              ) -> tuple[dict[str, Any] | None, str, str | None]:
+    if source_table in {"strategy_definition_version", "strategy_lifecycle_event",
+                        "strategy_validation_evidence"}:
+        entry = ledger.get("legacy_typed_strategy", strategy_id, version)
+        if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
+            return entry["targets"], "legacy_typed_strategy", entry["source_digest"]
+        return None, "legacy_typed_strategy", None
     for family in (
         "strategy_set_store", "strategy_set_presets",
         "fusion_strategy_version", "paper_strategy_presets", "strategy_lab",
@@ -153,7 +162,7 @@ def import_v1_historical_records(
             invalid_json_fields = _invalid_json_fields(record)
             links = []
             for strategy_id, version, role in link_refs:
-                targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version)
+                targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version, table)
                 status = "linked" if targets else "unresolved_source_version"
                 reason = "" if targets else (
                     f"No imported V1 strategy manifest for {strategy_id}@v{version}; "
