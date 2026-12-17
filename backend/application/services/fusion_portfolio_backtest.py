@@ -352,8 +352,6 @@ class FusionPortfolioBacktestService:
         return result
 
     def cost_stress(self, body: Mapping[str, Any]) -> dict:
-        from dataclasses import replace
-
         strategy_id, definition = self._definition(body)
         codes = self._codes(body, "成本压力测试至少选择2只可转债")
         execution = definition["execution"]
@@ -370,7 +368,7 @@ class FusionPortfolioBacktestService:
         max_total_exposure = float(body.get("max_total_exposure", 0.95))
         scenarios = []
         for multiplier in (1.0, 1.5, 2.0):
-            stress_cost = replace(
+            stress_cost = with_parameter_overrides(
                 self.bond_cost,
                 commission=self.bond_cost.commission * multiplier,
                 min_commission=self.bond_cost.min_commission * multiplier,
