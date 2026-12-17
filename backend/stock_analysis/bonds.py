@@ -834,9 +834,10 @@ def fetch_index_daily(code: str) -> pd.DataFrame:
         return df
     if len(df) and store.fetched_today(f"index_daily_{code}"):
         return df
-    # akshare 1.20.44 起 stock_zh_index_daily 更名为 index_zh_daily_sina（环境钉 1.20.65）
-    index_daily = getattr(ak, "index_zh_daily_sina", None) or getattr(ak, "stock_zh_index_daily")
-    raw = retry_call(lambda: index_daily(symbol=f"{prefix}{code}"))
+    # AKShare 1.20.44 起接口更名；由 Infrastructure Provider 统一兼容新旧名称。
+    raw = retry_call(
+        lambda: _ak_bond_provider.index_daily(symbol=f"{prefix}{code}")
+    )
     store.merge_daily("index", code, normalize_ohlc(raw, "date"))
     store.mark_fetched(f"index_daily_{code}")
     return store.load_daily("index", code)
