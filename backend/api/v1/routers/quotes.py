@@ -23,7 +23,7 @@ from app.dependencies import (
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
-    get_quad_quote_service, get_sub_chart_query_service, get_bond_sr_query_service,
+    get_quad_quote_service, get_quad_tail_query_service, get_sub_chart_query_service, get_bond_sr_query_service,
     get_bond_detail_query_service,
 )
 from stock_analysis import alerts as alerts_mod
@@ -491,6 +491,21 @@ def quad(code: str = "", period: str = "15"):
         cache_key, lambda: get_quad_quote_service().build(code, period),
         fresh_ttl_seconds=10, stale_limit_seconds=QUAD_SWR_STALE_SEC,
     )
+
+
+@bp.get("/api/quad_tail")
+def quad_tail(code: str = "", period: str = "15"):
+    """四图增量刷新：只返回每图最后一根K线与现价，不回传全量历史。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    try:
+        return get_quad_tail_query_service().query(code, period)
+    except Exception:
+        log.exception("四图增量行情查询失败 code=%s period=%s", code, period)
+        return err("四图增量行情查询失败，详情见服务端日志", 500)
 
 
 @bp.get("/api/sub_chart")
