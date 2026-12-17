@@ -240,7 +240,7 @@ def test_external_order_mappings_and_ocr_fills_are_append_only(tmp_path):
             )
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             db.execute(
-                "DELETE FROM external_broker_fills WHERE external_deal_id='D-001'"
+                "DELETE FROM external_broker_fills WHERE external_deal_id='deal-1'"
             )
 
 
