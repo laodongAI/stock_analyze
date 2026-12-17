@@ -1384,9 +1384,9 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
               "fill_quantity":quantity,"remaining_order_quantity":int(requested)-total_filled,
               "remaining_position_quantity":remaining_position,"realized_pnl":round(pnl,2),
               "effective_price":round(effective_price,6),"fee":fee}
-    conn.execute("UPDATE fusion_paper_fill SET result_json=? WHERE fill_id=?",
+        conn.execute("UPDATE fusion_paper_fill SET result_json=? WHERE fill_id=?",
                  (json.dumps(result, ensure_ascii=False), fill_id))
-    conn.commit()
+        conn.commit()
     except Exception:
         conn.rollback()
         raise
