@@ -99,7 +99,7 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert market_bar["close"] == rows[-1][7]
     assert market_bar["volume"] == rows[-1][8]
     assert market_bar["volume_trusted"] is True
-    assert market_bar["indicator_implementation"] == "v2-indicators-1"
+    assert market_bar["indicator_implementation"] == "v2-indicators-2"
     assert metadata["source_revision"]
     assert metadata["asset_codes"] == {
         "bond": "123001", "stock": "000001", "index": "399006", "sector": "BK0001"
