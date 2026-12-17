@@ -6,6 +6,31 @@ import pytest
 from stock_analysis import data, bonds, store
 
 
+
+class _HistoryService:
+    def __init__(self, asset, frame=None):
+        self.asset = asset
+        self.frame = frame
+
+    def fetch_page(self, code, period, before, limit):
+        if self.frame is not None:
+            source = self.frame.tail(limit + 1).reset_index(drop=True)
+        elif period in ("daily", "weekly"):
+            source = store.load_daily_page(
+                self.asset, code, before, limit + 1, False,
+            )
+        else:
+            source_period = "5" if period in ("15", "30", "60") else period
+            source_limit = (
+                (int(period) // 5) * (limit + 3)
+                if period in ("15", "30", "60") else limit + 1
+            )
+            source = store.load_minute_page(
+                self.asset, code, source_period, before, source_limit, False,
+            )
+        return source.tail(limit).reset_index(drop=True), len(source) > limit
+
+
 def _minute_frame(count=105):
     times = pd.date_range("2026-11-27 09:30:00", periods=count, freq="5min")
     return pd.DataFrame({
@@ -25,6 +50,7 @@ def test_stock_initial_minute_page_is_bounded(monkeypatch):
         return frame.tail(page_limit).reset_index(drop=True)
 
     monkeypatch.setattr(data, "fetch_minute", fetch)
+    monkeypatch.setattr(data, "_stock_kline_history_service", _HistoryService("stock", frame))
     page, has_more = data.fetch_stock_kline_initial_page("600000", "5", 100)
 
     assert calls == [("600000", "5", 101)]
@@ -41,6 +67,10 @@ def test_index_initial_minute_page_is_bounded(monkeypatch):
         return frame.tail(page_limit).reset_index(drop=True)
 
     monkeypatch.setattr(bonds, "fetch_index_minute", fetch)
+    monkeypatch.setattr(
+        bonds, "get_market_kline_history_service",
+        lambda asset: _HistoryService(asset, frame),
+    )
     page, has_more = bonds.fetch_index_kline_initial_page("000001", "5", 100)
 
     assert calls == [("000001", "5", 101)]
@@ -57,6 +87,7 @@ def test_stock_history_page_uses_database_cursor(monkeypatch):
         return frame.tail(limit).reset_index(drop=True)
 
     monkeypatch.setattr(store, "load_minute_page", load)
+    monkeypatch.setattr(data, "_stock_kline_history_service", _HistoryService("stock"))
     page, has_more = data.fetch_stock_kline_page(
         "600000", "5", pd.Timestamp("2026-11-27 09:50:00"), 2
     )
@@ -75,6 +106,10 @@ def test_index_history_page_uses_database_cursor(monkeypatch):
         return frame.tail(limit).reset_index(drop=True)
 
     monkeypatch.setattr(store, "load_minute_page", load)
+    monkeypatch.setattr(
+        bonds, "get_market_kline_history_service",
+        lambda asset: _HistoryService(asset),
+    )
     page, has_more = bonds.fetch_index_kline_page(
         "000001", "5", pd.Timestamp("2026-11-27 09:50:00"), 2
     )
@@ -132,6 +167,11 @@ def test_all_assets_and_periods_history_pages_are_bounded(monkeypatch, asset, pe
 
     monkeypatch.setattr(store, "load_daily_page", load_daily)
     monkeypatch.setattr(store, "load_minute_page", load_minute)
+    monkeypatch.setattr(data, "_stock_kline_history_service", _HistoryService("stock"))
+    monkeypatch.setattr(
+        bonds, "get_market_kline_history_service",
+        lambda db_asset: _HistoryService(db_asset),
+    )
     monkeypatch.setattr(store, "load_daily",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("full daily history read")))
     monkeypatch.setattr(store, "load_minute",
