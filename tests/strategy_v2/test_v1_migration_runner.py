@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from stock_analysis import store
+from stock_analysis import store, strategy_repository
+from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
 from backend.strategy_v2.application.v1_migration_runner import run_v1_migration_batch
 
 
@@ -29,6 +30,44 @@ def test_ordered_migration_runner_accounts_for_all_builtin_source_families(tmp_p
     assert target_inventory["suite_count"] == 11
     assert target_inventory["research_definition_count"] == 7
     assert target_inventory["manifest_count"] == 18
+
+    conn = getattr(store._local, "conn", None)
+    if conn is not None:
+        conn.close()
+        delattr(store._local, "conn")
+
+
+
+def test_archive_only_legacy_trading_kind_cannot_count_as_fully_migrated(tmp_path, monkeypatch):
+    old = getattr(store._local, "conn", None)
+    if old is not None:
+        old.close()
+        delattr(store._local, "conn")
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "legacy-trading.db"))
+    target = str(tmp_path / "strategy-v2-trading.db")
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", target)
+
+    strategy_repository.create_version(
+        StrategyVersion(
+            strategy_id="legacy.trading",
+            version=1,
+            kind=StrategyKind.TRADING,
+            lifecycle=StrategyLifecycle.RESEARCH,
+            definition={"entry": {"mode": "legacy"}, "exit": {"mode": "legacy"}},
+        ),
+        "Legacy trading strategy",
+    )
+
+    result = run_v1_migration_batch(target)
+    reconciliation = result["reconciliation"]
+    assert reconciliation["expected_strategy_sources"] == 19
+    assert reconciliation["missing_strategy_sources"] == []
+    assert reconciliation["all_sources_accounted"] is False
+    assert any(
+        item["status"] == "archived_only_blocked"
+        for item in reconciliation["unaccounted_strategy_statuses"]
+    )
+    assert reconciliation["all_historical_links_resolved"] is False
 
     conn = getattr(store._local, "conn", None)
     if conn is not None:
