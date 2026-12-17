@@ -54,16 +54,16 @@ def test_backend_architecture_audit_groups_legacy_imports_by_layer(tmp_path: Pat
     (backend / "strategy_v2" / "application").mkdir(parents=True)
 
     (backend / "application" / "services" / "use_case.py").write_text(
-        "from stock_analysis import data\\n", encoding="utf-8"
+        "from stock_analysis import data\n", encoding="utf-8"
     )
     (backend / "domains" / "strategy" / "rules.py").write_text(
-        "from backend.infrastructure.persistence import repository\\n", encoding="utf-8"
+        "from backend.infrastructure.persistence import repository\n", encoding="utf-8"
     )
     (backend / "strategy_v2" / "application" / "service.py").write_text(
-        "from strategy_v2.domain import models\\n", encoding="utf-8"
+        "from strategy_v2.domain import models\n", encoding="utf-8"
     )
     (backend / "stock_analysis" / "data.py").write_text(
-        "VALUE = 1\\n", encoding="utf-8"
+        "VALUE = 1\n", encoding="utf-8"
     )
 
     report = inspect_tree(tmp_path)
@@ -81,7 +81,7 @@ def test_backend_architecture_audit_groups_legacy_imports_by_layer(tmp_path: Pat
 def test_backend_architecture_audit_reports_syntax_errors(tmp_path: Path) -> None:
     backend = tmp_path / "backend"
     (backend / "application").mkdir(parents=True)
-    (backend / "application" / "broken.py").write_text("def broken(:\\n    pass\\n", encoding="utf-8")
+    (backend / "application" / "broken.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
 
     report = inspect_tree(tmp_path)
 
