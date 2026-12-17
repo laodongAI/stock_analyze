@@ -272,6 +272,13 @@ def test_forward_performance_batch_reads_all_bonds_from_daily_store(memory_store
         {"code": "111111", "snapshot": {"price": 100}},
         {"code": "222222", "snapshot": {"price": 100}},
     ]
+    from infrastructure.persistence.repositories.v1_market_bars import (
+        SQLiteV1MarketBarRepository,
+    )
+    market_bars = SQLiteV1MarketBarRepository(lambda: memory_store)
+    monkeypatch.setattr(
+        strategy_selection.store, "_get_market_bar_repository", lambda: market_bars,
+    )
     result = strategy_selection._forward_performance_batch(
         candidates, "2026-12-07T09:45:00+08:00"
     )
