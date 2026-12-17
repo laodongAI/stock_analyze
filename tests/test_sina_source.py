@@ -457,6 +457,8 @@ def test_degenerate_rebuild_is_refused_and_not_saved(monkeypatch):
 
 
 def test_indices_spot_falls_back_to_sina(monkeypatch):
+    # The service is a cached singleton; reset it so the patched provider is injected.
+    monkeypatch.setattr(bonds, "_index_realtime_quote_service", None)
     monkeypatch.setattr(bonds, "em_get_json", lambda *a, **k: (_ for _ in ()).throw(RESET))
     monkeypatch.setattr(s, "index_quotes", lambda syms, priority=None: {
         "sh000001": {"name": "上证指数", "price": 3548.3694, "chg_pct": 0.27}})

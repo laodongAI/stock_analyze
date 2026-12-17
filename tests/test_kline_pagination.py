@@ -142,8 +142,9 @@ def test_accumulate_minute_page_mode_never_loads_full_history(monkeypatch):
     monkeypatch.setattr(store, "ttl", lambda name, seconds, fn: fn())
     monkeypatch.setattr(data, "_now", lambda: pd.Timestamp("2026-11-27 16:00:00"))
     monkeypatch.setattr(store, "is_trading_time", lambda now: False)
-    monkeypatch.setattr(data, "expected_last_bar",
-                        lambda period, now: pd.Timestamp("2026-11-27 15:00:00"))
+    monkeypatch.setattr(data._bar_schedule, "expected_last_bar",
+                        lambda period, now, last_trading_day: pd.Timestamp("2026-11-27 15:00:00"))
+    data._get_market_data_services(force=True)
 
     result = data.accumulate_minute(
         "bond", "118062", "5", lambda beg, end: pytest.fail("unexpected network sync"),
@@ -184,8 +185,9 @@ def test_page_sync_never_uses_full_history_fallback_for_large_gap(monkeypatch):
     monkeypatch.setattr(store, "ttl", lambda name, seconds, fn: fn())
     monkeypatch.setattr(store, "is_trading_time", lambda now: True)
     monkeypatch.setattr(data, "_now", lambda: pd.Timestamp("2026-11-27 15:05:00"))
-    monkeypatch.setattr(data, "count_missing_bars", lambda *args, **kwargs: 99999)
-    monkeypatch.setattr(data, "initial_beg_date", lambda *args, **kwargs: "20261101")
+    monkeypatch.setattr(data._bar_schedule, "count_missing_bars", lambda *args, **kwargs: 99999)
+    monkeypatch.setattr(data._bar_schedule, "initial_beg_date", lambda *args, **kwargs: "20261101")
+    data._get_market_data_services(force=True)
 
     result = data.accumulate_minute("bond", "118062", "5", fetch_window, page_limit=2)
 

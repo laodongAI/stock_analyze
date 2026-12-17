@@ -13,7 +13,7 @@ class LegacyFusionPaperWorkerGateway:
 
     def __init__(self, ledger_repository: Any | None = None) -> None:
         from stock_analysis import (
-            bonds, paper_methods, paper_strategy_runtime,
+            bonds, data, paper_methods, paper_strategy_runtime,
             paper_watchlist, paper_execution, store, strategy_fusion,
         )
         from stock_analysis import fusion_paper_engine
@@ -34,7 +34,7 @@ class LegacyFusionPaperWorkerGateway:
         self.get_paper_preflight = fusion_paper_engine.get_paper_preflight
         self.evaluate_paper_strategy = paper_strategy_runtime.evaluate_paper_strategy
         self.target_position_ratio = paper_strategy_runtime.target_position_ratio
-        self.fetch_stock_kline = bonds.fetch_stock_kline
+        self.fetch_stock_kline = data.fetch_stock_kline
         self.BOND_COST = BOND_COST
         self.calculate_bar_fill = paper_execution.calculate_bar_fill
         self.validate_bond_price_band = paper_execution.validate_bond_price_band
