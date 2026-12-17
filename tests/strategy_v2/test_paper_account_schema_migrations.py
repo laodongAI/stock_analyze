@@ -254,16 +254,16 @@ def test_fifo_reconstruction_preserves_multiple_partial_entry_and_exit_fill_line
     repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-multi-partial.sqlite"))
     account = repository.create_account("fifo-multi", 20000)
     stamps = [
-        datetime(2026, 4, 2, 9, 30, tzinfo=timezone.utc),
         datetime(2026, 4, 2, 9, 35, tzinfo=timezone.utc),
         datetime(2026, 4, 2, 9, 40, tzinfo=timezone.utc),
         datetime(2026, 4, 2, 9, 45, tzinfo=timezone.utc),
+        datetime(2026, 4, 2, 9, 50, tzinfo=timezone.utc),
     ]
     buy = repository.submit_order(
         account_id=account["account_id"], run_id="fifo-multi-run",
         snapshot_id="fifo-multi-snapshot", symbol="123002", side="BUY",
         quantity=20, limit_price=110, fee_rate=0,
-        idempotency_key="fifo-multi-buy", signal_timestamp=stamps[0],
+        idempotency_key="fifo-multi-buy", signal_timestamp=stamps[0] - timedelta(minutes=5),
         strategy_version="buy@v2",
     )
     first_entry = repository.record_fill(
