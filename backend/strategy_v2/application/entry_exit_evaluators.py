@@ -45,6 +45,14 @@ def _text(features: Mapping[str, Any], key: str) -> str:
     return value
 
 
+def _state_number(state: Mapping[str, Any], key: str) -> float:
+    value = state.get(key)
+    if (not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(float(value))):
+        raise EvaluationInputError(f"missing_or_invalid_state:{key}")
+    return float(value)
+
+
 def _quality(features: Mapping[str, Any]) -> None:
     meta = features.get("__meta__")
     if not isinstance(meta, Mapping) or meta.get("closed_bar") is not True:
@@ -243,28 +251,31 @@ def evaluate_exit_state(
     if not state.get("has_position"):
         return {"action": "HOLD", "reason_code": "NO_POSITION"}
     try:
-        _quality(features)
         staged_policy = contract.get("macd_exit_policy")
         params = contract.get("parameters")
-        # Keep the policy-only evaluator seam for isolated staged-policy tests.
-        # Production native contracts always carry the frozen sell parameters.
+        # Isolated staged-policy contracts have no frozen sell parameter set;
+        # they exercise the staged MACD evaluator only.
         if not isinstance(params, Mapping):
             if isinstance(staged_policy, Mapping):
+                _quality(features)
                 return _evaluate_staged_macd_exit(staged_policy, features, state)
             raise EvaluationInputError("exit_parameters_missing")
 
-        mod = _number(features, "mod")
-        pnl_pct = _number(state, "unrealized_pnl_pct")
+        # State-derived hard stop and take-profit checks must not depend on
+        # discretionary indicator freshness or a synthetic feature __meta__.
+        pnl_pct = _state_number(state, "unrealized_pnl_pct")
         stop_loss_pct = float(params.get("stop_loss_pct", 0.015))
         if isinstance(staged_policy, Mapping) and staged_policy.get("stop_loss_pct") is not None:
             stop_loss_pct = min(stop_loss_pct, float(staged_policy["stop_loss_pct"]) / 100.0)
         if pnl_pct <= -stop_loss_pct * 100.0:
             return {"action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0}
 
-        # V1 Session priority: hard stop -> take profit -> forced close.
         take_profit_pct = float(params.get("take_profit_pct", 0.0)) * 100.0
         if take_profit_pct > 0 and pnl_pct >= take_profit_pct:
             return {"action": "EXIT", "reason_code": "TAKE_PROFIT", "exit_ratio": 1.0}
+
+        _quality(features)
+        mod = _number(features, "mod")
         if mod >= _hhmm_minutes(int(params.get("force_exit", 1455))):
             return {"action": "EXIT", "reason_code": "FORCE_EXIT_TIME", "exit_ratio": 1.0}
 
