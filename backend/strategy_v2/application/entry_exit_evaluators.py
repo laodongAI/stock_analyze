@@ -91,6 +91,9 @@ def evaluate_entry_state(
         style = contract.get("entry_style")
         phases = contract.get("phases", [])
         t1 = t2 = t3 = None
+        phase = None
+        in_window = None
+        time_ok = None
         mod = None
         stock_strong = None
         above_ma = None
@@ -320,9 +323,11 @@ def evaluate_entry_state(
             "filled_stage": stage, "next_filled_stage": stage + 1,
             "tranche_ratio": float(ratio), "target_position_pct": round(cumulative * 100, 6),
             "tranche_label": str(label), "fill_policy": "next_executable_bar_only",
-            "evidence": {"phase": phase, "t1": t1, "t2": t2, "t3": t3,
-                         "market_gate": gate_mode, "stock_strong": stock_strong,
-                         "above_ma20": above_ma},
+            "evidence": {"phase": phase, "in_window": in_window, "time_ok": time_ok,
+                         "t1": t1, "t2": t2, "t3": t3,
+                         "market_gate": gate_mode, "index_red": index_red,
+                         "index_volume_ratio": index_volume,
+                         "stock_strong": stock_strong, "above_ma20": above_ma},
         }
     except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
         return {"action": "BLOCKED", "reason_code": "ENTRY_INPUT_BLOCKED", "reason": str(exc)}
