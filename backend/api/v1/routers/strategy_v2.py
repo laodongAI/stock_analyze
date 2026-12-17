@@ -177,7 +177,22 @@ def _diff_values(before: Any, after: Any, path: str = "$") -> list[dict[str, Any
                 changes.extend(_diff_values(before[key], after[key], child))
         return changes
     if isinstance(before, list) and isinstance(after, list):
-        return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
+        changes = []
+        for index in range(max(len(before), len(after))):
+            child = f"{path}[{index}]"
+            if index >= len(before):
+                changes.append({
+                    "path": child, "change": "added", "before": None,
+                    "after": after[index],
+                })
+            elif index >= len(after):
+                changes.append({
+                    "path": child, "change": "removed", "before": before[index],
+                    "after": None,
+                })
+            else:
+                changes.extend(_diff_values(before[index], after[index], child))
+        return changes
     return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
 
 
