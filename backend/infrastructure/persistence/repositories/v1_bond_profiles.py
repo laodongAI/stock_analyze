@@ -128,6 +128,7 @@ class SQLiteV1BondProfileRepository:
             profile["historical_status"] = "active"
         return {"code": code, "as_of_date": as_of_date, "observed_at": row[0],
                 "source": row[1], "profile": profile,
+                "historical_status": profile["historical_status"],
                 "historical_evidence": "observed_version"}
     
     
