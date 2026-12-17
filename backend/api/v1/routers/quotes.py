@@ -530,6 +530,20 @@ def bond_detail(code: str, period: str = "15"):
         log.exception("转债详情K线查询失败 code=%s period=%s", code, period)
         return err("转债详情K线查询失败，详情见服务端日志", 500)
 
+@bp.get("/api/bond/{code}/profile-history")
+def bond_profile_history(code: str, limit: int = Query(default=100, ge=1, le=500)):
+    """读取单债已持久化档案历史；只读本地版本，不触发外部行情同步。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    try:
+        history = get_bond_profile_query_service().history(code, limit)
+        return {"code": code, "history": history, "count": len(history)}
+    except Exception:
+        log.exception("转债档案历史查询失败 code=%s", code)
+        return err("转债档案历史查询失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/opening")
 def opening_stats(code: str = ""):
     """开盘规律：15分钟逐日复盘（本地沉淀历史 + 当日实时）。"""
