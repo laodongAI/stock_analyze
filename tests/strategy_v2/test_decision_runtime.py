@@ -64,6 +64,10 @@ def _approved_snapshot(tmp_path):
         "out_of_sample_start": "2026-04-01T00:00:00+00:00",
         "window_start": "2026-04-01T00:00:00+00:00",
         "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
+        "data_provenance": {
+            "read_only": True, "point_in_time": True,
+            "preflight": {"ready": True},
+        },
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 2, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
