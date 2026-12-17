@@ -66,9 +66,11 @@ def normalize_eastmoney_deals(
         raise EastMoneyDealMappingError("account_id is required")
     if not isinstance(order_mapping, Mapping):
         raise EastMoneyDealMappingError("order_mapping must be an object")
+    if not isinstance(timezone_name, str) or not timezone_name.strip():
+        raise EastMoneyDealMappingError("an explicit valid IANA timezone is required")
     try:
-        zone = ZoneInfo(timezone_name)
-    except (TypeError, ZoneInfoNotFoundError) as exc:
+        zone = ZoneInfo(timezone_name.strip())
+    except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
         raise EastMoneyDealMappingError("an explicit valid IANA timezone is required") from exc
 
     candidates: list[dict[str, Any]] = []
