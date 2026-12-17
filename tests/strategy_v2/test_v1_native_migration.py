@@ -44,6 +44,16 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
     assert any(item["status"] == "unsupported" for item in buy["rule_mappings"])
     assert validate_native_contract("selection", selection)["valid"] is True
     assert validate_native_contract("buy", buy)["parity_status"] == "not_proven"
+    assert "pd_pm_rebound_streak" not in buy["required_features"]
+    assert "pd_late_selloff_streak" not in sell["required_features"]
+
+    habit_definition = preset.to_definition()
+    habit_definition["rules"]["entry_style"] = "intraday_habit"
+    habit_preset = type(preset).from_definition(habit_definition)
+    habit_buy = build_contract(habit_preset, "buy")
+    habit_sell = build_contract(habit_preset, "sell")
+    assert "pd_pm_rebound_streak" in habit_buy["required_features"]
+    assert "pd_late_selloff_streak" in habit_sell["required_features"]
     invalid_selection = {**selection, "target_count": 8}
     try:
         validate_native_contract("selection", invalid_selection)
