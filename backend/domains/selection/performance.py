@@ -30,6 +30,14 @@ def forward_performance_from_frame(
                 "max_return_pct": None, "min_return_pct": None,
             }
             continue
+        required_columns = {"close", "high", "low"}
+        if not required_columns.issubset(window.columns):
+            horizons[key] = {
+                "state": "incomplete_data", "available_days": int(len(window)),
+                "required_days": days, "close_return_pct": None,
+                "max_return_pct": None, "min_return_pct": None,
+            }
+            continue
         closes = pd.to_numeric(window["close"], errors="coerce").dropna()
         highs = pd.to_numeric(window["high"], errors="coerce").dropna()
         lows = pd.to_numeric(window["low"], errors="coerce").dropna()
