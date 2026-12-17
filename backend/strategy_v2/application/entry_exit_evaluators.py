@@ -413,7 +413,7 @@ def evaluate_exit_state(
         if index_green and index_policy == "half":
             return {"action": "REDUCE", "reason_code": "INDEX_GREEN_REDUCE", "exit_ratio": 0.5}
 
-        if contract.get("entry_style") == "intraday_habit":
+        if params.get("entry_style") == "intraday_habit":
             if (mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))
                     and _number(features, "pd_late_selloff_streak") >= 1):
                 return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
