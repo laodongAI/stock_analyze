@@ -1,0 +1,164 @@
+# Mainline migration acceptance and database migration plan
+
+**Baseline:** `main` at `693d8cfade6b5b7e3bfe99b2bbbde19110bff864` (2026-12-17).
+**Working branch:** `migration/acceptance-and-db-inventory`.
+
+This document is an acceptance ledger, not a claim that migration is complete.
+All changes are to be integrated into `main` only after review and executable
+verification. The original SQLite databases must remain untouched until a
+separate, explicit cutover approval.
+
+## 1. Current confirmed blockers
+
+- The root-level `server/` and `stock_analysis/` directories are absent, but
+  `backend/server/`, `backend/stock_analysis/` and `backend/strategy_v2/`
+  still contain implementation code. Root relocation is not equivalent to
+  layer migration or removal of legacy implementations.
+- `backend/ARCHITECTURE.md` describes `backend/server` and
+  `backend/stock_analysis` as temporary/legacy packages and says they must be
+  absorbed by `app`, `api`, `application`, `domains` and
+  `infrastructure`.
+- `backend/strategy_v2/application/v1_native_migration.py` explicitly marks
+  some imported V1 stateful rules as unsupported/not executable until a
+  dedicated evaluator and parity proof exist. An imported strategy record is
+  not proof of execution parity.
+- Several closed PRs were not merged: #20, #23, #24 and #25. Their heads are
+  stale/diverged from current `main`; do not merge their branches wholesale.
+  Compare and transplant individual missing changes with tests.
+- The repository has V1/V2 migration code and PostgreSQL migration-control DDL,
+  but those artifacts alone do not prove all rows from both SQLite databases
+  have been transformed into the intended target schema.
+- The last inspected Actions run had jobs with no allocated runner
+  (`runner_id=0`, no steps). That is an infrastructure/CI execution gap, not
+  a passing test result.
+
+## 2. PR/branch reconciliation queue
+
+| PR | Topic | State | Handling |
+|---|---|---|---|
+| #25 | Fusion Paper ledger/FIFO | Closed, not merged | Compare ledger, partial-fill, fee-allocation, concurrency and reconciliation changes individually |
+| #24 | Strategy Lab optimization Domain | Closed, not merged | Compare domain/application extraction and preserve tests |
+| #23 | Quote/K-line composition root | Closed, not merged | Compare provider wiring, query services and K-line behavior |
+| #22 | Fusion Paper execution Application | Closed, not merged | Check which service and tests are already represented on main |
+| #21 | Fusion Paper entry decision | Closed, not merged | Check decision semantics and gateway boundaries |
+| #20 | Fusion Paper worker Application | Closed, not merged | Check worker lifecycle, idempotency and recovery |
+| #8 | Bond announcement collector | Closed, not merged | Confirm whether feature is required and whether any equivalent exists on main |
+| #6 | Exchange-specific trading rules | Closed, not merged | Preserve exchange rules and audit tests; do not silently omit |
+
+Merged PRs #18, #10, #9 and #5 are historical integration points, not proof
+that later architecture and parity work is complete.
+
+## 3. Required architecture completion
+
+1. Build a module ownership/import inventory for all Python packages.
+2. Move FastAPI construction, startup/shutdown and dependency composition into
+   `backend/app`; keep HTTP/WebSocket transport in `backend/api`.
+3. Move use-case orchestration out of routers, legacy service modules and
+   repositories into `backend/application`.
+4. Move pure business rules/models into `backend/domains`.
+5. Keep SQL, SQLite/PostgreSQL adapters, Redis, providers, filesystem and
+   scheduler implementations in `backend/infrastructure`.
+6. Absorb `backend/strategy_v2` by layer; it must not remain a peer root.
+7. Replace compatibility facades only after all in-repository and supported
+   external imports are inventoried and migrated.
+8. Delete legacy packages only after tests, runtime smoke checks and feature
+   parity evidence pass.
+
+## 4. V1 feature-parity ledger
+
+Every V1 capability must have a source inventory, target owner, test evidence,
+and a parity status: `equivalent`, `different`, `unsupported`, or
+`not_a_feature`. No missing entry may be silently treated as equivalent.
+
+Required coverage includes:
+
+- Bond master data, lifecycle, announcements, redemption/putback/maturity and
+  exchange-specific trading rules.
+- Market data providers, fallbacks, freshness, retries, daily/minute bars,
+  underlying-stock/index data and shared as-of semantics.
+- Indicators and definitions (including KDJ warmup, MACD, BOLL, turnover ratio
+  semantics and multi-timeframe alignment).
+- Selection scoring, exactly-ten selection contract, exclusions, explanations
+  and immutable selection snapshots.
+- Buy/sell/risk strategies, stateful intraday habits, multi-tranche entries,
+  cooldown/re-entry and next-executable-bar semantics.
+- Backtests, paper simulation, manual orders, partial fills, frozen cash,
+  fees/slippage, cancellation/expiry/restart recovery and idempotency.
+- FIFO lots, partial-sale fee allocation, realized/unrealized P&L and ledger
+  reconciliation.
+- External broker order/fill identity mapping and mismatch reports.
+- Risk gates, limits, pre-trade evidence, drawdown, liquidity, suspension,
+  call/expiry and execution readiness.
+- Review reports, missed-buy/sell analysis, loss classification, decision
+  traces, MFE/MAE and K-line replay.
+- Frontend navigation, strategy workbench, account/order ledger, charts,
+  keyboard controls, incremental history loading and API compatibility.
+
+## 5. Database migration contract
+
+The two SQLite databases remain separate logical sources:
+
+- V1 operational/source database: `data_cache/store.db`.
+- Strategy V2 database: `data_cache/strategy_v2.db`.
+
+Do not merge them by convenience. First inventory the real schema and data.
+The new read-only inventory command is:
+
+```powershell
+python scripts/audit_legacy_databases.py `
+  --store-db data_cache/store.db `
+  --strategy-db data_cache/strategy_v2.db `
+  --output data_cache/migration-audit/database-inventory.json `
+  --strict
+```
+
+The command is intentionally read-only. It records object definitions, table
+row counts, columns, indexes, foreign keys, schema fingerprints, SQLite
+integrity and foreign-key checks. Run it against the user's actual files in
+their Windows environment; no database file is available to this GitHub-side
+change, so no real row counts or data-loss claim is made here.
+
+Before implementing a write migration, produce and review a table/column
+mapping for every source table. Each mapping must specify target table,
+transformation, null/default behavior, key strategy, conflict behavior,
+relationship preservation, and reconciliation query.
+
+The eventual migration runner must provide:
+
+- SQLite Backup API snapshot before reads; never mutate source DBs.
+- A stable source fingerprint and per-row source checksum.
+- Batch ledger, row map, exception ledger and per-table checkpoints.
+- Idempotent upserts keyed by source database/table/primary key.
+- Explicit transactions and safe restart after interruption.
+- Dry-run mode and bounded batch sizes.
+- Referential-order handling and deferred relationship reconciliation.
+- Exact count/hash reconciliation where byte identity is expected; documented
+  semantic reconciliation where schemas differ.
+- Separate rollback of target batches; never destructive rollback of source.
+- Post-migration application read/write smoke tests on a copy before cutover.
+
+PostgreSQL migrations `0007`-`0010` currently define migration control,
+row mapping, exceptions and checkpoints. They are infrastructure only; they
+must be connected to an actual, tested SQLite-to-target data mover before a
+PostgreSQL data migration can be called complete.
+
+## 6. Release gates
+
+A migration stage is complete only when all applicable gates pass:
+
+- Unit and integration tests execute on allocated CI runners.
+- Backend pytest and frontend production build pass.
+- Windows startup and API smoke tests pass.
+- Database inventory and integrity checks pass on actual database copies.
+- V1/V2 same-input parity tests cover representative and edge-case datasets.
+- Paper ledger invariants reconcile: cash, frozen cash, positions, FIFO lots,
+  fees, fills and realized P&L.
+- Migration can be rerun without duplicate rows and resumed after interruption.
+- Old-package import scan is empty except explicitly approved shims.
+- The old package deletion commit contains no business-logic loss.
+
+## 7. Execution order
+
+P0 branch/PR reconciliation -> P1 layer migration -> P2 feature parity ->
+P3 database mapping and migration runner -> P4 full regression -> P5 legacy
+cleanup. Do not skip ahead to deleting legacy packages or switching databases.
