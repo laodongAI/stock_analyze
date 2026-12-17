@@ -6,6 +6,9 @@ import pytest
 from fastapi import HTTPException
 
 from backend.strategy_v2.api import router
+from backend.strategy_v2.application.backtest_run_replay_kline import (
+    BacktestRunReplayKlineService,
+)
 
 
 class _RunRepository:
@@ -84,10 +87,21 @@ def _fixture():
     return evidence, report
 
 
+
+def _bind_replay(monkeypatch, evidence, report):
+    service = BacktestRunReplayKlineService(
+        run_repository=_RunRepository(evidence),
+        report_repository=_ReportRepository(report),
+        replay_indicators=lambda _highs, _lows, closes: {
+            "dif": [0.0] * len(closes),
+        },
+    )
+    monkeypatch.setattr(router, "backtest_run_replay_kline_service", lambda: service)
+
+
 def test_v2_run_replay_uses_only_persisted_bars_and_fifo_markers(monkeypatch):
     evidence, report = _fixture()
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
-    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+    _bind_replay(monkeypatch, evidence, report)
 
     result = router.get_strategy_backtest_run_replay_kline(
         "run-1", "123001",
