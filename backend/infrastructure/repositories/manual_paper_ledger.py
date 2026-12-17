@@ -11,6 +11,7 @@ from typing import Any
 from stock_analysis import store
 from stock_analysis.config import BOND_COST
 from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository, ensure_schema as ensure_fusion_paper_schema
+from infrastructure.persistence.sqlite.transactions import execute_schema_transaction
 from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
 
 
@@ -24,8 +25,8 @@ class ManualPaperLedgerRepository:
     def ensure_schema(self) -> None:
         ensure_fusion_paper_schema(connection_factory=self._connection_factory)
         conn = self._connection_factory()
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS fusion_manual_stop_event (
+        execute_schema_transaction(conn, """
+            CREATE TABLE IF NOT EXISTS fusion_manual_stop_event (
                 event_id TEXT PRIMARY KEY,
                 stop_id TEXT NOT NULL,
                 event_type TEXT NOT NULL,
@@ -34,13 +35,10 @@ class ManualPaperLedgerRepository:
                 created_at TEXT NOT NULL,
                 acknowledged_at TEXT,
                 UNIQUE(stop_id,event_type,occurred_at)
-            )"""
-        )
-        conn.execute(
-            """CREATE INDEX IF NOT EXISTS idx_manual_stop_event_pending
-               ON fusion_manual_stop_event(acknowledged_at,created_at)"""
-        )
-        conn.commit()
+            );
+            CREATE INDEX IF NOT EXISTS idx_manual_stop_event_pending
+                ON fusion_manual_stop_event(acknowledged_at,created_at);
+        """)
 
     def _finite(self, value: Any, label: str, minimum: float = 0.0) -> float:
         return FusionPaperLedgerRepository._finite(value, label, minimum)

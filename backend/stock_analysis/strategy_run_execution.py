@@ -53,6 +53,11 @@ def audit_run_execution_state(run_id: str) -> dict[str, Any]:
     ensure_schema()
     from .strategy_run_ledger_audit import audit_run
     with store.connect() as conn:
+        # All audit queries must observe one SQLite snapshot. Without an explicit
+        # read transaction, a concurrent fill commit between SELECTs can combine
+        # pre-fill cash with post-fill positions/orders and falsely block recovery.
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
         return audit_run(conn, str(run_id))
 
 def _require_recovery_ready(run_id: str) -> None:

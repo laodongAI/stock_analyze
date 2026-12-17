@@ -18,6 +18,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from stock_analysis import store
+from infrastructure.persistence.sqlite.transactions import execute_schema_transaction
 from domains.trading.fusion_paper_accounting import (
     allocate_weighted_average_sell_fill,
     weighted_average_buy_fill,
@@ -185,61 +186,55 @@ CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
 """
 
 
+def _migrate_schema(conn) -> None:
+    # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
+    fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_fill)")}
+    if "result_json" not in fill_columns:
+        conn.execute("ALTER TABLE fusion_paper_fill ADD COLUMN result_json TEXT")
+    if "position_id" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN position_id TEXT")
+    if "signal_key" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
+    if "side" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
+    manual_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_fill)")}
+    if "result_json" not in manual_fill_columns:
+        conn.execute("ALTER TABLE fusion_manual_fill ADD COLUMN result_json TEXT")
+    manual_stop_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_stop_fill)")}
+    if "result_json" not in manual_stop_fill_columns:
+        conn.execute("ALTER TABLE fusion_manual_stop_fill ADD COLUMN result_json TEXT")
+    manual_order_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_order)")}
+    if "reserved_quantity" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN reserved_quantity INTEGER NOT NULL DEFAULT 0")
+    if "stop_price" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN stop_price REAL")
+    if "risk_amount" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_amount REAL")
+    if "risk_pct" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_pct REAL")
+    position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
+    if "exit_quantity" not in position_columns:
+        conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
+    # 历史直接平仓记录没有卖出数量列；兼容列已迁移但旧行尚未回填的中间版本。
+    # closed 且 exit_quantity=0 不可能是有效的部分卖出记录，按原数量回填，不改写历史盈亏。
+    conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
+                    WHERE status='closed' AND exit_quantity=0 AND quantity>0""")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
+        ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
+    # 模拟账户以策略版本隔离；仅在旧索引仍缺少strategy_version时执行一次迁移。
+    position_index = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()
+    if not position_index or "strategy_version" not in str(position_index[0] or ""):
+        conn.execute("DROP INDEX IF EXISTS uq_fusion_paper_open_position")
+        conn.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+            ON fusion_paper_position(strategy_id,strategy_version,code) WHERE status='open'""")
+
+
 def ensure_schema(connection_factory=None) -> None:
     conn = _connect(connection_factory)
-    try:
-        # executescript commits any transaction already open on the connection.
-        # Put BEGIN IMMEDIATE inside the script so the complete DDL + forward
-        # migrations below stay in one SQLite transaction and serialize workers.
-        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-        # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
-        fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_fill)")}
-        if "result_json" not in fill_columns:
-            conn.execute("ALTER TABLE fusion_paper_fill ADD COLUMN result_json TEXT")
-        if "position_id" not in columns:
-            conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN position_id TEXT")
-        if "signal_key" not in columns:
-            conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
-        if "side" not in columns:
-            conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
-        manual_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_fill)")}
-        if "result_json" not in manual_fill_columns:
-            conn.execute("ALTER TABLE fusion_manual_fill ADD COLUMN result_json TEXT")
-        manual_stop_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_stop_fill)")}
-        if "result_json" not in manual_stop_fill_columns:
-            conn.execute("ALTER TABLE fusion_manual_stop_fill ADD COLUMN result_json TEXT")
-        manual_order_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_order)")}
-        if "reserved_quantity" not in manual_order_columns:
-            conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN reserved_quantity INTEGER NOT NULL DEFAULT 0")
-        if "stop_price" not in manual_order_columns:
-            conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN stop_price REAL")
-        if "risk_amount" not in manual_order_columns:
-            conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_amount REAL")
-        if "risk_pct" not in manual_order_columns:
-            conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_pct REAL")
-        position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
-        if "exit_quantity" not in position_columns:
-            conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
-        # 历史直接平仓记录没有卖出数量列；兼容列已迁移但旧行尚未回填的中间版本。
-        # closed 且 exit_quantity=0 不可能是有效的部分卖出记录，按原数量回填，不改写历史盈亏。
-        conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
-                        WHERE status='closed' AND exit_quantity=0 AND quantity>0""")
-        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
-            ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
-        # 模拟账户以策略版本隔离；仅在旧索引仍缺少strategy_version时执行一次迁移。
-        position_index = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
-        ).fetchone()
-        if not position_index or "strategy_version" not in str(position_index[0] or ""):
-            conn.execute("DROP INDEX IF EXISTS uq_fusion_paper_open_position")
-            conn.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
-                ON fusion_paper_position(strategy_id,strategy_version,code) WHERE status='open'""")
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-
+    execute_schema_transaction(conn, SCHEMA, migration=_migrate_schema)
 
 def _paper_fill_idempotent_replay(conn, order_id, bar_at, price, quantity, fee, slippage):
     """Return the persisted result for an exact duplicate (order_id, bar_at)."""

@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from . import store
+from infrastructure.persistence.sqlite.transactions import execute_schema_transaction
 
 
 SCHEMA = """
@@ -114,30 +115,25 @@ def _json(value: Any) -> str:
 
 
 def ensure_schema() -> None:
-    """Own the complete V1 run-ledger schema and its forward-only migrations."""
+    """Create the base ledger and forward migrations in one atomic transaction."""
     with store.connect() as conn:
-        # executescript implicitly commits any active transaction. Start the
-        # transaction inside the script so base DDL, legacy ALTERs and indexes
-        # share one atomic migration boundary across concurrent workers.
-        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-        try:
+        def migrate(connection: sqlite3.Connection) -> None:
             order_columns = {
-                row[1] for row in conn.execute(
-                    "PRAGMA table_info(strategy_run_ledger_order)").fetchall()
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(strategy_run_ledger_order)"
+                ).fetchall()
             }
             if "signal_id" not in order_columns:
-                conn.execute(
-                    "ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT")
-            conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
+                connection.execute(
+                    "ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT"
+                )
+            connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
                 ON strategy_run_ledger_order(run_id,signal_id)
                 WHERE signal_id IS NOT NULL""")
-            conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
+            connection.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
                 ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
-            conn.commit()
-        except Exception:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
+
+        execute_schema_transaction(conn, SCHEMA, migration=migrate)
 
 
 def initialize_account(run_id: str, initial_cash: float, max_drawdown_pct: float = 8) -> dict[str, Any]:
