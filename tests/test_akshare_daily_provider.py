@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+from infrastructure.market_data.providers.akshare_bonds import AkShareBondProvider
 
 
 class FakeAkShare:
@@ -45,3 +46,40 @@ def test_akshare_daily_provider_resolves_daily_endpoints_and_market_prefixes():
     assert client.calls[3][1]["symbol"] == "bj430047"
     assert client.calls[4][1]["symbol"] == "sh600001"
     assert client.calls[5] == ("index", {"symbol": "sh000001"})
+
+
+
+def test_akshare_bond_provider_resolves_renamed_index_daily_endpoint():
+    class RenamedAkShare:
+        def __init__(self):
+            self.calls = []
+
+        def index_zh_daily_sina(self, **kwargs):
+            self.calls.append(("renamed", kwargs))
+            return pd.DataFrame({"date": ["2026-12-17"]})
+
+        def stock_zh_index_daily(self, **kwargs):
+            self.calls.append(("legacy", kwargs))
+            return pd.DataFrame({"date": ["2026-12-17"]})
+
+    client = RenamedAkShare()
+    result = AkShareBondProvider(client).index_daily(symbol="sh000001")
+
+    assert not result.empty
+    assert client.calls == [("renamed", {"symbol": "sh000001"})]
+
+
+def test_akshare_bond_provider_falls_back_to_legacy_index_daily_endpoint():
+    class LegacyAkShare:
+        def __init__(self):
+            self.calls = []
+
+        def stock_zh_index_daily(self, **kwargs):
+            self.calls.append(kwargs)
+            return pd.DataFrame({"date": ["2026-12-17"]})
+
+    client = LegacyAkShare()
+    result = AkShareBondProvider(client).index_daily(symbol="sz399006")
+
+    assert not result.empty
+    assert client.calls == [{"symbol": "sz399006"}]
