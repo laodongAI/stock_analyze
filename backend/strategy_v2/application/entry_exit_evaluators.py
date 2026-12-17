@@ -57,7 +57,7 @@ def _quality(features: Mapping[str, Any]) -> None:
     meta = features.get("__meta__")
     if not isinstance(meta, Mapping) or meta.get("closed_bar") is not True:
         raise EvaluationInputError("completed_bar_proof_missing")
-    if meta.get("fresh") is not True or meta.get("validity") != "valid" or meta.get("warmup_complete") is not True:
+    if meta.get("fresh") is not True or meta.get("validity") not in {"valid", "partial"} or meta.get("warmup_complete") is not True:
         raise EvaluationInputError("feature_quality_blocked")
     for key in ("source", "source_revision", "price_basis", "timeframe", "bar_timestamp", "as_of"):
         if not isinstance(meta.get(key), str) or not meta[key]:
