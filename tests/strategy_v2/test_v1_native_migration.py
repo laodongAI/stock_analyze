@@ -10,6 +10,7 @@ from backend.strategy_v2.application.v1_fusion_migration import MigrationManifes
 from backend.strategy_v2.application.v1_native_migration import (
     MIGRATION_FEATURE,
     build_contract,
+    build_contract_from_definition,
     import_v1_presets_native,
 )
 from backend.strategy_v2.domain.strategy_contracts import StrategyContractError, validate_native_contract
@@ -49,9 +50,8 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
 
     habit_definition = preset.to_definition()
     habit_definition["rules"]["entry_style"] = "intraday_habit"
-    habit_preset = type(preset).from_definition(habit_definition)
-    habit_buy = build_contract(habit_preset, "buy")
-    habit_sell = build_contract(habit_preset, "sell")
+    habit_buy = build_contract_from_definition(habit_definition, "buy")
+    habit_sell = build_contract_from_definition(habit_definition, "sell")
     assert "pd_pm_rebound_streak" in habit_buy["required_features"]
     assert "pd_late_selloff_streak" in habit_sell["required_features"]
     invalid_selection = {**selection, "target_count": 8}
