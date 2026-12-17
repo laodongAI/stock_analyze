@@ -173,7 +173,7 @@ _stock_daily_sync_service = None
 _akshare_daily_provider = None
 
 
-defdef _get_market_data_services(force: bool = False):
+def _get_market_data_services(force: bool = False):
     """Compatibility accessor; the Application Composition Root owns wiring and lifecycle."""
     global _market_data_services
     global _market_sync_service, _daily_market_data_service
@@ -187,7 +187,10 @@ defdef _get_market_data_services(force: bool = False):
         _stock_kline_history_service = _market_data_services.stock_kline_history
         _stock_daily_sync_service = _market_data_services.stock_daily_sync
         _akshare_daily_provider = _market_data_services.akshare_daily_provider
-    return _market_data_servicesf _get_market_sync_service():
+    return _market_data_services
+
+
+def _get_market_sync_service():
     return _market_sync_service or _get_market_data_services(force=True).market_sync
 
 
