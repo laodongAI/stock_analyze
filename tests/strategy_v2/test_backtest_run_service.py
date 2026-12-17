@@ -131,6 +131,14 @@ def _built(snapshot, run_id):
                     "bond_rating": True, "macd_hist": True, "is_suspended": True,
                     "is_redeem_risk": True, "bond_amount": True, "remaining_years": True,
                 },
+                "feature_fresh": {
+                    "bond_rating": True, "macd_hist": True, "is_suspended": True,
+                    "is_redeem_risk": True, "bond_amount": True, "remaining_years": True,
+                },
+                "feature_warmup_complete": {
+                    "bond_rating": True, "macd_hist": True, "is_suspended": True,
+                    "is_redeem_risk": True, "bond_amount": True, "remaining_years": True,
+                },
             },
         }
         contexts.append(DecisionContext(
