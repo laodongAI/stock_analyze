@@ -70,7 +70,7 @@ class MarketKlineHistoryService:
                 weekly_before = week_start.strftime("%Y-%m-%d")
             daily = self.repository.load_daily_page(
                 self.asset, symbol, weekly_before,
-                min(self.daily_source_limit, (limit + 3) * 7 + 10),
+                min(self.daily_source_limit, (limit + 3) * 7),
             )
             rows = self.resample_weekly(daily) if not daily.empty else daily
             if (before_text and self.weekly_cursor_mode == "before_day"
