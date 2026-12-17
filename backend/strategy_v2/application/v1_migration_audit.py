@@ -146,6 +146,89 @@ def _paper_preset_inventory() -> list[dict]:
     return result
 
 
+def _legacy_typed_strategy_inventory(conn, tables: set[str]) -> dict[str, Any]:
+    """Inventory V1 typed definitions, versions, lifecycle events and validation evidence."""
+    required = {
+        "strategy_definition", "strategy_definition_version",
+        "strategy_lifecycle_event", "strategy_validation_evidence",
+    }
+    present = required.intersection(tables)
+
+    def read_rows(table: str, order_by: str) -> list[dict[str, Any]]:
+        if table not in tables:
+            return []
+        cursor = conn.execute(f'SELECT * FROM "{table}" ORDER BY {order_by}')
+        names = [str(item[0]) for item in cursor.description]
+        return [dict(zip(names, tuple(row), strict=True)) for row in cursor.fetchall()]
+
+    definitions = {
+        str(row.get("strategy_id")): row
+        for row in read_rows("strategy_definition", "strategy_id")
+    }
+    events_by_version: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for row in read_rows("strategy_lifecycle_event", "event_id"):
+        key = (str(row.get("strategy_id") or ""), int(row.get("version") or 0))
+        events_by_version.setdefault(key, []).append(row)
+    evidence_by_version: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for row in read_rows("strategy_validation_evidence", "evidence_id"):
+        key = (str(row.get("strategy_id") or ""), int(row.get("version") or 0))
+        evidence_by_version.setdefault(key, []).append(row)
+
+    records = []
+    invalid_json_fields = []
+    for version_row in read_rows("strategy_definition_version", "strategy_id,version"):
+        strategy_id = str(version_row.get("strategy_id") or "")
+        version = int(version_row.get("version") or 0)
+        key = (strategy_id, version)
+        try:
+            snapshot = json.loads(version_row.get("snapshot_json") or "{}")
+            parse_status = "valid"
+        except (TypeError, ValueError, UnicodeDecodeError):
+            snapshot = None
+            parse_status = "invalid_json"
+            invalid_json_fields.append({
+                "strategy_id": strategy_id, "version": version,
+                "field": "snapshot_json", "reason": "invalid_source_json",
+            })
+        source_snapshot = {
+            "definition": definitions.get(strategy_id),
+            "version": version_row,
+            "snapshot": snapshot,
+            "lifecycle_events": events_by_version.get(key, []),
+            "validation_evidence": evidence_by_version.get(key, []),
+        }
+        definition = definitions.get(strategy_id) or {}
+        records.append({
+            "strategy_id": strategy_id, "version": version,
+            "kind": str(version_row.get("kind") or definition.get("kind") or "unknown"),
+            "name": str(definition.get("name") or strategy_id),
+            "lifecycle": str(version_row.get("lifecycle") or ""),
+            "parse_status": parse_status,
+            "source_digest": _canonical_digest(source_snapshot),
+            "snapshot": source_snapshot,
+            "lifecycle_event_count": len(events_by_version.get(key, [])),
+            "validation_evidence_count": len(evidence_by_version.get(key, [])),
+        })
+
+    versioned_ids = {str(row.get("strategy_id") or "") for row in records}
+    orphan_definitions = [
+        row for strategy_id, row in definitions.items() if strategy_id not in versioned_ids
+    ]
+    return {
+        "tables_present": sorted(present),
+        "table_counts": {table: _table_count(conn, tables, table) for table in sorted(required)},
+        "definition_count": len(definitions),
+        "version_count": len(records),
+        "lifecycle_event_count": sum(len(rows) for rows in events_by_version.values()),
+        "validation_evidence_count": sum(len(rows) for rows in evidence_by_version.values()),
+        "orphan_definition_count": len(orphan_definitions),
+        "orphan_definitions": orphan_definitions,
+        "invalid_json_fields": invalid_json_fields,
+        "records": records,
+        "migration_status": "native_importer_available_execution_blocked_parity_pending",
+    }
+
+
 def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                                        manifest_records: list[dict]) -> dict[str, Any]:
     """Reconcile every source identity and also report stale/unexpected manifest rows."""
@@ -257,7 +340,9 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     legacy_tables = (
         "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
         "rs_position", "rs_order", "rs_account", "rs_backtest", "rs_review",
-        "rs_iteration", "selection_snapshot",
+        "rs_iteration", "selection_snapshot", "strategy_definition",
+        "strategy_definition_version", "strategy_lifecycle_event",
+        "strategy_validation_evidence",
     )
     counts = {name: _table_count(conn, tables, name) for name in legacy_tables}
     schema: dict[str, Any] = {}
@@ -387,6 +472,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
     research = _research_catalog()
     paper_presets = _paper_preset_inventory()
     history = _history_inventory(conn, tables)
+    legacy_typed = _legacy_typed_strategy_inventory(conn, tables)
 
     # StrategySet presets are a separate in-code source from paper fusion presets.
     set_presets = []
@@ -420,6 +506,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
         "fusion_strategy_version": fusion_records,
         "paper_strategy_presets": paper_presets,
         "strategy_lab": research,
+        "legacy_typed_strategy": legacy_typed["records"],
     }
     source_migration_status = _source_manifest_reconciliation(
         source_families, native_target.get("manifest_records", []),
@@ -439,6 +526,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
 
     source_records = (
         len(set_inventory) + len(set_presets) + len(fusion_records) + len(research) + len(paper_presets)
+        + len(legacy_typed["records"])
     )
     return {
         "source_inventory": {
@@ -467,6 +555,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
                 "records": research,
                 "migration_status": "native research-only catalog importer implemented; parity pending",
             },
+            "legacy_typed_strategy": legacy_typed,
             "history_and_references": history,
             "v2_selection_tables_not_v1_sources": v2_selection_tables,
             "rule_engines": rule_engines,
