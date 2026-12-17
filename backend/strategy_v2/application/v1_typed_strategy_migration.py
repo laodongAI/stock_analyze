@@ -29,8 +29,11 @@ def _find_asset(repository: SQLiteStrategyRepository, migration_asset_key: str):
         for asset in page:
             latest = int(asset.get("latest_version") or 0)
             if latest:
-                version = repository.get_version(asset["asset_id"], latest)
-                if version["metadata"].get("migration_asset_key") == migration_asset_key:
+                versions = repository.list_versions(asset["asset_id"])
+                if any(
+                    version["metadata"].get("migration_asset_key") == migration_asset_key
+                    for version in versions
+                ):
                     return asset
         if len(page) < 500:
             return None
