@@ -179,3 +179,26 @@ A migration stage is complete only when all applicable gates pass:
 P0 syntax repair and executable baseline -> P1 legacy-import/layer convergence ->
 P2 independent-database inventory, mapping and migration runner -> P3 V1/V2
 behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead to deleting legacy packages or switching databases.
+
+
+## 8. P0 source fixes and runner evidence (2026-12-17)
+
+- Commit `f1209fa4fbbd5ca9677dcc45d2ac1ab1122230c4` adds the missing
+  `sqlite3` import in `backend/stock_analysis/strategy_run_ledger.py`.
+  Its `ensure_schema()` defines a nested migration callback annotated with
+  `sqlite3.Connection`; without the import, the callback definition can raise
+  `NameError` before the schema transaction executes. Existing
+  `tests/test_strategy_run_ledger.py` exercises this path through account
+  initialization, but the test has not yet run successfully in an allocated
+  environment.
+- The push workflows for that commit were run and rerun:
+  - CI run `50115010093` (Ubuntu backend and frontend).
+  - Windows compatibility run `50115009978`.
+  Both attempts ended with failure conclusions, but every job reported
+  `runner_id=0`, an empty runner name and `steps=[]`; the job-log endpoint
+  returned no log blob. This is runner/Actions execution evidence only, not
+  evidence that the code or tests failed.
+- The architecture audit now also treats bare `strategy_v2.*` imports as
+  legacy peer-root imports, in addition to `backend.strategy_v2.*`. The
+  regression fixture covers both `stock_analysis.*` and
+  `strategy_v2.*` imports. These new audit tests also await an actual runner.
