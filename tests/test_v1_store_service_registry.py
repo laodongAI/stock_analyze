@@ -140,6 +140,8 @@ def test_real_dynamic_pool_repository_and_snapshot_follow_active_database_path(t
         """INSERT INTO market_tick(ts,code,price,amount,premium)
            VALUES('2026-12-14 10:00:00','113001',100,100000,5)"""
     )
+    # Commit fixture writes before the service opens its independent Unit of Work.
+    first_connection.commit()
 
     first_result = first_service.evaluate(
         "shared-pool-id", "2026-12-14", persist=True,
