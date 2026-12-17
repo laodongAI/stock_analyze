@@ -20,6 +20,8 @@ from typing import Any
 
 import pandas as pd
 
+from domains.market.bar_schedule import bar_grid
+
 from stock_analysis import strategy_set_rules as rules
 from stock_analysis.log import get_logger
 from stock_analysis.strategy_set_engine import CodeData, PAPER_ONLY, Session, _iso
@@ -240,7 +242,6 @@ class RuleSetLiveEngine:
         return result
 
     def _pending_slots(self, key: tuple[str, int], target: pd.Timestamp) -> list[pd.Timestamp]:
-        from .data import bar_grid
         last = self.last_slot.get(key)
         if last is None:
             return []
