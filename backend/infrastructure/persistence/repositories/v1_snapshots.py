@@ -41,7 +41,11 @@ class SQLiteV1SnapshotRepository:
         if not row:
             return pd.DataFrame(), None
         try:
-            return pd.read_json(io.StringIO(row[0]), orient="split", convert_dates=False), row[1]
+            # Identifier columns such as bond codes are numeric-looking strings;
+            # dtype inference would silently turn "123001" into integer 123001.
+            return pd.read_json(
+                io.StringIO(row[0]), orient="split", convert_dates=False, dtype=False,
+            ), row[1]
         except ValueError as exc:
             self.log.warning("快照 %s 解析失败，按无沉淀处理：%s", name, exc)
             return pd.DataFrame(), None
