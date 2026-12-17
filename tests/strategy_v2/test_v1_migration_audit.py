@@ -8,6 +8,10 @@ from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
 from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
 from stock_analysis import strategy_repository
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
+from backend.strategy_v2.application.v1_typed_strategy_migration import (
+    import_v1_typed_strategy_versions_native,
+)
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 
 
 @pytest.fixture
@@ -85,3 +89,43 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
     assert sources["v2_selection_tables_not_v1_sources"]["strategy_combo_selection_run"] == 0
     assert result["v2_target_inventory"]["by_kind"]["buy"] == 1
     assert result["acceptance"]["all_v1_sources_migrated"] is False
+
+    
+def test_typed_strategy_import_preserves_all_native_versions_and_is_idempotent(
+    isolated_legacy_store, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(tmp_path / "strategy-v2.db"))
+    first = StrategyVersion(
+        strategy_id="typed.buy", version=1, kind=StrategyKind.BUY,
+        lifecycle=StrategyLifecycle.DRAFT, definition={"entry": {"mode": "first"}},
+    )
+    strategy_repository.create_version(first, "Typed Buy")
+    second = StrategyVersion(
+        strategy_id="typed.buy", version=2, kind=StrategyKind.BUY,
+        lifecycle=StrategyLifecycle.RESEARCH,
+        definition={"entry": {"mode": "second"}}, parent_version=1,
+    )
+    strategy_repository.create_version(second, "Typed Buy")
+    strategy_repository.register_validation_evidence(
+        "typed-evidence", "typed.buy", 2, "backtest", "test_report", "typed-run",
+        {"passed": True, "metrics": {"trades": 2}},
+    )
+
+    result = import_v1_typed_strategy_versions_native()
+    assert result["source_count"] == 2
+    assert result["imported_count"] == 2
+    assert result["archived_only_blocked_count"] == 0
+
+    target = SQLiteStrategyRepository()
+    assets = target.list_assets(strategy_type="buy", limit=100)
+    asset = next(item for item in assets if target.get_version(
+        item["asset_id"], int(item["latest_version"])
+    )["metadata"].get("migration_asset_key") == "legacy_typed_strategy:typed.buy")
+    versions = target.list_versions(asset["asset_id"])
+    assert [item["version"] for item in versions] == [2, 1]
+    assert versions[0]["metadata"]["source_exact_snapshot"]["validation_evidence"]
+    assert versions[1]["metadata"]["source_version"] == 1
+
+    repeated = import_v1_typed_strategy_versions_native()
+    assert repeated["imported_count"] == 2
+    assert len(target.list_versions(asset["asset_id"])) == 2
