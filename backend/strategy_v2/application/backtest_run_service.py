@@ -323,6 +323,7 @@ class BacktestRunService:
                     or not isinstance(stamp, datetime)
                     or stamp.tzinfo is None
                     or context.as_of.tzinfo is None
+                    or context.as_of != stamp
                     or stamp < start
                     or stamp > end
                     or (previous_stamp is not None and stamp <= previous_stamp)
