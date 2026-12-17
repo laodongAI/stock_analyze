@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.strategy_v2.api import router
-from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+from backend.strategy_v2.application.backtest_submission import BacktestSubmissionService
 from backend.strategy_v2.infrastructure.backtest_job_repository import BacktestJobRepository
 
 
@@ -25,6 +25,22 @@ class _SuiteRepository:
         }
 
 
+class _RunService:
+    @staticmethod
+    def _validate_snapshot(_snapshot):
+        return None
+
+
+def _bind_submission(monkeypatch, repository, suite_repository=None):
+    service = BacktestSubmissionService(
+        suite_repository=suite_repository or _SuiteRepository(),
+        job_repository=repository,
+        run_service=_RunService(),
+    )
+    monkeypatch.setattr(router, "backtest_submission_service", lambda: service)
+    return service
+
+
 def _payload(**overrides):
     payload = {
         "snapshot_id": "snapshot-approved",
@@ -43,9 +59,7 @@ def _payload(**overrides):
 
 def test_async_backtest_api_persists_job_and_returns_202_payload(tmp_path, monkeypatch):
     repository = BacktestJobRepository(str(tmp_path / "jobs.db"))
-    monkeypatch.setattr(router, "_suite_repository", lambda: _SuiteRepository())
-    monkeypatch.setattr(router, "_backtest_jobs", lambda: repository)
-    monkeypatch.setattr(BacktestRunService, "_validate_snapshot", staticmethod(lambda snapshot: None))
+    _bind_submission(monkeypatch, repository)
 
     response = router.enqueue_strategy_backtest(_payload())
     assert response["ok"] is True
@@ -76,9 +90,7 @@ def test_async_backtest_api_idempotency_and_client_market_data_rejection(tmp_pat
 def test_async_backtest_api_freezes_research_suite_and_enqueues_snapshot(tmp_path, monkeypatch):
     repository = BacktestJobRepository(str(tmp_path / "jobs.db"))
     suite_repository = _SuiteRepository()
-    monkeypatch.setattr(router, "_suite_repository", lambda: suite_repository)
-    monkeypatch.setattr(router, "_backtest_jobs", lambda: repository)
-    monkeypatch.setattr(BacktestRunService, "_validate_snapshot", staticmethod(lambda snapshot: None))
+    _bind_submission(monkeypatch, repository, suite_repository)
 
     response = router.enqueue_strategy_backtest(_payload(
         snapshot_id=None, suite_id="suite-research", suite_version=3,
