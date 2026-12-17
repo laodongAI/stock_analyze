@@ -5,6 +5,8 @@ from typing import Any, Callable, Mapping
 
 import pandas as pd
 
+from application.services.backtest_parameters import with_parameter_overrides
+
 
 class FusionPortfolioBacktestError(ValueError):
     pass
@@ -401,8 +403,11 @@ class FusionPortfolioBacktestService:
         }
 
     def _minute_params(self, stop_loss: float, take_profit: float):
-        from dataclasses import replace
-        return replace(self.minute_params, stop_loss=stop_loss, take_profit=take_profit)
+        return with_parameter_overrides(
+            self.minute_params,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+        )
 
 
 
