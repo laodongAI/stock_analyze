@@ -617,9 +617,17 @@ def test_busy_refusal_uses_short_backoff_not_full_cooldown(clock, monkeypatch):
     local = pd.DataFrame({"datetime": pd.to_datetime(["2026-11-23 14:55:00"]),
                           "open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0],
                           "volume": [1.0], "date": pd.to_datetime(["2026-11-23"])})
-    monkeypatch.setattr(store, "load_minute", lambda *a: local)
+    class _LocalBars:
+        def load_minute_page(self, asset, code, period, before=None, limit=501, inclusive=False):
+            return local.copy()
+
+        def merge_minute(self, asset, code, period, frame):
+            return len(frame)
+
+    monkeypatch.setattr(store, "_get_market_bar_repository", lambda: _LocalBars())
     monkeypatch.setattr(store, "ttl", lambda key, seconds, fn, **kw: fn())
     monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+    data._get_market_data_services(force=True)
     calls = []
 
     def window(beg, end):
