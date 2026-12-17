@@ -108,6 +108,12 @@ def derive_session_features(
         raise NativePriceFeatureError("session_feature_non_finite")
     stamp = current[-1].timestamp.astimezone(timezone.utc).isoformat()
     keys = tuple(values)
+    # These two streak heuristics are emitted as conservative research values,
+    # but are not yet semantically equivalent to the V1 habit detectors.
+    # Keep them visible while marking them invalid for executable decisions.
+    validity = {key: True for key in keys}
+    validity["pd_pm_rebound_streak"] = False
+    validity["pd_late_selloff_streak"] = False
     asset_for = {key: "bond" for key in keys}
     for key in keys:
         if key == "stk_day_ret": asset_for[key] = "stock"
@@ -127,11 +133,11 @@ def derive_session_features(
             "price_basis": price_basis, "asset_type": "bond",
             "timeframe": "5m", "bar_timestamp": stamp,
             "as_of": as_of.astimezone(timezone.utc).isoformat(),
-            "closed_bar": True, "fresh": True, "validity": "valid",
+            "closed_bar": True, "fresh": True, "validity": "valid" if all(validity.values()) else "partial",
             "warmup_complete": True,
-            "feature_validity": {key: True for key in keys},
+            "feature_validity": validity,
             "feature_fresh": {key: True for key in keys},
-            "feature_warmup_complete": {key: validity[key] for key in keys},
+            "feature_warmup_complete": {key: True for key in keys},
             "feature_provenance": {
                 key: {"asset_type": asset_for[key], "timeframe": "5m",
                       "bar_timestamp": stamp, **info_for[asset_for[key]]}
