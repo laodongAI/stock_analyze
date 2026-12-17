@@ -86,7 +86,7 @@ class StrategyRuntime:
         metadata = context.features.get("__meta__", {})
         if not isinstance(metadata, Mapping) or metadata.get("closed_bar") is not True:
             return result(SignalType.BLOCKED, "FEATURE_PROVENANCE_MISSING", "特征快照未证明 Bar 已完成")
-        if (metadata.get("fresh") is not True or metadata.get("validity") != "valid"
+        if (metadata.get("fresh") is not True or metadata.get("validity") not in {"valid", "partial"}
                 or metadata.get("warmup_complete") is not True
                 or not metadata.get("source") or not metadata.get("source_revision")
                 or not metadata.get("price_basis")):
@@ -200,8 +200,15 @@ class StrategyRuntime:
             )
 
         feature_validity = metadata.get("feature_validity", {})
-        if not isinstance(feature_validity, Mapping):
-            return result(SignalType.BLOCKED, "FEATURE_VALIDITY_MISSING", "缺少逐特征质量元数据", bindings)
+        feature_fresh = metadata.get("feature_fresh", {})
+        feature_warmup = metadata.get("feature_warmup_complete", {})
+        if not all(isinstance(item, Mapping) for item in (
+            feature_validity, feature_fresh, feature_warmup,
+        )):
+            return result(
+                SignalType.BLOCKED, "FEATURE_QUALITY_METADATA_MISSING",
+                "缺少逐特征有效性、新鲜度或预热质量元数据", bindings,
+            )
         required_features = {
             key
             for kind in ("selection", "buy", "sell", "risk")
@@ -214,10 +221,18 @@ class StrategyRuntime:
                 )
             )
         }
-        invalid_features = sorted(key for key in required_features if feature_validity.get(key) is not True)
+        invalid_features = sorted(
+            key for key in required_features
+            if feature_validity.get(key) is not True
+            or feature_fresh.get(key) is not True
+            or feature_warmup.get(key) is not True
+        )
         if invalid_features:
-            return result(SignalType.BLOCKED, "FEATURE_VALIDITY_BLOCKED",
-                          "策略依赖特征未通过质量校验: " + ", ".join(invalid_features), bindings)
+            return result(
+                SignalType.BLOCKED, "FEATURE_QUALITY_BLOCKED",
+                "策略依赖特征未通过有效性、新鲜度或预热校验: "
+                + ", ".join(invalid_features), bindings,
+            )
         if native_contracts:
             if (
                 not context.market_snapshot_id
