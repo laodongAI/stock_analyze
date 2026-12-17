@@ -295,7 +295,6 @@ def get_quad_tail_query_service():
         fetch_comparison, fetch_bond_kline_tail, fetch_index_kline_tail,
     )
     from stock_analysis.data import fetch_stock_kline_tail
-    from stock_analysis import store
 
     return QuadTailQueryService(
         fetch_comparison=fetch_comparison,
@@ -303,7 +302,7 @@ def get_quad_tail_query_service():
         fetch_index_tail=fetch_index_kline_tail,
         fetch_stock_tail=fetch_stock_kline_tail,
         chart_tail=chart_tail, chart_pool=chart_pool,
-        is_trading_time=store.is_trading_time,
+        is_trading_time=get_quote_response_cache_service().is_trading_time,
     )
 
 
