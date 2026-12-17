@@ -29,8 +29,8 @@ def test_asset_version_diff_and_dependency_graph_are_reconstructable(tmp_path, m
         "expression": _expression(0.2),
         "metadata": {"authoring": "test"},
     })
-    assert second["version"] == 2
-    assert second["parent_version"] == 1
+    assert second["version"]["version"] == 2
+    assert second["version"]["parent_version"] == 1
     diff = compare_strategy_versions(asset_id, 1, 2)
     assert diff["ok"] is True
     assert diff["same_content"] is False
