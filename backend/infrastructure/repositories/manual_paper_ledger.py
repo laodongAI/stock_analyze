@@ -368,7 +368,8 @@ class ManualPaperLedgerRepository:
         self, limit: int = 200, account_id: str | None = None,
     ) -> list[dict]:
         self.ensure_schema()
-        sql = """SELECT e.event_id,e.stop_id,e.event_type,e.occurred_at,e.payload_json,e.created_at
+        sql = """SELECT e.event_id,e.stop_id,e.event_type,e.occurred_at,e.payload_json,e.created_at,
+                        s.account_id
                  FROM fusion_manual_stop_event e
                  JOIN fusion_manual_stop s ON s.stop_id=e.stop_id
                  WHERE e.acknowledged_at IS NULL"""
@@ -632,9 +633,10 @@ class ManualPaperLedgerRepository:
             if qty > max_quantity or price <= 0 or fee < 0 or slippage < 0:
                 raise ValueError("Application fill plan violates locked order constraints")
 
+            current_position_quantity = int(position["quantity"]) if position else 0
             expected_position_quantity = (
-                int(position["quantity"]) + qty if order["side"] == "BUY"
-                else int(position["quantity"]) - qty if position else -1
+                current_position_quantity + qty if order["side"] == "BUY"
+                else current_position_quantity - qty if position else -1
             )
             if int(plan["position_quantity"]) != expected_position_quantity:
                 raise ValueError("Application fill plan position quantity does not reconcile")
