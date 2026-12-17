@@ -182,6 +182,15 @@ def test_parity_service_rejects_uncompleted_run_or_non_five_minute_evidence(tmp_
             evidence_records=_evidence(), v1_strategy_id="legacy-v1",
             v1_strategy_version=1, repository=repository,
         )
+    with __import__("pytest").raises(
+        service_module.ReviewParityUnavailable, match="原生交易回合没有绑定"
+    ):
+        service.run_for_backtest(
+            run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed",
+                 "request": {"timeframe": "5m"}},
+            evidence_records=_evidence(), v1_strategy_id="legacy-v1",
+            v1_strategy_version=1, repository=repository,
+        )
     evidence = _evidence()
     evidence[0]["timeframe"] = "15m"
     evidence[0]["payload"]["timeframe"] = "15m"
