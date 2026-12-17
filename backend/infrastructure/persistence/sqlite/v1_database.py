@@ -10,6 +10,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 
 from infrastructure.persistence.sqlite import connect_sqlite
 from infrastructure.persistence.sqlite import execute_schema_transaction
@@ -55,6 +56,30 @@ def _apply_additive_migrations(conn: sqlite3.Connection) -> None:
             snapshot_columns.add(column)
 
 
+def _enable_wal_mode(conn: sqlite3.Connection, *, timeout: float = 30.0) -> None:
+    """Retry the WAL mode transition when another process is bootstrapping.
+
+    SQLite's journal_mode PRAGMA can return SQLITE_BUSY immediately even when
+    the connection has a busy timeout. Cold-starting multiple worker processes
+    therefore needs an explicit bounded retry around this one-time transition.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.025
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            message = str(exc).lower()
+            if not any(token in message for token in ("locked", "busy")):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, 0.5)
+
+
 def _migrate_additive_schema(conn: sqlite3.Connection) -> None:
     """Serialize additive compatibility migrations across threads and processes."""
     with _schema_migration_lock:
@@ -86,7 +111,7 @@ def get_connection(database_path: str) -> sqlite3.Connection:
             # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
             # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
             with _schema_migration_lock:
-                conn.execute("PRAGMA journal_mode=WAL")
+                _enable_wal_mode(conn)
                 execute_schema_transaction(conn, """
             CREATE TABLE IF NOT EXISTS universe(
               code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
