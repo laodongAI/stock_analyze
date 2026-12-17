@@ -36,6 +36,9 @@ def test_session_features_derive_day_return_and_previous_day_time_patterns():
     assert 575 <= result["pd_high_mod"] <= 900
     assert result["__meta__"]["feature_validity"]["pd_pm_rebound_streak"] is False
     assert result["__meta__"]["feature_validity"]["pd_late_selloff_streak"] is False
+    assert result["__meta__"]["warmup_complete"] is True
+    assert result["__meta__"]["feature_warmup_complete"]["pd_pm_rebound_streak"] is True
+    assert result["__meta__"]["feature_warmup_complete"]["pd_late_selloff_streak"] is True
     assert result["__meta__"]["semantic_status"] == "derived_conservative_not_yet_v1_parity"
 
 
