@@ -54,6 +54,19 @@ that later architecture and parity work is complete.
 
 ## 3. Required architecture completion
 
+Run the static import/layer inventory before moving or deleting packages:
+
+```powershell
+python scripts/audit_backend_architecture.py `
+  --root . `
+  --output data_cache/migration-audit/backend-architecture.json
+```
+
+The report counts Python files by backend package and lists absolute imports
+from legacy package prefixes, grouped by the importing layer. It is deliberately
+read-only. Dynamic imports, runtime `sys.path` changes and plugin loading still
+require runtime verification; do not use this report alone as deletion approval.
+
 1. Build a module ownership/import inventory for all Python packages.
 2. Move FastAPI construction, startup/shutdown and dependency composition into
    `backend/app`; keep HTTP/WebSocket transport in `backend/api`.
