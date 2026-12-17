@@ -17,6 +17,10 @@ def execute_schema_transaction(
     the BEGIN IMMEDIATE / commit / rollback boundary. The optional migration
     callback runs after the DDL script but before commit, allowing PRAGMA-based
     additive migrations to remain atomic with the base schema.
+
+    Parse statement boundaries character-by-character rather than by line:
+    SQLite permits multiple statements on one line, semicolons in quoted
+    literals, and trigger bodies containing internal semicolons.
     """
     if db.in_transaction:
         raise sqlite3.ProgrammingError(
@@ -25,9 +29,9 @@ def execute_schema_transaction(
     db.execute("BEGIN IMMEDIATE")
     statement = ""
     try:
-        for line in script.splitlines(keepends=True):
-            statement += line
-            if sqlite3.complete_statement(statement):
+        for character in script:
+            statement += character
+            if character == ";" and sqlite3.complete_statement(statement):
                 sql = statement.strip()
                 if sql:
                     db.execute(sql)
