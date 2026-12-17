@@ -88,8 +88,22 @@ def evaluate_entry_state(
     """Return one tranche decision; stage advances only after confirmed fills."""
     try:
         _quality(features)
+        params = contract.get("parameters")
+        if not isinstance(params, Mapping):
+            raise EvaluationInputError("entry_parameters_missing")
+        stage = state.get("filled_stage", 0)
+        if not isinstance(stage, int) or isinstance(stage, bool) or stage not in (0, 1, 2):
+            raise EvaluationInputError("filled_stage_missing_or_invalid")
+        tranches = contract.get("tranches", ((0.2, "试探"), (0.3, "加仓"), (0.5, "满仓")))
+        if not isinstance(tranches, (list, tuple)) or len(tranches) != 3:
+            raise EvaluationInputError("entry_tranches_invalid")
+        if stage == 0 and _text(features, "phase") == "PRE":
+            if features.get("__meta__", {}).get("forming_15m") is not True:
+                raise EvaluationInputError("pre_forming_15m_proof_missing")
         style = contract.get("entry_style")
         phases = contract.get("phases", [])
+        if not isinstance(phases, (list, tuple)):
+            raise EvaluationInputError("entry_phases_invalid")
         t1 = t2 = t3 = None
         phase = None
         in_window = None
