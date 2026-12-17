@@ -31,6 +31,7 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
         ("strategy_lab", "records"),
         ("strategy_set_store", "records"),
         ("strategy_set_presets", "builtin_presets"),
+        ("legacy_typed_strategy", "records"),
     )
     expected = [
         (family, str(item["strategy_id"]), int(item["version"]), str(item["source_digest"]))
