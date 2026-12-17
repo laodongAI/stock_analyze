@@ -78,7 +78,8 @@ class ExternalBrokerEvidenceRepository:
                     BEFORE DELETE ON external_broker_fills
                     BEGIN SELECT RAISE(ABORT,'external broker fill evidence is immutable'); END;
             """)
-\n    def create_order_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+
+    def create_order_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
         required = (
             "source", "external_account_id", "external_order_id", "v2_account_id",
             "v2_order_id", "run_id", "snapshot_id", "timeframe", "strategy_version",
