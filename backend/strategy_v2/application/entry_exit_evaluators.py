@@ -88,145 +88,231 @@ def evaluate_entry_state(
     """Return one tranche decision; stage advances only after confirmed fills."""
     try:
         _quality(features)
-        phase = _text(features, "phase")
-        if phase == "PRE":
-            meta = features.get("__meta__", {})
-            if not isinstance(meta, Mapping) or meta.get("forming_15m") is not True:
-                raise EvaluationInputError("pre_forming_15m_proof_missing")
-        params = contract.get("parameters")
-        if not isinstance(params, Mapping):
-            raise EvaluationInputError("entry_parameters_missing")
-        tranches = contract.get("tranches")
-        if not isinstance(tranches, (list, tuple)) or not tranches:
-            raise EvaluationInputError("tranche_contract_missing")
-        stage = state.get("filled_stage", 0)
-        if not isinstance(stage, int) or isinstance(stage, bool) or stage < 0:
-            raise EvaluationInputError("invalid_filled_stage")
-        if stage >= min(3, len(tranches)):
-            return {"action": "HOLD", "reason_code": "ENTRY_TRANCHES_COMPLETE", "filled_stage": stage}
-        mod = _number(features, "mod")
-        time_ok = (
-            _hhmm_minutes(int(params.get("no_buy_before", 945)))
-            <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430)))
-        )
+        style = contract.get("entry_style")
+        phases = contract.get("phases", [])
+        t1 = t2 = t3 = None
+        mod = None
+        stock_strong = None
+        above_ma = None
 
+        if stage == 0:
+            phase = _text(features, "phase")
+            mod = _number(features, "mod")
+            in_window = phase in phases
+            if style == "kdj_node":
+                j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+                k = _number(features, "k15l")
+                low_k = k <= float(params.get("k_bottom_max", 45.0))
+                kdj_bottom = j <= float(params.get("j_bottom", 25.0)) and low_k
+                kdj_decel = (
+                    j <= float(params.get("j_decel", 40.0)) and j < j_prev
+                    and (j - j_prev) >= -float(params.get("j_decel_drop", 8.0))
+                    and low_k
+                )
+                t1 = in_window and (kdj_bottom or kdj_decel)
+            elif style == "panic_rebound":
+                panic_drop = float(params.get("panic_drop_pct", 1.2)) / 100.0
+                panic_now = (
+                    _number(features, "c15_ret") <= -panic_drop
+                    and _number(features, "c15_vr") >= float(params.get("panic_vol_ratio", 2.0))
+                )
+                panic_prev = (
+                    _number(features, "c15_ret_prev") <= -panic_drop
+                    and _number(features, "c15_vr_prev") >= float(params.get("panic_vol_ratio", 2.0))
+                    and _number(features, "c15_age") <= 10
+                )
+                j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+                t1 = (
+                    in_window and (panic_now or panic_prev)
+                    and j <= float(params.get("j_bottom", 25.0)) and j >= j_prev
+                )
+            elif style == "ma_breakout":
+                fresh15 = 0 <= _number(features, "c15_age") <= 5
+                c15_close = _number(features, "c15_close")
+                vol_ok = _number(features, "c15_vr") >= float(params.get("vol_ratio_min", 1.25))
+                breakout15 = (
+                    fresh15 and c15_close > _number(features, "c15_breakout_high") and vol_ok
+                )
+                k, d = _number(features, "k15l"), _number(features, "d15l")
+                pullback_hold = (
+                    _number(features, "low") <= _number(features, "c15_ma5")
+                    and _number(features, "close") >= _number(features, "c15_ma5")
+                    and k >= d
+                )
+                t1 = in_window and (breakout15 or pullback_hold)
+            elif style == "relative_strength":
+                index_available = _number(features, "idx_available") >= 1
+                index_turn = (
+                    index_available and _number(features, "idx_hist5") > 0
+                    and _number(features, "idx_hist5_prev") <= 0
+                )
+                support = (
+                    _number(features, "low") >= _number(features, "c15_low_prev")
+                    or _number(features, "close") >= _number(features, "c15_low_prev")
+                )
+                t1 = (
+                    in_window and support and index_turn
+                    and _number(features, "idx_day_ret") < 0
+                    and (_number(features, "day_ret") - _number(features, "idx_day_ret")) > 0
+                )
+            elif style == "intraday_habit":
+                window = int(params.get("habit_window_minutes", 15))
+                afternoon = _hhmm_minutes(1300) <= mod <= _hhmm_minutes(1345)
+                habit_buy = (
+                    abs(mod - _number(features, "pd_low_mod")) <= window
+                    or (_number(features, "pd_pm_rebound_streak") >= 1 and afternoon)
+                )
+                morning_high = _hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
+                habit_avoid = (
+                    abs(mod - _number(features, "pd_high_mod")) <= window
+                    or (_number(features, "pd_morning_high") >= 1 and morning_high)
+                )
+                j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+                k = _number(features, "k15l")
+                low_k = k <= float(params.get("k_bottom_max", 45.0))
+                kdj_bottom = j <= float(params.get("j_bottom", 25.0)) and low_k
+                kdj_decel = (
+                    j <= float(params.get("j_decel", 40.0)) and j < j_prev
+                    and (j - j_prev) >= -float(params.get("j_decel_drop", 8.0))
+                    and low_k
+                )
+                t1 = in_window and habit_buy and not habit_avoid and (kdj_bottom or kdj_decel)
+            elif style == "growth_sync":
+                phase_ok = phase in {"AT", "POST"}
+                index_available = _number(features, "idx_available") >= 1
+                stock_strict = (
+                    _number(features, "stk_day_ret") >= 0.01
+                    or (_number(features, "stk_hist15") > 0 and _number(features, "stk_ret3") > 0)
+                )
+                t1 = (
+                    in_window and _number(features, "idx_enter_red_vol") > 0
+                    and index_available and phase_ok and stock_strict
+                    and _number(features, "day_ret") > 0
+                )
+            else:
+                raise EvaluationInputError("unknown_entry_style")
+            if params.get("require_stock_entry") is True:
+                stock_strong = (
+                    (_number(features, "stk_day_ret") > float(params.get("stock_strong_day_ret", 0.0))
+                     and _number(features, "stk_ret3") > 0)
+                    or _number(features, "stk_hist15") > 0
+                )
+                t1 = t1 and stock_strong
+            if not t1:
+                return {
+                    "action": "HOLD", "reason_code": "ENTRY_STAGE_1_NOT_CONFIRMED",
+                    "evidence": {"t1": False},
+                }
+
+        elif stage == 1:
+            if style in {"kdj_node", "intraday_habit"}:
+                fresh15 = 0 <= _number(features, "c15_age") <= 5
+                cj, cj_prev = _number(features, "c15_j"), _number(features, "c15_j_prev")
+                ck, ck_prev = _number(features, "c15_k"), _number(features, "c15_k_prev")
+                cd, cd_prev = _number(features, "c15_d"), _number(features, "c15_d_prev")
+                turn_up = (
+                    (cj > cj_prev and ck > ck_prev)
+                    or (ck > cd and ck_prev <= cd_prev)
+                )
+                c15_close = _number(features, "c15_close")
+                rebound = (
+                    c15_close > _number(features, "c15_open")
+                    and c15_close > _number(features, "c15_close_prev")
+                )
+                vol_ok = _number(features, "c15_vr") >= float(params.get("vol_ratio_min", 1.25))
+                bar_up = _number(features, "close") > _number(features, "open")
+                t2 = fresh15 and turn_up and rebound and vol_ok and bar_up
+            elif style == "panic_rebound":
+                c15_age = _number(features, "c15_age")
+                panic_drop = float(params.get("panic_drop_pct", 1.2)) / 100.0
+                panic_now = (
+                    _number(features, "c15_ret") <= -panic_drop
+                    and _number(features, "c15_vr") >= float(params.get("panic_vol_ratio", 2.0))
+                )
+                panic_prev = (
+                    _number(features, "c15_ret_prev") <= -panic_drop
+                    and _number(features, "c15_vr_prev") >= float(params.get("panic_vol_ratio", 2.0))
+                    and c15_age <= 10
+                )
+                j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+                panic_confirm = (
+                    j <= float(params.get("j_bottom", 25.0)) and j >= j_prev
+                )
+                panic_mid = (
+                    _number(features, "c15_mid") if panic_now else
+                    _number(features, "c15_mid_prev") if panic_prev else
+                    _number(features, "prev_close5")
+                )
+                close = _number(features, "close")
+                t2 = (
+                    _number(features, "close") > _number(features, "open")
+                    and _number(features, "vr5") >= float(params.get("panic_confirm_vol_ratio", 1.5))
+                    and panic_confirm
+                    and (close >= panic_mid if (panic_now or panic_prev) else close > _number(features, "prev_close5"))
+                )
+            else:
+                close, open_price = _number(features, "close"), _number(features, "open")
+                t2 = (
+                    close > open_price
+                    and close > _number(features, "prev_close5")
+                    and _number(features, "vr5") >= float(params.get("vol_ratio_min", 1.25))
+                )
+            if not t2:
+                return {
+                    "action": "HOLD", "reason_code": "ENTRY_STAGE_2_NOT_CONFIRMED",
+                    "evidence": {"t2": False},
+                }
+
+        else:
+            stock_strong = (
+                (_number(features, "stk_day_ret") > float(params.get("stock_strong_day_ret", 0.0))
+                 and _number(features, "stk_ret3") > 0)
+                or _number(features, "stk_hist15") > 0
+            ) if params.get("require_stock_strong", True) else True
+            above_ma = (
+                _number(features, "c15_close") >= _number(features, "c15_ma20")
+                if params.get("require_above_ma20", True) else True
+            )
+            t3 = bool(stock_strong and above_ma)
+            if not t3:
+                return {
+                    "action": "HOLD", "reason_code": "ENTRY_STAGE_3_NOT_CONFIRMED",
+                    "evidence": {"t3": False, "stock_strong": stock_strong, "above_ma20": above_ma},
+                }
+
+        # V1 checks the active tranche signal first, then the market gate.
+        # Only the first tranche is constrained by the initial entry time window.
         index_available = _number(features, "idx_available") >= 1
         index_red = index_available and _text(features, "idx_regime15") == "red"
         gate_mode = params.get("gate_mode", "red")
-        index_hist5 = _number(features, "idx_hist5")
-        index_hist5_prev = _number(features, "idx_hist5_prev")
-        index_volume = _number(features, "idx_vr15")
+        index_volume = None
         if gate_mode == "red":
             gate_ok = index_red
         elif gate_mode == "red_volume":
+            index_volume = _number(features, "idx_vr15")
             gate_ok = index_red and index_volume >= float(params.get("gate_vol_ratio", 1.15))
         elif gate_mode == "relaxed":
-            gate_ok = index_red or (index_available and index_hist5 > 0 and index_hist5_prev <= 0)
+            index_hist5 = _number(features, "idx_hist5")
+            index_hist5_prev = _number(features, "idx_hist5_prev")
+            gate_ok = index_red or (
+                index_available and index_hist5 > 0 and index_hist5_prev <= 0
+            )
         else:
             raise EvaluationInputError("unknown_market_gate_mode")
-        in_window = phase in contract.get("phases", [])
-        j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
-        k, k_prev = _number(features, "k15l"), _number(features, "k15l_prev")
-        d, d_prev = _number(features, "d15l"), _number(features, "d15l_prev")
-        low_k = k <= float(params.get("k_bottom_max", 45.0))
-        kdj_bottom = j <= float(params.get("j_bottom", 25.0)) and low_k
-        kdj_decel = (j <= float(params.get("j_decel", 40.0)) and j < j_prev
-                     and (j - j_prev) >= -float(params.get("j_decel_drop", 8.0)) and low_k)
-        kdj_near_bottom = kdj_bottom or kdj_decel
-        c15_age = _number(features, "c15_age")
-        fresh15 = 0 <= c15_age <= 5
-        cj, cj_prev = _number(features, "c15_j"), _number(features, "c15_j_prev")
-        ck, ck_prev = _number(features, "c15_k"), _number(features, "c15_k_prev")
-        cd, cd_prev = _number(features, "c15_d"), _number(features, "c15_d_prev")
-        turn_up = ((cj > cj_prev and ck > ck_prev) or (ck > cd and ck_prev <= cd_prev))
-        c15_close, c15_open = _number(features, "c15_close"), _number(features, "c15_open")
-        rebound = c15_close > c15_open and c15_close > _number(features, "c15_close_prev")
-        vol_ok = _number(features, "c15_vr") >= float(params.get("vol_ratio_min", 1.25))
-        close, open_price = _number(features, "close"), _number(features, "open")
-        prev_close = _number(features, "prev_close5")
-        vr5 = _number(features, "vr5")
-        bar_up = close > open_price
-        momentum_up = bar_up and close > prev_close and vr5 >= float(params.get("vol_ratio_min", 1.25))
-        stock_strong = (
-            (_number(features, "stk_day_ret") > float(params.get("stock_strong_day_ret", 0.0))
-             and _number(features, "stk_ret3") > 0)
-            or _number(features, "stk_hist15") > 0
-        )
-        above_ma = c15_close >= _number(features, "c15_ma20")
-        breakout15 = fresh15 and c15_close > _number(features, "c15_breakout_high") and vol_ok
-        pullback_hold = (_number(features, "low") <= _number(features, "c15_ma5")
-                         and close >= _number(features, "c15_ma5") and ck >= cd)
-
-        style = contract.get("entry_style")
-        panic_now = False
-        panic_prev = False
-        if style == "panic_rebound":
-            panic_drop = float(params.get("panic_drop_pct", 1.2)) / 100.0
-            panic_now = (_number(features, "c15_ret") <= -panic_drop
-                         and _number(features, "c15_vr") >= float(params.get("panic_vol_ratio", 2.0)))
-            panic_prev = (_number(features, "c15_ret_prev") <= -panic_drop
-                          and _number(features, "c15_vr_prev") >= float(params.get("panic_vol_ratio", 2.0))
-                          and c15_age <= 10)
-        if style == "kdj_node":
-            t1 = in_window and kdj_near_bottom
-        elif style == "panic_rebound":
-            t1 = in_window and (panic_now or panic_prev) and j <= float(params.get("j_bottom", 25.0)) and j >= j_prev
-        elif style == "ma_breakout":
-            t1 = in_window and (breakout15 or pullback_hold)
-        elif style == "relative_strength":
-            support = (_number(features, "low") >= _number(features, "c15_low_prev")
-                       or close >= _number(features, "c15_low_prev"))
-            index_turn = index_available and index_hist5 > 0 and index_hist5_prev <= 0
-            t1 = in_window and support and index_turn and _number(features, "idx_day_ret") < 0 and (
-                _number(features, "day_ret") - _number(features, "idx_day_ret") > 0
-            )
-        elif style == "intraday_habit":
-            window = int(params.get("habit_window_minutes", 15))
-            afternoon = _hhmm_minutes(1300) <= mod <= _hhmm_minutes(1345)
-            habit_buy = (abs(mod - _number(features, "pd_low_mod")) <= window
-                         or (_number(features, "pd_pm_rebound_streak") >= 1 and afternoon))
-            morning_high = _hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
-            habit_avoid = (abs(mod - _number(features, "pd_high_mod")) <= window
-                           or (_number(features, "pd_morning_high") >= 1 and morning_high))
-            t1 = in_window and habit_buy and not habit_avoid and kdj_near_bottom
-        elif style == "growth_sync":
-            phase_ok = phase in {"AT", "POST"}
-            stock_strict = (_number(features, "stk_day_ret") >= 0.01
-                            or (_number(features, "stk_hist15") > 0 and _number(features, "stk_ret3") > 0))
-            t1 = (in_window and _number(features, "idx_enter_red_vol") > 0
-                  and index_available and phase_ok and stock_strict and _number(features, "day_ret") > 0)
-        else:
-            raise EvaluationInputError("unknown_entry_style")
-
-        if params.get("require_stock_entry") is True:
-            t1 = t1 and stock_strong
-        if style in {"kdj_node", "intraday_habit"}:
-            t2 = fresh15 and turn_up and rebound and vol_ok and bar_up
-        elif style == "panic_rebound":
-            panic_mid = (_number(features, "c15_mid") if panic_now else
-                         _number(features, "c15_mid_prev") if panic_prev else prev_close)
-            t2 = bar_up and vr5 >= float(params.get("panic_confirm_vol_ratio", 1.5)) and (
-                close >= panic_mid if (panic_now or panic_prev) else close > prev_close
-            )
-        else:
-            t2 = momentum_up
-        t3 = (stock_strong if params.get("require_stock_strong", True) else True) and (
-            above_ma if params.get("require_above_ma20", True) else True
-        )
-
-        triggers = (t1, t2, t3)
-        trigger = triggers[min(stage, 2)]
-        if not trigger:
-            return {"action": "HOLD", "reason_code": f"ENTRY_STAGE_{stage + 1}_NOT_CONFIRMED",
-                    "evidence": {"t1": t1, "t2": t2, "t3": t3,
-                                 "stock_strong": stock_strong, "above_ma": above_ma}}
-        # V1 checks the active tranche signal first, then the market gate.
-        # Only the first tranche is constrained by the initial entry time window.
         if not gate_ok:
-            return {"action": "HOLD", "reason_code": "MARKET_GATE_BLOCKED",
-                    "evidence": {"index_red": index_red, "index_volume_ratio": index_volume}}
-        if stage == 0 and not time_ok:
-            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_TIME", "phase": phase}
+            return {
+                "action": "HOLD", "reason_code": "MARKET_GATE_BLOCKED",
+                "evidence": {"index_red": index_red, "index_volume_ratio": index_volume},
+            }
+        if stage == 0:
+            if mod is None:
+                mod = _number(features, "mod")
+            time_ok = (
+                _hhmm_minutes(int(params.get("no_buy_before", 945)))
+                <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430)))
+            )
+            if not time_ok:
+                return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_TIME", "phase": phase}
         ratio, label = tranches[stage]
         cumulative = sum(float(item[0]) for item in tranches[:stage + 1])
         return {
