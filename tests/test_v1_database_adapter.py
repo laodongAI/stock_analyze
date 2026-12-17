@@ -312,3 +312,34 @@ def test_v1_additive_migration_rolls_back_and_recovers_on_next_bootstrap(
         }
     finally:
         recovered.close()
+
+
+def test_v1_database_retries_transient_wal_lock(monkeypatch):
+    class BusyOnceConnection:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, statement):
+            assert statement == "PRAGMA journal_mode=WAL"
+            self.calls += 1
+            if self.calls < 3:
+                raise sqlite3.OperationalError("database is locked")
+            return None
+
+    connection = BusyOnceConnection()
+    monkeypatch.setattr(v1_database.time, "sleep", lambda _delay: None)
+    v1_database._enable_wal_mode(connection)
+    assert connection.calls == 3
+
+
+def test_v1_database_does_not_retry_non_lock_wal_errors():
+    class InvalidPragmaConnection:
+        def execute(self, _statement):
+            raise sqlite3.OperationalError("no such pragma")
+
+    try:
+        v1_database._enable_wal_mode(InvalidPragmaConnection())
+    except sqlite3.OperationalError as exc:
+        assert "no such pragma" in str(exc)
+    else:
+        raise AssertionError("non-lock WAL errors must propagate immediately")
