@@ -118,7 +118,9 @@ def test_builder_creates_asof_context_and_provenance(tmp_path):
     assert built.provenance["index_code"] == "399001"
     assert built.provenance["index_source_revision_count"] == 1
     assert built.provenance["index_source_revisions"] == ["index-rev"]
-    assert built.provenance["index_bar_timestamps"] == [start.isoformat()]
+    assert built.provenance["index_bar_timestamps"] == [
+        start.isoformat(), end.isoformat(),
+    ]
     assert built.contexts[0].execution_mode == "backtest"
 
 
