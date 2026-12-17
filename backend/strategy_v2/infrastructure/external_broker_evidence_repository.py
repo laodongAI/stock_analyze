@@ -171,7 +171,7 @@ class ExternalBrokerEvidenceRepository:
                     if previous_raw != current_raw:
                         db.rollback()
                         raise ExternalBrokerEvidenceError(
-                            f"broker deal identity already exists with different source fields: {key[2]} / {key[3]}"
+                            f"broker deal identity already exists with different payload/source fields: {key[2]} / {key[3]}"
                         )
                     replayed += 1
                     continue
