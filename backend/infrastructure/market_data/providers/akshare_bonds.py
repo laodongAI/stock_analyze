@@ -35,6 +35,12 @@ class AkShareBondProvider:
             symbol=symbol,
         )
 
+    def index_daily(self, *, symbol: str):
+        """Fetch index daily bars across AKShare's renamed Sina endpoint."""
+        return self.resolve("index_zh_daily_sina", "stock_zh_index_daily")(
+            symbol=symbol,
+        )
+
     def stock_bid_ask(self, *, symbol: str):
         return self.client.stock_bid_ask_em(symbol=symbol)
 
