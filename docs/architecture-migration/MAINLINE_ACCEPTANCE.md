@@ -22,9 +22,13 @@ separate, explicit cutover approval.
   some imported V1 stateful rules as unsupported/not executable until a
   dedicated evaluator and parity proof exist. An imported strategy record is
   not proof of execution parity.
-- Several closed PRs were not merged: #20, #23, #24 and #25. Their heads are
-  stale/diverged from current `main`; do not merge their branches wholesale.
-  Compare and transplant individual missing changes with tests.
+- Several PRs (#20-#25, #8 and #6) are closed without a merge commit, and
+  their heads are stale/diverged from current `main`. However, corresponding
+  implementation paths for the Fusion Paper services, Strategy Lab optimization,
+  bond detail query, bond announcements and trading rules are present in the
+  current main tree. Therefore, PR state alone does not prove feature absence
+  or presence: compare source and tests at the behavior level, then transplant
+  only verified missing deltas. Never merge these stale branches wholesale.
 - The repository has V1/V2 migration code and PostgreSQL migration-control DDL,
   but those artifacts alone do not prove all rows from both SQLite databases
   have been transformed into the intended target schema.
@@ -36,14 +40,14 @@ separate, explicit cutover approval.
 
 | PR | Topic | State | Handling |
 |---|---|---|---|
-| #25 | Fusion Paper ledger/FIFO | Closed, not merged | Compare ledger, partial-fill, fee-allocation, concurrency and reconciliation changes individually |
-| #24 | Strategy Lab optimization Domain | Closed, not merged | Compare domain/application extraction and preserve tests |
-| #23 | Quote/K-line composition root | Closed, not merged | Compare provider wiring, query services and K-line behavior |
-| #22 | Fusion Paper execution Application | Closed, not merged | Check which service and tests are already represented on main |
-| #21 | Fusion Paper entry decision | Closed, not merged | Check decision semantics and gateway boundaries |
-| #20 | Fusion Paper worker Application | Closed, not merged | Check worker lifecycle, idempotency and recovery |
-| #8 | Bond announcement collector | Closed, not merged | Confirm whether feature is required and whether any equivalent exists on main |
-| #6 | Exchange-specific trading rules | Closed, not merged | Preserve exchange rules and audit tests; do not silently omit |
+| #25 | Fusion Paper ledger/FIFO | Closed, no merge commit | Main has ledger/repository implementations; audit exact accounting, partial fills, fee allocation and concurrency parity |
+| #24 | Strategy Lab optimization Domain | Closed, no merge commit | Main has optimization Application/Domain files; verify behavior and tests |
+| #23 | Quote/K-line composition root | Closed, no merge commit | Main has bond detail query and quote composition work; verify provider wiring and K-line behavior |
+| #22 | Fusion Paper execution Application | Closed, no merge commit | Main has execution Application/gateway paths; verify exact semantics and tests |
+| #21 | Fusion Paper entry decision | Closed, no merge commit | Main has entry decision service; verify policy equivalence and dependency direction |
+| #20 | Fusion Paper worker Application | Closed, no merge commit | Main has worker Application; verify lifecycle, idempotency, restart and recovery |
+| #8 | Bond announcement collector | Closed, no merge commit | Main has announcement collector files; verify full feature and audit evidence |
+| #6 | Exchange-specific trading rules | Closed, no merge commit | Main has trading-rule files; verify exchange semantics and regression tests |
 
 Merged PRs #18, #10, #9 and #5 are historical integration points, not proof
 that later architecture and parity work is complete.
