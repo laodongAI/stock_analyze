@@ -18,7 +18,7 @@ from backend.strategy_v2.application.entry_exit_parity import (
 from backend.strategy_v2.application.execution_parity import run_execution_bar_parity
 from backend.strategy_v2.application.risk_policy_parity import run_risk_policy_parity
 from backend.strategy_v2.application.selection_top10_parity import run_selection_top10_parity
-from backend.strategy_v2.application.v1_native_migration import build_contract
+from backend.strategy_v2.application.v1_native_migration import build_contract_from_definition
 from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 
@@ -129,7 +129,9 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(contract, Mapping):
             raise ValueError(f"{kind} immutable version is missing native_contract")
         validate_native_contract(kind, contract)
-        expected_contract = build_contract(preset, kind, source_version=source_version)
+        expected_contract = build_contract_from_definition(
+            definition, kind, source_version=source_version,
+        )
         expected_contract["source"]["source_digest"] = source_digest
         actual_contract = json.loads(json.dumps(dict(contract), ensure_ascii=False))
         expected_comparison = json.loads(json.dumps(expected_contract, ensure_ascii=False))
