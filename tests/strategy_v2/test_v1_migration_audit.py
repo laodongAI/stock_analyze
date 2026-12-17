@@ -44,6 +44,10 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
         ),
         "V2样本",
     )
+    strategy_repository.register_validation_evidence(
+        "evidence-fixture", "v2_fixture", 1, "backtest", "test_report", "report-001",
+        {"passed": True, "metrics": {"trades": 1}},
+    )
 
     conn = store.connect()
     conn.execute("""INSERT INTO selection_snapshot(
@@ -64,6 +68,13 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
     assert sources["paper_strategy_presets"]["record_count"] == len(PAPER_PRESETS)
     assert sources["strategy_lab"]["trade_count"] > 0
     assert sources["strategy_lab"]["event_count"] > 0
+    assert sources["legacy_typed_strategy"]["definition_count"] == 1
+    assert sources["legacy_typed_strategy"]["version_count"] == 1
+    assert sources["legacy_typed_strategy"]["records"][0]["kind"] == "buy"
+    assert sources["legacy_typed_strategy"]["records"][0]["lifecycle_event_count"] == 1
+    assert sources["legacy_typed_strategy"]["records"][0]["validation_evidence_count"] == 1
+    assert sources["legacy_typed_strategy"]["records"][0]["source_digest"]
+    assert sources["history_and_references"]["table_counts"]["strategy_definition_version"] == 1
     assert all(item["source_digest"] and item["builder_id"] for item in sources["strategy_lab"]["records"])
     assert sources["history_and_references"]["table_counts"]["selection_snapshot"] == 1
     assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["present"] is True
