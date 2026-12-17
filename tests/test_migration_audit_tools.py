@@ -87,3 +87,16 @@ def test_backend_architecture_audit_reports_syntax_errors(tmp_path: Path) -> Non
 
     assert report["syntax_error_count"] == 1
     assert report["syntax_errors"][0]["path"] == "backend/application/broken.py"
+
+
+
+def test_backend_architecture_audit_does_not_exclude_repo_under_venv_parent(tmp_path: Path) -> None:
+    project = tmp_path / "venv" / "checkout"
+    backend = project / "backend" / "application"
+    backend.mkdir(parents=True)
+    (backend / "service.py").write_text("VALUE = 1\\n", encoding="utf-8")
+
+    report = inspect_tree(project)
+
+    assert report["backend_python_file_count"] == 1
+    assert report["package_python_file_counts"]["application"] == 1

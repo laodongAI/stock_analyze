@@ -58,7 +58,7 @@ def inspect_tree(root: Path) -> dict[str, Any]:
     python_files = sorted(
         path for path in backend.rglob("*.py")
         if not any(part in {".venv", "venv", "__pycache__", ".pytest_cache"}
-                   for part in path.parts)
+                   for part in path.relative_to(backend).parts)
     )
 
     for path in python_files:
