@@ -37,7 +37,11 @@ def execute_schema_transaction(
                     db.execute(sql)
                 statement = ""
         if statement.strip():
-            raise sqlite3.OperationalError("incomplete schema SQL statement")
+            # A single final statement without a trailing semicolon is valid
+            # SQLite input (the migration manifest schema uses this form).
+            if not sqlite3.complete_statement(statement + ";"):
+                raise sqlite3.OperationalError("incomplete schema SQL statement")
+            db.execute(statement)
         if migration is not None:
             migration(db)
         db.commit()
