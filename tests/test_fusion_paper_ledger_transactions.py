@@ -601,7 +601,9 @@ def test_multiprocess_duplicate_buy_sell_fills_replay_and_recover_after_restart(
     buy_trace = repo.get_paper_order_trace(buy["order_id"])
     assert buy_trace["order"]["filled_quantity"] == 20
     assert len(buy_trace["fills"]) == 2
-    assert len([e for e in buy_trace["lifecycle_events"] if e["event_type"] == "partial_fill"]) == 2
+    assert [e["event_type"] for e in buy_trace["lifecycle_events"]] == [
+        "created", "partial_fill", "filled",
+    ]
 
     sell = repo.enqueue_paper_exit_order(
         buy_trace["position"]["position_id"],
