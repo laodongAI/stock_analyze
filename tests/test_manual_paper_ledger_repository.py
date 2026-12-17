@@ -1046,6 +1046,7 @@ def test_manual_order_fill_replays_canonical_result_after_order_completion(tmp_p
         account["account_id"], "123001", "BUY", 100, 50,
         (now - timedelta(minutes=1)).isoformat(),
         (now + timedelta(minutes=30)).isoformat(), "canonical-fill-replay",
+        stop_price=45,
     )
     bar_at = now.isoformat()
     first = repo.apply_manual_order_fill(

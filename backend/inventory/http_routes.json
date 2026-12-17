@@ -1,8 +1,8 @@
 {
   "source_branch": "main",
-  "generated_from": "AST-like decorator scan of backend/server/routers and backend/strategy_v2/api/router.py",
+  "generated_from": "AST decorator scan of backend/api/v1/routers",
   "note": "Static decorator inventory. Verify dynamically mounted routes and runtime conditions with FastAPI OpenAPI/route smoke tests.",
-  "total_routes": 323,
+  "total_routes": 318,
   "routers": [
     {
       "file": "backend/api/v1/routers/backtest.py",
@@ -700,7 +700,7 @@
     },
     {
       "file": "backend/api/v1/routers/quotes.py",
-      "route_count": 46,
+      "route_count": 41,
       "routes": [
         {
           "method": "GET",
@@ -785,26 +785,6 @@
         {
           "method": "GET",
           "path": "/api/bond_sr"
-        },
-        {
-          "method": "GET",
-          "path": "/api/quad_tail"
-        },
-        {
-          "method": "GET",
-          "path": "/api/chart/{kind}/{code}/kline/history"
-        },
-        {
-          "method": "GET",
-          "path": "/api/bond/{code}/kline/history"
-        },
-        {
-          "method": "GET",
-          "path": "/api/bond/{code}/profile-history"
-        },
-        {
-          "method": "GET",
-          "path": "/api/bond/{code}/events"
         },
         {
           "method": "GET",

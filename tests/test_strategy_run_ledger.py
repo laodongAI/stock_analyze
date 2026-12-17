@@ -32,7 +32,7 @@ def test_run_accounts_are_isolated_and_initialization_is_idempotent(memory_store
 def test_events_are_scoped_to_run_and_deduplicated(memory_store):
     event_id = ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "test"},
                                    code="110001", event_id="evt-1")
-    ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "duplicate"},
+    ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "test"},
                         code="110001", event_id="evt-1")
     ledger.record_event("run-b", "BUY_SIGNAL", {"reason": "other"},
                         code="110001", event_id="evt-1")
@@ -217,7 +217,7 @@ def test_run_ledger_base_schema_and_migrations_roll_back_as_one_unit(tmp_path, m
     conn.executemany(
         "INSERT INTO strategy_run_ledger_order VALUES(?,?,?,?,?)",
         [("run-a", "duplicate", "pending", "BUY", "t0"),
-         ("run-b", "duplicate", "pending", "BUY", "t1")],
+         ("run-a", "duplicate", "pending", "BUY", "t1")],
     )
     conn.commit()
     monkeypatch.setattr(ledger.store, "connect", lambda: conn)

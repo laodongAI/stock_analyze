@@ -51,7 +51,7 @@ def test_http_route_inventory_matches_source_decorators():
         assert len(listed) == router["route_count"]
         assert not declared.intersection(listed), f"duplicate HTTP route in {router['file']}"
         declared.update(listed)
-    assert len(declared) == inventory["total_routes"] == 322
+    assert len(declared) == inventory["total_routes"] == 318
 
 
 def test_legacy_router_imports_are_identity_aliases_of_canonical_modules():

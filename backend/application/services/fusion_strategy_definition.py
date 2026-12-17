@@ -35,7 +35,7 @@ class FusionStrategyDefinitionService:
             raise FusionStrategyDefinitionError("策略名称不能为空且不能超过80个字符")
         description = str(payload.get("description", "")).strip()[:500]
         config = self.validate_config(payload.get("config"))
-        execution = payload.get("execution") or {}
+        execution = payload.get("execution", {})
         if not isinstance(execution, dict):
             raise FusionStrategyDefinitionError("execution必须是对象")
         try:
