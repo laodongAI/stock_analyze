@@ -7,6 +7,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.strategy_v2.api import router
+from backend.strategy_v2.application.external_broker_ingestion import ExternalBrokerEvidenceIngestionService
+from backend.strategy_v2.application.external_reconciliation import ExternalBrokerRunReconciliationService
+from backend.strategy_v2.application.eastmoney_deal_adapter import normalize_eastmoney_deals
+from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
+from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import V1EastMoneyDealReader
+from types import SimpleNamespace
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
     ExternalBrokerEvidenceRepository,
 )
@@ -25,6 +31,42 @@ class _RunRepository:
         return dict(self.run)
 
 
+
+def _bind_ingestion(monkeypatch, evidence, *, run_repository=None,
+                    paper_repository=None, reader=None):
+    service = ExternalBrokerEvidenceIngestionService(
+        run_repository=run_repository or _RunRepository({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "account_id": "paper-1", "status": "completed",
+        }),
+        paper_account_repository=paper_repository or SimpleNamespace(get_order=lambda _id: {}),
+        report_repository=SimpleNamespace(get_report=lambda _id: None),
+        evidence_repository=evidence,
+        deal_reader=reader or SimpleNamespace(load_deals=lambda **_kwargs: {
+            "rows": [], "source": "test", "database": "test.db",
+            "row_count": 0, "missing_deal_id_count": 0,
+        }),
+        normalize_deals=normalize_eastmoney_deals,
+    )
+    monkeypatch.setattr(
+        router, "external_broker_evidence_ingestion_service", lambda: service,
+    )
+    return service
+
+
+def _bind_reconciliation(monkeypatch, evidence, run_repository, paper_repository):
+    service = ExternalBrokerRunReconciliationService(
+        run_repository=run_repository,
+        evidence_repository=evidence,
+        paper_account_repository=paper_repository,
+        rebuild_round_trips=rebuild_round_trips,
+    )
+    monkeypatch.setattr(
+        router, "external_broker_run_reconciliation_service", lambda: service,
+    )
+    return service
+
+
 def _stamp(day, hour, minute):
     return datetime(2026, 12, day, hour, minute, tzinfo=TZ)
 
@@ -37,9 +79,10 @@ def test_create_external_order_mapping_checks_exact_v2_order_ownership(monkeypat
         def get_order(self, order_id):
             return {"order_id": order_id, "account_id": "paper-1", "run_id": "run-1",
                     "snapshot_id": "snapshot-1", "strategy_version": "buy-v1"}
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(run))
-    monkeypatch.setattr(router, "_paper_accounts", lambda: Paper())
-    monkeypatch.setattr(router, "_external_broker_evidence", lambda: evidence)
+    _bind_ingestion(
+        monkeypatch, evidence, run_repository=_RunRepository(run),
+        paper_repository=Paper(),
+    )
     result = router.create_external_broker_order_mapping({
         "source": "eastmoney", "external_account_id": "broker-1",
         "external_order_id": "broker-order-1", "v2_account_id": "paper-1",
@@ -110,12 +153,14 @@ def test_external_reconciliation_reports_same_run_fill_and_fifo_variances(monkey
         source="eastmoney", external_account_id="broker-1",
         candidates=normalized["candidates"],
     )
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository({
-        "run_id": "run-1", "snapshot_id": "snapshot-1",
-        "account_id": account["account_id"], "status": "completed",
-    }))
-    monkeypatch.setattr(router, "_paper_accounts", lambda: paper)
-    monkeypatch.setattr(router, "_external_broker_evidence", lambda: evidence)
+    _bind_reconciliation(
+        monkeypatch, evidence,
+        _RunRepository({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "account_id": account["account_id"], "status": "completed",
+        }),
+        paper,
+    )
     result = router.get_external_broker_run_reconciliation(
         "run-1", external_account_id="broker-1",
     )
@@ -144,11 +189,14 @@ def test_external_reconciliation_fails_closed_for_blocked_evidence(monkeypatch, 
         source="eastmoney", external_account_id="broker-1",
         candidates=normalized["candidates"],
     )
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository({
-        "run_id": "run-1", "snapshot_id": "snapshot-1",
-        "account_id": "paper-1", "status": "completed",
-    }))
-    monkeypatch.setattr(router, "_external_broker_evidence", lambda: evidence)
+    _bind_reconciliation(
+        monkeypatch, evidence,
+        _RunRepository({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "account_id": "paper-1", "status": "completed",
+        }),
+        SQLitePaperAccountRepository(database),
+    )
     result = router.get_external_broker_run_reconciliation(
         "run-1", external_account_id="broker-1",
     )
@@ -183,7 +231,9 @@ def test_ocr_sync_endpoint_reads_v1_deal_table_and_persists_mapped_fill(monkeypa
         "strategy_version": "buy-v1",
     })
     monkeypatch.setenv("V1_MARKET_DB_PATH", v1_database)
-    monkeypatch.setattr(router, "_external_broker_evidence", lambda: evidence)
+    _bind_ingestion(
+        monkeypatch, evidence, reader=V1EastMoneyDealReader(v1_database),
+    )
     result = router.sync_external_broker_deals_from_ocr({
         "external_account_id": "broker-1", "timezone": "Asia/Shanghai", "limit": 100,
     })
