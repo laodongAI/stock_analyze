@@ -355,7 +355,7 @@ class ReviewParityService:
 
     def run_for_backtest(
         self, *, run: Mapping[str, Any], evidence_records: Sequence[Mapping[str, Any]],
-        v2_trade_reconstruction: Mapping[str, Any],
+        v2_trade_reconstruction: Mapping[str, Any] | None = None,
         v1_strategy_id: str, v1_strategy_version: int,
         repository: Any,
     ) -> dict[str, Any]:
