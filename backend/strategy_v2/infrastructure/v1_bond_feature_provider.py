@@ -212,7 +212,9 @@ class V1BondFeatureProvider:
         feature_fresh = dict(indicator_metadata.get("feature_fresh", {}))
         for key in indicator_metadata.get("feature_units", {}):
             if not key.startswith(("stock_", "index_", "sector_", "prev_stock_", "prev_index_", "prev_sector_")):
-                feature_fresh[key] = bool(tick_fresh and indicator_metadata.get("fresh") is True)
+                # Technical indicators are derived from the completed bond Bar,
+                # not from the independently sampled live/fundamental Tick.
+                feature_fresh[key] = bool(indicator_metadata.get("fresh") is True)
         for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
                     "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg"):
             feature_fresh[key] = bool(tick_fresh and feature_validity.get(key) is True)
@@ -225,10 +227,18 @@ class V1BondFeatureProvider:
             "source": "v1_point_in_time_features",
             "source_revision": source_revision,
             "price_basis": indicator_metadata.get("price_basis", "raw"),
-            "validity": "valid" if complete and indicator_metadata.get("validity") == "valid" else "degraded",
+            "validity": (
+                "valid" if complete and indicator_metadata.get("validity") == "valid"
+                else "partial" if indicator_metadata.get("validity") == "valid"
+                and indicator_metadata.get("fresh") is True
+                else "degraded"
+            ),
             "warmup_complete": indicator_metadata.get("warmup_complete") is True,
             "closed_bar": True,
-            "fresh": bool(tick_fresh and indicator_metadata.get("fresh") is True),
+            # Global freshness describes the decision Bar/indicator snapshot.
+            # Tick-derived fundamentals and status are gated independently by
+            # feature_fresh / feature_validity below.
+            "fresh": bool(indicator_metadata.get("fresh") is True),
             "feature_units": feature_units,
             "feature_validity": feature_validity,
             "profile_observed": profile_ok,
