@@ -27,10 +27,15 @@ UNSUPPORTED = {
 }
 
 
-def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[str, Any]:
+def build_contract_from_definition(
+    definition: Mapping[str, Any], kind: str, *, source_version: int = 1,
+) -> dict[str, Any]:
+    """Build a native contract without normalizing the immutable V1 source JSON."""
     if kind not in KINDS:
         raise ValueError(f"unknown strategy kind: {kind}")
-    source = preset.to_definition()
+    if not isinstance(definition, Mapping):
+        raise TypeError("V1 strategy definition must be a mapping")
+    source = dict(definition)
     rules = dict(source.get("rules") or {})
     selection = dict(source.get("selection") or {})
     account = dict(source.get("account") or {})
@@ -57,9 +62,9 @@ def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[s
         "schema_version": 1,
         "source": {
             "system": "stock_analysis.strategy_set_presets",
-            "strategy_id": preset.strategy_id, "version": int(source_version),
+            "strategy_id": str(source.get("strategy_id") or ""), "version": int(source_version),
             "definition_version": source.get("definition_version"),
-            "source_digest": content_hash(source), "regularities": preset.regularities,
+            "source_digest": content_hash(source), "regularities": str(source.get("regularities") or ""),
         },
         "rule_mappings": mappings,
         "parity": {
@@ -156,6 +161,13 @@ def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[s
         "missing_data_policy": "block_new_entry_allow_risk_reduction",
         "legacy_snapshot": {"rules": rules, "account": account},
     }
+
+
+def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[str, Any]:
+    """Compatibility wrapper for callers holding a V1 StrategySet object."""
+    return build_contract_from_definition(
+        preset.to_definition(), kind, source_version=source_version,
+    )
 
 
 def import_v1_presets_native(
