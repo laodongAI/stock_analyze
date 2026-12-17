@@ -18,8 +18,9 @@ def _service(**overrides):
     calls = []
     metadata = {}
     def accumulate(asset, code, period, window, **kwargs):
+        result = window("20261214", "20261214")
         metadata.update(kwargs.get("volume_metadata") or {})
-        return window("20261214", "20261214")
+        return result
     defaults = {
         "accumulate_minute": accumulate,
         "fetch_eastmoney": lambda *args: calls.append("eastmoney") or _frame(),
