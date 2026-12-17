@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import pandas as pd
+
 
 class QuadTailQueryService:
     """Build the established quad-tail response from bounded local history reads."""
@@ -49,9 +51,9 @@ class QuadTailQueryService:
                 "stock_chg": self._number(row.get("stock_chg")),
             })
             raw_stock_code = row.get("stock_code")
-            if raw_stock_code is not None:
+            if raw_stock_code is not None and pd.notna(raw_stock_code):
                 candidate = str(raw_stock_code).strip()
-                if candidate and candidate.lower() != "nan":
+                if candidate:
                     stock_code = candidate
 
         jobs = {
