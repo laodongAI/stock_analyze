@@ -103,11 +103,14 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
         )
         connection.execute(
             """INSERT INTO v1_migration_manifest VALUES(
-                'family','source',1,'digest',
+                ?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+            )""",
+            (
+                "family", "source", 1, "digest",
                 '{"assets":{"buy":{"asset_id":"asset-linked","version":1},'
                 '"sell":{"asset_id":"asset-missing","version":2}}}',
-                'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
-            )"""
+                "imported_blocked", "{}",
+            ),
         )
         connection.execute(
             """INSERT INTO v1_migration_manifest VALUES(
