@@ -80,7 +80,9 @@ def test_dynamic_pool_validates_and_persists_only_complete_point_in_time_snapsho
         ).fetchone()
         assert row[0] == "dynamic_eod"
         assert row[1] == '["123001"]'
-        historical = service.evaluate("dynamic-1", "2026-12-13")\n        assert historical["snapshot_available"] is False\n        assert historical["unknown_metrics"]["price"] == 2
+        historical = service.evaluate("dynamic-1", "2026-12-13")
+        assert historical["snapshot_available"] is False
+        assert historical["unknown_metrics"]["price"] == 2
     finally:
         connection.close()
 
