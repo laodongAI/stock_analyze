@@ -15,7 +15,7 @@ from typing import Any
 
 
 LEGACY_PREFIXES = (
-    "server", "stock_analysis",
+    "server", "stock_analysis", "strategy_v2",
     "backend.server", "backend.stock_analysis", "backend.strategy_v2",
 )
 LAYER_PREFIXES = (
@@ -134,7 +134,7 @@ def main() -> int:
     if args.output:
         output = args.output.expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(rendered + "\n", encoding="utf-8")
+        output.write_text(rendered + "\\n", encoding="utf-8")
     if args.strict and (report["syntax_error_count"] or report["legacy_import_reference_count"]):
         return 2
     return 0

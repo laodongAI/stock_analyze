@@ -1,6 +1,6 @@
 # Mainline migration acceptance and database migration plan
 
-**Baseline:** `main` at `fa1adb7c5b7f61e376083cec202e31a0ee80c8cd` (2026-12-17).
+**Baseline:** `main` at `24541b1d9499821ace101718498d44ec1072e698` (2026-12-17).
 
 
 This document is an acceptance ledger, not a claim that migration is complete.

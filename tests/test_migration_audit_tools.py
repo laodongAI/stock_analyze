@@ -51,22 +51,29 @@ def test_backend_architecture_audit_groups_legacy_imports_by_layer(tmp_path: Pat
     (backend / "application" / "services").mkdir(parents=True)
     (backend / "domains" / "strategy").mkdir(parents=True)
     (backend / "stock_analysis").mkdir(parents=True)
+    (backend / "strategy_v2" / "application").mkdir(parents=True)
 
     (backend / "application" / "services" / "use_case.py").write_text(
-        "from stock_analysis import data\n", encoding="utf-8"
+        "from stock_analysis import data\\n", encoding="utf-8"
     )
     (backend / "domains" / "strategy" / "rules.py").write_text(
-        "from backend.infrastructure.persistence import repository\n", encoding="utf-8"
+        "from backend.infrastructure.persistence import repository\\n", encoding="utf-8"
+    )
+    (backend / "strategy_v2" / "application" / "service.py").write_text(
+        "from strategy_v2.domain import models\\n", encoding="utf-8"
     )
     (backend / "stock_analysis" / "data.py").write_text(
-        "VALUE = 1\n", encoding="utf-8"
+        "VALUE = 1\\n", encoding="utf-8"
     )
 
     report = inspect_tree(tmp_path)
-    assert report["backend_python_file_count"] == 3
-    assert report["legacy_import_reference_count"] == 1
+    assert report["backend_python_file_count"] == 4
+    assert report["legacy_import_reference_count"] == 2
     assert report["legacy_imports_by_source_layer"]["application"] == {
         "stock_analysis": 1
+    }
+    assert report["legacy_imports_by_source_layer"]["strategy_v2"] == {
+        "strategy_v2.domain": 1
     }
     assert report["syntax_error_count"] == 0
 
@@ -74,7 +81,7 @@ def test_backend_architecture_audit_groups_legacy_imports_by_layer(tmp_path: Pat
 def test_backend_architecture_audit_reports_syntax_errors(tmp_path: Path) -> None:
     backend = tmp_path / "backend"
     (backend / "application").mkdir(parents=True)
-    (backend / "application" / "broken.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+    (backend / "application" / "broken.py").write_text("def broken(:\\n    pass\\n", encoding="utf-8")
 
     report = inspect_tree(tmp_path)
 
