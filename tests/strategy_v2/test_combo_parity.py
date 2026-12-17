@@ -151,3 +151,15 @@ def test_combo_execution_parity_requires_same_approved_suite_and_market_snapshot
             "market_snapshot_id": "market-snapshot-1",
             "components": components,
         })
+
+
+def test_combo_contract_audit_preserves_exact_source_json_numeric_types():
+    case = _binding_case()
+    selection_contract = case["v2"]["bound_versions"]["selection"]["metadata"]["native_contract"]
+    assert isinstance(
+        selection_contract["legacy_snapshot"]["selection"]["min_hist_days"], int
+    )
+    assert selection_contract["source"]["source_digest"] == content_hash(
+        case["v1"]["strategy_definition"]
+    )
+    assert audit_combo_bindings(case)["status"] == "parity"
