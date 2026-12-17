@@ -30,6 +30,7 @@ def test_reconciliation_requires_every_source_manifest_and_exact_digest():
         "strategy_set_presets": {"builtin_presets": [
             {"strategy_id": "builtin-a", "version": 1, "source_digest": "builtin-digest"},
         ]},
+        "legacy_typed_strategy": {"records": []},
     }
     entries = {
         ("fusion_strategy_version", "fusion-a", 2): {
