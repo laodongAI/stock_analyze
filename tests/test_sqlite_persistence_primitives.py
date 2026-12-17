@@ -294,3 +294,44 @@ def test_sqlite_unit_of_work_rolls_back_on_exception(tmp_path):
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollback_probe'"
         ).fetchone() is None
+
+
+def test_schema_transaction_splits_multiple_statements_on_one_line(tmp_path):
+    database = tmp_path / "same-line-schema.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        execute_schema_transaction(
+            connection,
+            "CREATE TABLE first_table(value TEXT); CREATE TABLE second_table(value TEXT); "
+            "CREATE TABLE literal_table(value TEXT DEFAULT 'left;right');",
+        )
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert {"first_table", "second_table", "literal_table"} <= tables
+        assert connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='literal_table'"
+        ).fetchone()["sql"].find("'left;right'") >= 0
+        assert connection.in_transaction is False
+
+
+def test_schema_transaction_keeps_trigger_internal_semicolons_together(tmp_path):
+    database = tmp_path / "same-line-trigger.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        execute_schema_transaction(
+            connection,
+            "CREATE TABLE audit(value TEXT); CREATE TABLE source(value TEXT); "
+            "CREATE TRIGGER source_audit AFTER INSERT ON source BEGIN "
+            "INSERT INTO audit(value) VALUES(NEW.value); END; "
+            "CREATE INDEX idx_source_value ON source(value);",
+        )
+        connection.execute("INSERT INTO source(value) VALUES ('ok')")
+        assert connection.execute(
+            "SELECT value FROM audit"
+        ).fetchone()["value"] == "ok"
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_source_value'"
+        ).fetchone() is not None
+        assert connection.in_transaction is False
