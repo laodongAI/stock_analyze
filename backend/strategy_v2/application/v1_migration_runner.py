@@ -18,6 +18,9 @@ from backend.strategy_v2.application.v1_historical_reference_migration import (
     import_v1_historical_records,
 )
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
+from backend.strategy_v2.application.v1_typed_strategy_migration import (
+    import_v1_typed_strategy_versions_native,
+)
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 
@@ -31,6 +34,7 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
         ("strategy_lab", "records"),
         ("strategy_set_store", "records"),
         ("strategy_set_presets", "builtin_presets"),
+        ("legacy_typed_strategy", "records"),
     )
     expected = [
         (family, str(item["strategy_id"]), int(item["version"]), str(item["source_digest"]))
@@ -128,8 +132,8 @@ def run_v1_migration_batch(
     before = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
     source = before["source_inventory"]
 
-    # Ordering is intentional: paper presets may alias fusion versions; history
-    # records resolve their exact StrategySet/fusion source versions.
+    # Ordering is intentional: paper presets may alias fusion versions; typed
+    # V1 assets must be manifested before history links resolve exact source versions.
     fusion = import_v1_fusion_versions_native(strategies, suites, manifest=manifest)
     paper = import_paper_strategy_presets_native(strategies, suites, manifest=manifest)
     strategy_sets = import_v1_presets_native(
@@ -138,6 +142,7 @@ def run_v1_migration_batch(
     strategy_lab = import_strategy_lab_research_native(
         strategies.database_path, manifest=manifest,
     )
+    typed_strategies = import_v1_typed_strategy_versions_native(strategies.database_path)
     history = import_v1_historical_records(strategies.database_path, manifest=manifest)
     after = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
 
@@ -180,10 +185,18 @@ def run_v1_migration_batch(
     )
     aliases = sum(item["status"] == "deduplicated_alias" for item in manifest_statuses)
     imported = sum(item["status"] == "imported_blocked" for item in manifest_statuses)
+    accounted_statuses = imported + aliases + excluded
+    unaccounted_statuses = [
+        item for item in manifest_statuses
+        if item["status"] not in {"imported_blocked", "deduplicated_alias"}
+        and not item["status"].startswith("excluded_")
+    ]
     all_accounted = (
         not missing and not digest_mismatches
         and not history_missing_records and not history_digest_mismatches
-        and len(manifest_statuses) == strategy_reconciliation["expected"]
+        and not unaccounted_statuses
+        and accounted_statuses == strategy_reconciliation["expected"]
+        and int(source.get("legacy_typed_strategy", {}).get("orphan_definition_count", 0)) == 0
     )
     return {
         "source_inventory_before": {
@@ -195,6 +208,7 @@ def run_v1_migration_batch(
             "paper_strategy_presets": paper,
             "strategy_set_versions_and_presets": strategy_sets,
             "strategy_lab_research": strategy_lab,
+            "legacy_typed_strategy_versions": typed_strategies,
             "historical_records": history,
         },
         "reconciliation": {
@@ -205,6 +219,8 @@ def run_v1_migration_batch(
             "imported_blocked": imported,
             "deduplicated_alias": aliases,
             "excluded": excluded,
+            "unaccounted_strategy_statuses": unaccounted_statuses,
+            "orphan_typed_strategy_definitions": int(source.get("legacy_typed_strategy", {}).get("orphan_definition_count", 0)),
             "missing_strategy_sources": missing,
             "strategy_source_digest_mismatches": digest_mismatches,
             "missing_history_records": history_missing,
