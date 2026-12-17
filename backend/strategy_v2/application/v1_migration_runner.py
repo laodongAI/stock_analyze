@@ -132,8 +132,8 @@ def run_v1_migration_batch(
     before = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
     source = before["source_inventory"]
 
-    # Ordering is intentional: paper presets may alias fusion versions; history
-    # records resolve their exact StrategySet/fusion source versions.
+    # Ordering is intentional: paper presets may alias fusion versions; typed
+    # V1 assets must be manifested before history links resolve exact source versions.
     fusion = import_v1_fusion_versions_native(strategies, suites, manifest=manifest)
     paper = import_paper_strategy_presets_native(strategies, suites, manifest=manifest)
     strategy_sets = import_v1_presets_native(
