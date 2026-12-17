@@ -12,7 +12,7 @@ import uuid
 from typing import Any, Callable, Mapping
 
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
-from backend.strategy_v2.application.decision_runtime import StrategyRuntime
+from backend.strategy_v2.application.decision_runtime import DecisionContext, StrategyRuntime
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_run_repository import (
     BacktestRunConflict, BacktestRunError, BacktestRunRepository,
@@ -21,7 +21,7 @@ from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePa
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
-    V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
+    BuiltBacktestInputs, V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
     V1ContextRiskStateError,
 )
 from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
@@ -299,6 +299,55 @@ class BacktestRunService:
                     "diagnostic_error_type": type(exc).__name__,
                     **diagnostic,
                 },
+            )
+            return {"run": failed, "preflight": preflight, "status": "failed"}
+
+        context_contract_error = None
+        if not isinstance(built, BuiltBacktestInputs):
+            context_contract_error = "上下文构建器未返回 BuiltBacktestInputs"
+        elif not built.contexts:
+            context_contract_error = "指定回测区间没有可执行的已完成 Bar 上下文"
+        else:
+            previous_stamp = None
+            for context in built.contexts:
+                if not isinstance(context, DecisionContext):
+                    context_contract_error = "回测上下文包含非 DecisionContext 对象"
+                    break
+                stamp = context.bar_timestamp
+                if (
+                    context.run_id != run_id
+                    or context.snapshot_id != snapshot_id
+                    or context.symbol != code.strip()
+                    or context.timeframe != timeframe
+                    or context.closed_bar is not True
+                    or not isinstance(stamp, datetime)
+                    or stamp.tzinfo is None
+                    or context.as_of.tzinfo is None
+                    or stamp < start
+                    or stamp > end
+                    or (previous_stamp is not None and stamp <= previous_stamp)
+                ):
+                    context_contract_error = "回测上下文的 run/snapshot/标的/周期/时间顺序绑定不一致"
+                    break
+                metadata = context.features.get("__meta__", {})
+                if (
+                    not isinstance(metadata, Mapping)
+                    or metadata.get("bar_timestamp") != stamp.isoformat()
+                    or metadata.get("as_of") != context.as_of.isoformat()
+                    or metadata.get("closed_bar") is not True
+                ):
+                    context_contract_error = "回测上下文特征元数据与 Bar 时间或完成状态不一致"
+                    break
+                previous_stamp = stamp
+        if context_contract_error:
+            self.runs.create_run(
+                run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+                request=request_base,
+            )
+            failed = self.runs.transition(
+                run_id, "failed", error_code="V1_CONTEXT_CONTRACT_ERROR",
+                error_message=context_contract_error,
+                result={"reason": "V1_CONTEXT_CONTRACT_ERROR"},
             )
             return {"run": failed, "preflight": preflight, "status": "failed"}
 
