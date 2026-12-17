@@ -386,3 +386,28 @@ def test_completed_runtime_report_passes_native_review_end_to_end(tmp_path, monk
     assert reviewed["review"]["run_id"] == "native-review-e2e"
     assert reviewed["review"]["snapshot_id"] == snapshot["snapshot_id"]
     assert reviewed["review"]["evidence_manifest_hash"]
+
+
+def test_service_persists_empty_server_context_as_failed_run(tmp_path):
+    path = str(tmp_path / "strategy-v2-empty-context.db")
+    snapshot = _approved_snapshot(path)
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    builder = FakeBuilder(BuiltBacktestInputs((), {}, {"source": "test-v1"}))
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"),
+        preflight=FakePreflight(True), context_builder=builder,
+    )
+
+    result = service.run(
+        run_id="empty-context-run", snapshot_id=snapshot["snapshot_id"],
+        code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=30), account_name="empty-context",
+        starting_cash=100000, window_type="out_of_sample",
+        out_of_sample_start=start, participation_rate=1,
+        slippage_bps=0, fee_rate=0,
+    )
+
+    assert result["status"] == "failed"
+    assert result["run"]["status"] == "failed"
+    assert result["run"]["error_code"] == "V1_CONTEXT_CONTRACT_ERROR"
+    assert result["run"]["result"]["reason"] == "V1_CONTEXT_CONTRACT_ERROR"
