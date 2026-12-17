@@ -100,6 +100,22 @@ def build_contract_from_definition(
             "legacy_snapshot": {"selection": selection},
         }
     if kind == "buy":
+        buy_required_features = [
+            "phase", "mod", "idx_available", "idx_regime15", "idx_vr15",
+            "idx_hist5", "idx_hist5_prev", "j15l", "j15l_prev", "k15l",
+            "d15l", "k15l_prev", "d15l_prev", "c15_age", "c15_j",
+            "c15_j_prev", "c15_k", "c15_k_prev", "c15_d", "c15_d_prev",
+            "c15_close", "c15_open", "c15_close_prev", "c15_vr", "close",
+            "open", "prev_close5", "vr5", "stk_day_ret", "stk_ret3",
+            "stk_hist15", "c15_ma20", "c15_breakout_high", "c15_ma5", "low",
+            "c15_ret", "c15_ret_prev", "c15_vr_prev", "c15_mid",
+            "c15_mid_prev", "c15_low_prev", "day_ret", "idx_day_ret",
+            "idx_enter_red_vol",
+        ]
+        if rules.get("entry_style", "kdj_node") == "intraday_habit":
+            buy_required_features.extend([
+                "pd_low_mod", "pd_pm_rebound_streak", "pd_high_mod", "pd_morning_high",
+            ])
         return {
             **common, "contract_type": "entry_state_machine",
             "timeframes": ["5m", "15m"],
@@ -108,25 +124,20 @@ def build_contract_from_definition(
             "parameters": rules,
             "tranches": rules.get("tranches", ((0.2, "试探"), (0.3, "加仓"), (0.5, "满仓"))),
             "states": ["WAIT_WINDOW", "PROBE", "CONFIRM", "ADD", "FULL", "COOLDOWN"],
-            "required_features": [
-                "phase", "mod", "idx_available", "idx_regime15", "idx_vr15",
-                "idx_hist5", "idx_hist5_prev", "j15l", "j15l_prev", "k15l",
-                "d15l", "k15l_prev", "d15l_prev", "c15_age", "c15_j",
-                "c15_j_prev", "c15_k", "c15_k_prev", "c15_d", "c15_d_prev",
-                "c15_close", "c15_open", "c15_close_prev", "c15_vr", "close",
-                "open", "prev_close5", "vr5", "stk_day_ret", "stk_ret3",
-                "stk_hist15", "c15_ma20", "c15_breakout_high", "c15_ma5", "low",
-                "c15_ret", "c15_ret_prev", "c15_vr_prev", "c15_mid",
-                "c15_mid_prev", "c15_low_prev", "day_ret", "idx_day_ret",
-                "pd_low_mod", "pd_pm_rebound_streak", "pd_high_mod",
-                "pd_morning_high", "idx_enter_red_vol",
-            ],
+            "required_features": buy_required_features,
             "required_timeframes": ["5m", "15m"],
             "signal_bar_policy": "completed_bar_only",
             "fill_policy": "next_executable_bar_only",
             "legacy_snapshot": {"rules": rules},
         }
     if kind == "sell":
+        sell_required_features = [
+            "mod", "idx_available", "idx_regime15", "j15l", "j15l_prev",
+            "k15l", "d15l", "k15l_prev", "d15l_prev", "hist", "hist_prev5",
+            "close", "prev_low5",
+        ]
+        if rules.get("entry_style") == "intraday_habit":
+            sell_required_features.extend(["pd_late_selloff_streak", "pd_morning_high"])
         return {
             **common, "contract_type": "exit_state_machine",
             "timeframes": ["5m", "15m", "30m"], "parameters": rules,
@@ -134,11 +145,7 @@ def build_contract_from_definition(
                          "kdj_top_turn", "macd_green_and_prev_low_break",
                          "max_hold", "take_profit"],
             "states": ["HOLD", "REDUCE", "EXIT", "COOLDOWN"],
-            "required_features": [
-                "mod", "idx_available", "idx_regime15", "j15l", "j15l_prev",
-                "k15l", "d15l", "k15l_prev", "d15l_prev", "hist", "hist_prev5",
-                "close", "prev_low5", "pd_late_selloff_streak", "pd_morning_high",
-            ],
+            "required_features": sell_required_features,
             "required_timeframes": ["5m", "15m", "30m"],
             "legacy_snapshot": {"rules": rules},
         }
