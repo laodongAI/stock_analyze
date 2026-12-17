@@ -1,7 +1,7 @@
 """Application use case for the single-bond backtest endpoint."""
 from __future__ import annotations
 
-from dataclasses import replace
+from application.services.backtest_parameters import with_parameter_overrides
 from typing import Any, Callable
 
 import pandas as pd
@@ -71,8 +71,10 @@ class SingleBondBacktestService:
             raise SingleBondBacktestError("止盈比例需在 0~100% 之间")
         if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
             raise SingleBondBacktestError("成交量倍数或突破窗口参数超出有效范围")
-        params = replace(base, stop_loss=stop_loss, take_profit=take_profit,
-                         vol_mult=vol_mult, breakout_window=breakout_window)
+        params = with_parameter_overrides(
+            base, stop_loss=stop_loss, take_profit=take_profit,
+            vol_mult=vol_mult, breakout_window=breakout_window,
+        )
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")
         if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
