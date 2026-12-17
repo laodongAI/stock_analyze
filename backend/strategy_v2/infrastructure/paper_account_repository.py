@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from backend.strategy_v2.application.errors import AccountError, IdempotencyConflict
 
-from infrastructure.persistence.sqlite import (
+from backend.infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
     execute_schema_transaction,
     strategy_v2_database_path,
