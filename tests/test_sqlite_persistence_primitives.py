@@ -335,3 +335,20 @@ def test_schema_transaction_keeps_trigger_internal_semicolons_together(tmp_path)
             "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_source_value'"
         ).fetchone() is not None
         assert connection.in_transaction is False
+
+
+def test_schema_transaction_accepts_final_statement_without_semicolon(tmp_path):
+    database = tmp_path / "manifest-schema.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        execute_schema_transaction(
+            connection,
+            "CREATE TABLE v1_migration_manifest("
+            "source_family TEXT NOT NULL, source_id TEXT NOT NULL, "
+            "source_version INTEGER NOT NULL CHECK(source_version>0), "
+            "PRIMARY KEY(source_family,source_id,source_version))",
+        )
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='v1_migration_manifest'"
+        ).fetchone() is not None
+        assert connection.in_transaction is False
