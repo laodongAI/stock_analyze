@@ -112,6 +112,35 @@ def test_runtime_uses_exact_approved_snapshot_and_emits_buy_signal(tmp_path) -> 
     assert result.strategy_bindings["buy"]["version"] == 1
 
 
+
+def test_runtime_allows_partial_snapshot_when_every_required_feature_is_valid(tmp_path) -> None:
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    runtime = StrategyRuntime(strategies, suites)
+    context = _context(snapshot)
+    features = dict(context.features)
+    features["optional_unmapped_feature"] = None
+    metadata = dict(features["__meta__"])
+    metadata["validity"] = "partial"
+    metadata["feature_validity"] = {
+        **metadata["feature_validity"], "optional_unmapped_feature": False,
+    }
+    metadata["feature_fresh"] = {
+        **metadata["feature_fresh"], "optional_unmapped_feature": False,
+    }
+    metadata["feature_warmup_complete"] = {
+        **metadata["feature_warmup_complete"], "optional_unmapped_feature": False,
+    }
+    features["__meta__"] = metadata
+    partial = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "features": features,
+    })
+
+    result = runtime.evaluate(partial)
+
+    assert result.signal is SignalType.BUY
+
+
 def test_runtime_blocks_unknown_risk_and_unclosed_bar(tmp_path) -> None:
     strategies, suites, snapshot = _approved_snapshot(tmp_path)
     runtime = StrategyRuntime(strategies, suites)
