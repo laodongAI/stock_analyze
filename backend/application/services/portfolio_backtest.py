@@ -7,6 +7,8 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from application.services.backtest_parameters import with_parameter_overrides
+
 
 class PortfolioBacktestError(ValueError):
     def __init__(self, message: str, status_code: int = 400):
@@ -198,6 +200,11 @@ class PortfolioBacktestService:
 
 
 def replace_params(base, stop_loss, take_profit, vol_mult, breakout_window):
-    from dataclasses import replace
-    return replace(base, stop_loss=stop_loss, take_profit=take_profit,
-                   vol_mult=vol_mult, breakout_window=breakout_window)
+    """Compatibility wrapper retained for callers of the original helper."""
+    return with_parameter_overrides(
+        base,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        vol_mult=vol_mult,
+        breakout_window=breakout_window,
+    )
