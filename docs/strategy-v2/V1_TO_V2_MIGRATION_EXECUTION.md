@@ -22,7 +22,16 @@ Run from E:\stock-analysis:
 git switch main
 git pull --ff-only origin main
 
-python -m pytest tests/strategy_v2/test_v1_migration_cli.py tests/strategy_v2/test_v1_migration_runner.py tests/strategy_v2/test_v1_migration_audit.py tests/strategy_v2/test_v1_historical_reference_migration.py
+python -m pytest `
+  tests/strategy_v2/test_v1_migration_cli.py `
+  tests/strategy_v2/test_v1_migration_runner.py `
+  tests/strategy_v2/test_v1_migration_audit.py `
+  tests/strategy_v2/test_v1_historical_reference_migration.py `
+  tests/strategy_v2/test_v1_migration_repository.py `
+  tests/strategy_v2/test_v1_fusion_migration.py `
+  tests/strategy_v2/test_v1_native_migration.py `
+  tests/strategy_v2/test_v1_paper_preset_migration.py `
+  tests/strategy_v2/test_v1_strategy_lab_migration.py
 
 if ($LASTEXITCODE -ne 0) { throw "Migration tests failed; do not migrate the databases." }
 
@@ -56,7 +65,9 @@ The V2 backup is named strategy_v2.db.pre-v1-migration-<UTC timestamp>.bak besid
 
 ## What this migration does and does not claim
 
-The ordered runner imports legacy strategy definitions into V2 in an execution-blocked state, preserves V1 historical rows in the immutable v1_history_records archive, records explicit strategy-version links, and writes per-source digests/statuses to v1_migration_manifest. Strategy Lab event definitions remain research-only; they are not converted into order-generating strategies.
+The ordered runner imports legacy strategy definitions into V2 in an execution-blocked state, preserves V1 historical rows in the immutable v1_history_records archive, records explicit strategy-version links, and writes per-source digests/statuses to v1_migration_manifest. It also verifies each archived payload digest and checks that history links and trade edges point to archived records. RS-ledger history is resolved only against StrategySet sources, so a coincidentally matching Fusion/Paper strategy ID cannot silently capture an RS record. Strategy Lab event definitions remain research-only; they are not converted into order-generating strategies.
+
+Migration data acceptance now requires all source manifests and history rows to reconcile, archived payload digests to match, no orphan history links/edges, and all explicit historical strategy/trade relationships to resolve. A clean SQLite integrity check alone is not sufficient.
 
 Archived historical rows are not automatically equivalent to native V2 trading records. In particular, a raw rs_order or rs_fill archive row is not evidence that V2 paper_orders or paper_fills has been reconstructed with equivalent lifecycle, cash, fee and FIFO semantics. The report therefore keeps full product acceptance false and execution disabled until those mappings and the V1/V2 replay parity checks are completed.
 
