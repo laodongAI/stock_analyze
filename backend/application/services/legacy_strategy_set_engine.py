@@ -276,6 +276,11 @@ class Session:
         if self.sink:
             self.sink(kind, record)
 
+    def _persist_order(self, order: Order, at: pd.Timestamp) -> None:
+        record = order.to_record(self.strategy_id, self.version)
+        record["event_at"] = _iso(at)
+        self._persist("order", record)
+
     # ---------------- 日/池 ----------------
     def restore(self, *, cash: float | None = None, positions: list[dict[str, Any]] = (),
                 orders: list[dict[str, Any]] = (), rounds: dict[str, int] | None = None,
@@ -348,7 +353,7 @@ class Session:
         self.last_bar[code] = bar_end
         remaining = order.remaining
         if remaining < self.account.lot_size:
-            self._finish_order(order, "filled")
+            self._finish_order(order, "filled", bar_end)
             return None
         if not _in_session(pd.Timestamp(bar["bar_start"]), bar_end):
             return None
@@ -455,21 +460,22 @@ class Session:
         if len(self.fills) > 5000:
             del self.fills[:2500]
         self._persist("fill", record)
-        self._persist("order", order.to_record(self.strategy_id, self.version))
+        if order.remaining >= self.account.lot_size:
+            self._persist_order(order, bar_end)
         self._persist("account", {"strategy_id": self.strategy_id, "version": self.version,
                                   "source": self.source, "cash": self.cash,
                                   "initial_cash": self.account.initial_cash})
         if pos.quantity == 0 and order.side == "SELL":
             self._close_position(pos, order, bar_end)
         if order.remaining < self.account.lot_size:
-            self._finish_order(order, "filled")
+            self._finish_order(order, "filled", bar_end)
         return record
 
-    def _finish_order(self, order: Order, status: str) -> None:
+    def _finish_order(self, order: Order, status: str, at: pd.Timestamp) -> None:
         order.status = status
         if self.pending.get(order.code) is order:
             self.pending.pop(order.code, None)
-        self._persist("order", order.to_record(self.strategy_id, self.version))
+        self._persist_order(order, at)
 
     def _close_position(self, pos: Position, order: Order, at: pd.Timestamp) -> None:
         entry_price = pos.avg_entry_price
@@ -531,7 +537,7 @@ class Session:
                     self._emit("no_fill", code, t, side=order.side, stage=order.stage,
                                reason=f"委托到期撤销：未成交{order.remaining}张（已成交{order.filled}张）",
                                detail={"order_id": order.order_id})
-                self._finish_order(order, "expired")
+                self._finish_order(order, "expired", t)
         # ---- 2. 持仓：更新状态并评估离场 ----
         for code in list(self.positions):
             pos = self.positions[code]
@@ -558,7 +564,7 @@ class Session:
                 self._emit("no_fill", code, t, side=pending.side, stage=pending.stage,
                            reason=f"离场信号优先，撤销未完成的买入委托（未成交{pending.remaining}张）",
                            detail={"order_id": pending.order_id})
-                self._finish_order(pending, "cancelled")
+                self._finish_order(pending, "cancelled", t)
             quantity = pos.quantity
             if detail.get("exit_fraction") == "half":
                 quantity = max(acc.lot_size, pos.quantity // 2 // acc.lot_size * acc.lot_size)
@@ -572,7 +578,7 @@ class Session:
             self.pending[code] = order
             self._emit("signal", code, t, side="SELL", stage="sell", price=close, quantity=quantity,
                        reason=reason, detail=detail)
-            self._persist("order", order.to_record(self.strategy_id, self.version))
+            self._persist_order(order, t)
         # ---- 3. 空仓/未满仓：分批入场 ----
         for code in self.pool:
             if code not in data_by_code:
@@ -684,7 +690,7 @@ class Session:
             self.pending[code] = order
         self._emit("signal", code, t, side="BUY", stage=key, price=close, quantity=quantity,
                    reason=reason, detail=detail)
-        self._persist("order", order.to_record(self.strategy_id, self.version))
+        self._persist_order(order, t)
         self.last_block.pop(code, None)
 
     def _exit_reason(self, data: CodeData, i: int, pos: Position, close: float,
