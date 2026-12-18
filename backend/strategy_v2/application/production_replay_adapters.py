@@ -73,6 +73,12 @@ class LegacyV1StrategySetReplayAdapter:
             raise ValueError("V1 replay scope requires strategy_id")
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             raise ValueError("V1 replay scope requires a positive strategy_version")
+        execution = replay_input["execution_parameters"]
+        selection_mod = scope.get("selection_mod")
+        if not isinstance(selection_mod, int) or isinstance(selection_mod, bool) or selection_mod <= 0:
+            raise ValueError("V1 replay scope requires a fingerprinted positive selection_mod")
+        if not execution.get("cost_scale") or not execution.get("v1_cost_model_id"):
+            raise ValueError("V1 replay requires fingerprinted cost_scale and v1_cost_model_id")
         data_by_code = self._data_builder(replay_input)
         if not isinstance(data_by_code, Mapping) or not data_by_code:
             raise ValueError("V1 data builder returned an empty data_by_code mapping")
@@ -91,8 +97,8 @@ class LegacyV1StrategySetReplayAdapter:
             days=scope.get("days"),
             source="same_input_parity",
             sink=sink,
-            selection_mod=int(scope.get("selection_mod", 585)),
-            cost_scale=float(replay_input["execution_parameters"].get("cost_scale", 1.0)),
+            selection_mod=selection_mod,
+            cost_scale=float(execution["cost_scale"]),
         )
         matching = [
             record for kind, record in records
@@ -249,6 +255,11 @@ class V2BacktestReplayAdapter:
         contexts, future_bars = self._context_builder(replay_input)
         trade = replay_input["trade_inputs"]
         execution = replay_input["execution_parameters"]
+        if not execution.get("execution_model_id"):
+            raise ValueError("V2 replay requires a fingerprinted execution_model_id")
+        for field in ("participation_rate", "slippage_bps", "fee_rate"):
+            if field not in execution:
+                raise ValueError(f"V2 replay requires fingerprinted execution_parameters.{field}")
         start_value = scope.get("out_of_sample_start")
         out_of_sample_start = (
             datetime.fromisoformat(start_value.replace("Z", "+00:00"))
@@ -266,9 +277,9 @@ class V2BacktestReplayAdapter:
             order_sizer=self._order_sizer,
             window_type=str(trade.get("window_type") or "in_sample"),
             out_of_sample_start=out_of_sample_start,
-            participation_rate=float(execution.get("participation_rate", 0.05)),
-            slippage_bps=float(execution.get("slippage_bps", 5.0)),
-            fee_rate=float(execution.get("fee_rate", 0.0005)),
+            participation_rate=float(execution["participation_rate"]),
+            slippage_bps=float(execution["slippage_bps"]),
+            fee_rate=float(execution["fee_rate"]),
         )
         report = dict(result.report)
         orders = list(report.get("orders") or [])
