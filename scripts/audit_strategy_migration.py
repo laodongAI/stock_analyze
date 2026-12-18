@@ -25,12 +25,20 @@ def main() -> int:
         output.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
     acceptance = report["acceptance"]
-    return 0 if (
+    if not (
         acceptance["v1_integrity_ok"]
         and acceptance["v2_integrity_ok"]
         and acceptance["foreign_keys_clean"]
         and acceptance["duplicate_source_references_absent"]
-    ) else 2
+    ):
+        return 3
+    if not (
+        acceptance["source_to_target_mapping_proven"]
+        and acceptance["static_source_ids_mapped"]
+        and acceptance["historical_references_proven"]
+    ):
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
