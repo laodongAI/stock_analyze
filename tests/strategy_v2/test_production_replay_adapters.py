@@ -86,7 +86,8 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
         sink("order", {
             "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
             "code": "123001", "side": "BUY", "quantity": 100, "filled": 0,
-            "status": "pending", "signal_at": "2026-12-15 10:00:00", "reason": "entry",
+            "status": "pending", "signal_at": "2026-12-15 10:00:00",
+            "event_at": "2026-12-15 10:00:00", "reason": "entry",
         })
         for index, (qty, filled, bar_end) in enumerate([
             (40, 40, "2026-12-15 10:05:00"),
@@ -102,7 +103,8 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
                 "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
                 "code": "123001", "side": "BUY", "quantity": 100, "filled": filled,
                 "status": "filled" if filled == 100 else "pending",
-                "signal_at": "2026-12-15 10:00:00", "reason": "entry",
+                "signal_at": "2026-12-15 10:00:00",
+                "event_at": bar_end, "reason": "entry",
             })
         sink("event", {
             "strategy_id": "strategy-a", "version": 2, "event_type": "pool",
@@ -133,6 +135,8 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
 
     assert result["input_fingerprint"] == _fingerprint(inputs)
     assert [item["filled_quantity"] for item in result["order_events"]] == [0, 40, 100]
+    assert [item["status"] for item in result["order_events"]] == ["open", "partial", "filled"]
+    assert [item["event"] for item in result["order_events"]] == ["created", "partial", "filled"]
     assert result["order_events"][0]["order_key"] == adapters.canonical_order_key(
         "123001", "BUY", "2026-12-15T02:00:00+00:00"
     )
