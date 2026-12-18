@@ -208,6 +208,6 @@ class RiskReviewService:
             "risk_policy": dict(policy),
             "backtest_report_id": backtest_report_id,
             "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            "review_engine": "strategy-v2-risk-review-1",
+            "review_engine": "strategy-v2-risk-review-2",
         }
         return self.repository.save_risk_report(suite_id, version, report)
