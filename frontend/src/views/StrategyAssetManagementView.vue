@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
 import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord } from "@/modules/strategy-v2/api";
 
@@ -145,6 +145,14 @@ async function saveSuite():Promise<void>{
  }catch(e){ElMessage.error(e instanceof Error?e.message:"套餐保存失败");}
  finally{saving.value=false;}
 }
+async function changeNodeStatus(node:StrategyNodeSummary):Promise<void>{
+ const status=node.status==="deprecated"?"published":"deprecated";
+ try{
+  await ElMessageBox.confirm("废弃后不能用于新策略表达式；已发布策略版本和历史回放仍保留。","确认基础元素状态变更",{type:"warning"});
+  await setStrategyNodeLifecycle(node.nodeId,node.version,status,"在基础元素目录中调整节点生命周期");
+  ElMessage.success(status==="deprecated"?"基础元素已废弃":"基础元素已恢复");await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"基础元素状态更新失败");}
+}
 function setLayer(value:Layer):void{layer.value=value;}
 function layerTitle():string{return layer.value==="elements"?"基础元素":layer.value==="strategies"?"策略资产":"策略套餐";}
 </script>
@@ -169,7 +177,7 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
    <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
    <el-table v-if="layer==='elements'" :data="visibleNodes" v-loading="loading" stripe @row-click="selectedNode=$event;nodeDialogVisible=true">
     <el-table-column prop="title" label="元素名称" min-width="180"/><el-table-column prop="nodeId" label="标识" min-width="220"/><el-table-column prop="category" label="分类" width="130"/><el-table-column prop="version" label="版本" width="80"/><el-table-column prop="outputType" label="输出类型" width="100"/><el-table-column prop="outputUnit" label="单位" width="110"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="testStatus" label="验证状态" width="100"/>
-    <el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" @click.stop="selectedNode=row;nodeDialogVisible=true">查看</el-button></template></el-table-column>
+    <el-table-column label="操作" width="170"><template #default="{row}"><el-button link type="primary" @click.stop="selectedNode=row;nodeDialogVisible=true">查看</el-button><el-button link :type="row.status==='deprecated'?'success':'danger'" @click.stop="changeNodeStatus(row)">{{row.status==='deprecated'?'恢复':'废弃'}}</el-button></template></el-table-column>
    </el-table>
    <el-table v-else-if="layer==='strategies'" :data="visibleAssets" v-loading="loading" stripe @row-click="inspectAsset">
     <el-table-column prop="name" label="策略名称" min-width="180"/><el-table-column prop="asset_id" label="策略ID" min-width="230"/><el-table-column label="类别" width="110"><template #default>{{kinds.find(k=>k.value===kind)?.label}}</template></el-table-column><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>

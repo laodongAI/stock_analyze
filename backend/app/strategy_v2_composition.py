@@ -199,7 +199,7 @@ def strategy_catalog_read_service() -> Any:
     from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES
 
     return StrategyCatalogService(
-        repository=None,
+        repository=strategy_repository(),
         node_registry=BUILTIN_NODE_REGISTRY,
         feature_types=DEFAULT_FEATURE_TYPES,
     )

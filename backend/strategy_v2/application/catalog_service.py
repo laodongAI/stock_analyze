@@ -29,6 +29,7 @@ class StrategyCatalogService:
         if status is not None and status not in {"draft", "published", "deprecated"}:
             raise ValueError("status 无效")
         nodes = self._node_registry.list_definitions(category)
+        lifecycle = self._repository.list_node_lifecycle() if self._repository is not None else {}
         if q:
             needle = q.casefold()
             nodes = tuple(
@@ -43,13 +44,13 @@ class StrategyCatalogService:
         if output_type:
             nodes = tuple(node for node in nodes if node.output_type == output_type)
         if status:
-            nodes = tuple(node for node in nodes if node.status == status)
+            nodes = tuple(node for node in nodes if lifecycle.get((node.node_id, node.version), node.status) == status)
         return {"ok": True, "nodes": [
             {
                 "node_id": node.node_id, "version": node.version, "title": node.title,
                 "category": node.category, "description": node.description,
                 "formula": node.formula, "tags": list(node.tags),
-                "examples": list(node.examples), "status": node.status,
+                "examples": list(node.examples), "status": lifecycle.get((node.node_id, node.version), node.status),
                 "test_status": node.test_status, "parameter_schema": node.parameter_schema,
                 "output_type": node.output_type,
                 "required_timeframes": list(node.required_timeframes),
@@ -64,6 +65,18 @@ class StrategyCatalogService:
             for node in nodes
         ]}
 
+    def set_node_status(self, node_id: str, version: int, payload: Mapping[str, Any]) -> dict[str, Any]:
+        status = payload.get("status")
+        reason = payload.get("reason", "")
+        known = {(node.node_id, node.version) for node in self._node_registry.list_definitions()}
+        if (node_id, version) not in known:
+            raise ValueError(f"节点版本不存在: {node_id}@v{version}")
+        if status not in {"published", "deprecated"}:
+            raise ValueError("节点状态必须是 published/deprecated")
+        if not isinstance(reason, str) or len(reason) > 240:
+            raise ValueError("reason 必须是240字符以内的说明")
+        return {"ok": True, "node": self._repository.set_node_status(node_id, version, status, reason)}
+
     def list_features(self) -> dict[str, Any]:
         return {"ok": True, "features": [
             {"key": key, "value_type": value.kind}
@@ -75,7 +88,22 @@ class StrategyCatalogService:
 
         if not isinstance(expression, Mapping):
             raise ValueError("expression 必须是对象")
-        return ExpressionTypeChecker(self._node_registry).validate(expression).as_dict()
+        validation = ExpressionTypeChecker(self._node_registry).validate(expression).as_dict()
+        if validation.get("valid") and self._repository is not None:
+            lifecycle = self._repository.list_node_lifecycle()
+            deprecated = [
+                dependency for dependency in validation.get("node_dependencies", [])
+                if isinstance(dependency, Mapping)
+                and lifecycle.get((str(dependency.get("node_id", "")), int(dependency.get("version", 0)))) == "deprecated"
+            ]
+            if deprecated:
+                validation["valid"] = False
+                validation.setdefault("issues", []).extend({
+                    "code": "NODE_DEPRECATED",
+                    "message": f"节点 {item.get('node_id')}@v{item.get('version')} 已废弃，不能用于新策略版本",
+                    "path": "$",
+                } for item in deprecated)
+        return validation
 
     def create_asset(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         expression = payload.get("expression")

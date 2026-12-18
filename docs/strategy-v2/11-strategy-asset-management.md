@@ -4,7 +4,7 @@ Date: 2026-12-18
 
 ## Canonical product hierarchy
 
-1. **Base elements** are the trusted, versioned node registry and feature catalog. The UI exposes search, category/timeframe/type filters and a detail view. Evaluator implementation is trusted backend code; users must not submit Python or arbitrary executable code from the browser. Adding or changing an evaluator requires a reviewed backend implementation and a new node version. Deprecation must never mutate an existing node version.
+1. **Base elements** are the trusted, versioned node registry and feature catalog. The UI exposes search, category/timeframe/type filters, a detail view, and safe deprecate/restore operations. Evaluator implementation is trusted backend code; users must not submit Python or arbitrary executable code from the browser. The catalog supports version-scoped publish/deprecate lifecycle operations with append-only audit history; deprecation blocks new strategy expressions but does not remove the evaluator needed by historical versions. Adding a node or changing its evaluator requires a reviewed backend implementation and a new node version. Existing node versions are never edited in place.
 2. **Strategies** are immutable assets built from the node/feature catalog. Every asset has exactly one type: selection, buy, sell, or risk. Editing means validating the expression and appending a new immutable version. Old versions remain addressable for replay.
 3. **Suites** bind exactly one version from each of the four strategy types. Each picker queries its own strategy_type; the backend independently verifies all four keys, type, version and content hash inside the write transaction.
 

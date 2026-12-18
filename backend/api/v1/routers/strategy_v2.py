@@ -72,13 +72,22 @@ def list_nodes(
     q: Annotated[str | None, Query(max_length=128)] = None,
     timeframe: Annotated[str | None, Query(max_length=16)] = None,
     output_type: Annotated[str | None, Query(max_length=16)] = None,
-    status: Annotated[str | None, Query(max_length=16)] = "published",
+    status: Annotated[str | None, Query(max_length=16)] = None,
 ) -> dict[str, Any]:
     try:
         return strategy_catalog_read_service().list_nodes(
             category=category, q=q, timeframe=timeframe,
             output_type=output_type, status=status,
         )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/nodes/{node_id}/versions/{version}/lifecycle")
+def set_strategy_node_lifecycle(node_id: str, version: int,
+                                payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().set_node_status(node_id, version, payload)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

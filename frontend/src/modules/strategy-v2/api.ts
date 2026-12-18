@@ -565,3 +565,9 @@ export async function setStrategySuiteLifecycle(suiteId: string, status: "active
   if (!response.ok) throw new Error("策略套餐状态更新失败");
   return response.suite;
 }
+
+export async function setStrategyNodeLifecycle(nodeId: string, version: number, status: "published" | "deprecated", reason: string): Promise<StrategyNodeSummary> {
+  const response = await apiPost<{ ok: boolean; node: StrategyNodeSummary }>(`/api/v2/strategy/nodes/${encodeURIComponent(nodeId)}/versions/${version}/lifecycle`, { status, reason });
+  if (!response.ok) throw new Error("基础元素状态更新失败");
+  return response.node;
+}

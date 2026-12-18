@@ -80,6 +80,21 @@ class SQLiteStrategyRepository:
                 CREATE TRIGGER IF NOT EXISTS strategy_asset_lifecycle_no_delete
                   BEFORE DELETE ON strategy_asset_lifecycle_events
                   BEGIN SELECT RAISE(ABORT,'strategy asset lifecycle events are append-only'); END;
+                CREATE TABLE IF NOT EXISTS strategy_node_lifecycle(
+                  node_id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0),
+                  status TEXT NOT NULL CHECK(status IN ('published','deprecated')),
+                  reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+                  PRIMARY KEY(node_id,version));
+                CREATE TABLE IF NOT EXISTS strategy_node_lifecycle_events(
+                  event_id TEXT PRIMARY KEY, node_id TEXT NOT NULL, version INTEGER NOT NULL,
+                  from_status TEXT NOT NULL, to_status TEXT NOT NULL, reason TEXT NOT NULL,
+                  created_at TEXT NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS strategy_node_lifecycle_events_no_update
+                  BEFORE UPDATE ON strategy_node_lifecycle_events
+                  BEGIN SELECT RAISE(ABORT,'strategy node lifecycle events are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS strategy_node_lifecycle_events_no_delete
+                  BEFORE DELETE ON strategy_node_lifecycle_events
+                  BEGIN SELECT RAISE(ABORT,'strategy node lifecycle events are append-only'); END;
                 """,
                 migration=migrate,
             )
@@ -159,6 +174,31 @@ class SQLiteStrategyRepository:
             if row is None: raise StrategyNotFoundError(asset_id)
             latest=db.execute("SELECT MAX(version) AS v FROM strategy_versions WHERE asset_id=?",(asset_id,)).fetchone()["v"]
         return {**dict(row),"latest_version":latest}
+
+
+    def list_node_lifecycle(self) -> dict[tuple[str, int], str]:
+        with closing(self._connect()) as connection, connection as db:
+            rows = db.execute("SELECT node_id,version,status FROM strategy_node_lifecycle").fetchall()
+        return {(row["node_id"], int(row["version"])): row["status"] for row in rows}
+
+    def set_node_status(self, node_id: str, version: int, status: str, reason: str = "") -> dict[str, Any]:
+        if not node_id.strip() or version < 1 or status not in {"published", "deprecated"}:
+            raise ValueError("节点标识、正整数版本或 published/deprecated 状态无效")
+        now = self._now()
+        with closing(self._connect()) as connection, connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM strategy_node_lifecycle WHERE node_id=? AND version=?",
+                             (node_id, version)).fetchone()
+            previous = row["status"] if row else "published"
+            if previous != status:
+                db.execute("INSERT INTO strategy_node_lifecycle_events VALUES(?,?,?,?,?,?,?)",
+                           (str(uuid.uuid4()), node_id, version, previous, status, reason.strip(), now))
+            db.execute("""INSERT INTO strategy_node_lifecycle(node_id,version,status,reason,updated_at)
+                VALUES(?,?,?,?,?) ON CONFLICT(node_id,version) DO UPDATE SET
+                status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at""",
+                (node_id, version, status, reason.strip(), now))
+            db.execute("COMMIT")
+        return {"node_id": node_id, "version": version, "status": status, "reason": reason.strip()}
 
     def set_asset_status(self, asset_id: str, status: str, reason: str = "") -> dict[str, Any]:
         if status not in {"active", "deprecated", "archived"}:
