@@ -92,6 +92,65 @@ def set_strategy_node_lifecycle(node_id: str, version: int,
         raise HTTPException(422, str(exc)) from exc
 
 
+@bp.get("/elements")
+def list_strategy_elements(status: Annotated[str | None, Query(max_length=16)] = None,
+                           q: Annotated[str | None, Query(max_length=128)] = None) -> dict[str, Any]:
+    try:
+        return strategy_catalog_read_service().list_elements(status=status, q=q)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/elements", status_code=201)
+def create_strategy_element(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().create_element(payload)
+    except StrategyExpressionValidationError as exc:
+        raise HTTPException(422, detail={"code": "EXPRESSION_INVALID", "validation": exc.validation}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/elements/{element_id}")
+def get_strategy_element(element_id: str) -> dict[str, Any]:
+    try:
+        return strategy_catalog_read_service().get_element(element_id)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/elements/{element_id}/versions")
+def list_strategy_element_versions(element_id: str) -> dict[str, Any]:
+    try:
+        return strategy_catalog_read_service().list_element_versions(element_id)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/elements/{element_id}/versions", status_code=201)
+def create_strategy_element_version(element_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().create_element_version(element_id, payload)
+    except StrategyExpressionValidationError as exc:
+        raise HTTPException(422, detail={"code": "EXPRESSION_INVALID", "validation": exc.validation}) from exc
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except StrategyConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/elements/{element_id}/lifecycle")
+def set_strategy_element_lifecycle(element_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().set_element_status(element_id, payload)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @bp.get("/features")
 def list_features() -> dict[str, Any]:
     return strategy_catalog_read_service().list_features()

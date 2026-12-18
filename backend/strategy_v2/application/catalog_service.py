@@ -105,38 +105,93 @@ class StrategyCatalogService:
                 } for item in deprecated)
         return validation
 
+    def _expand_elements(self, expression: Mapping[str, Any], seen: tuple[str, ...] = ()) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if expression.get("type") == "element":
+            element_id, version = str(expression.get("element_id") or ""), expression.get("version")
+            if not element_id or not isinstance(version, int) or isinstance(version, bool) or version < 1: raise ValueError("element 引用必须包含 element_id 和正整数 version")
+            identity = f"{element_id}@v{version}"
+            if identity in seen or len(seen) >= 16: raise ValueError("基础元素存在循环引用或嵌套超过16层")
+            element = self._repository.get_element(element_id)
+            if element["status"] != "active": raise ValueError(f"基础元素 {identity} 已停用/废弃，不能用于新版本")
+            record = self._repository.get_element_version(element_id, version)
+            expanded, nested = self._expand_elements(record["expression"], (*seen, identity))
+            refs = [{"element_id": element_id, "version": version, "content_hash": record["content_hash"]}, *nested]
+            unique = {(item["element_id"], item["version"]): item for item in refs}
+            return expanded, [unique[key] for key in sorted(unique)]
+        result: dict[str, Any] = {}; refs: list[dict[str, Any]] = []
+        for key, value in expression.items():
+            if isinstance(value, Mapping):
+                child, child_refs = self._expand_elements(value, seen); result[str(key)] = child; refs.extend(child_refs)
+            elif isinstance(value, list):
+                items = []
+                for item in value:
+                    if isinstance(item, Mapping):
+                        child, child_refs = self._expand_elements(item, seen); items.append(child); refs.extend(child_refs)
+                    else: items.append(item)
+                result[str(key)] = items
+            else: result[str(key)] = value
+        unique = {(item["element_id"], item["version"]): item for item in refs}
+        return result, [unique[key] for key in sorted(unique)]
+
+    def create_element(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        expression = payload.get("expression")
+        if not isinstance(expression, Mapping): raise ValueError("expression 必须是对象")
+        expanded, refs = self._expand_elements(expression); validation = self.validate_expression(expanded)
+        if not validation["valid"]: raise StrategyExpressionValidationError(validation)
+        metadata = payload.get("metadata") or {}
+        if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
+        meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": refs}
+        version = self._repository.create_element(name=str(payload.get("name") or ""), description=str(payload.get("description") or ""), expression=expanded, validation=validation, metadata=meta)
+        return {"ok": True, "element": self._repository.get_element(version["element_id"]), "version": version}
+
+    def create_element_version(self, element_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        expression = payload.get("expression")
+        if not isinstance(expression, Mapping): raise ValueError("expression 必须是对象")
+        expanded, refs = self._expand_elements(expression); validation = self.validate_expression(expanded)
+        if not validation["valid"]: raise StrategyExpressionValidationError(validation)
+        metadata = payload.get("metadata") or {}
+        if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
+        meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": refs}
+        return {"ok": True, "version": self._repository.create_element_version(element_id, expression=expanded, validation=validation, metadata=meta)}
+
+    def list_elements(self, *, status: str | None, q: str | None) -> dict[str, Any]:
+        if status is not None and status not in {"active", "deprecated", "archived"}: raise ValueError("基础元素状态无效")
+        return {"ok": True, "elements": self._repository.list_elements(status=status, q=q)}
+
+    def get_element(self, element_id: str) -> dict[str, Any]: return {"ok": True, "element": self._repository.get_element(element_id)}
+    def list_element_versions(self, element_id: str) -> dict[str, Any]: return {"ok": True, "versions": self._repository.list_element_versions(element_id)}
+
+    def set_element_status(self, element_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        status, reason = payload.get("status"), payload.get("reason", "")
+        if status not in {"active", "deprecated", "archived"}: raise ValueError("status 必须是 active/deprecated/archived")
+        if not isinstance(reason, str) or len(reason) > 240: raise ValueError("reason 必须是240字符以内的说明")
+        return {"ok": True, "element": self._repository.set_element_status(element_id, status, reason)}
+
     def create_asset(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         expression = payload.get("expression")
         if not isinstance(expression, Mapping):
             raise ValueError("expression 必须是对象")
-        validation = self.validate_expression(expression)
-        if not validation["valid"]:
-            raise StrategyExpressionValidationError(validation)
+        expanded, element_refs = self._expand_elements(expression)
+        validation = self.validate_expression(expanded)
+        if not validation["valid"]: raise StrategyExpressionValidationError(validation)
         metadata = payload.get("metadata") or {}
-        if not isinstance(metadata, Mapping):
-            raise ValueError("metadata 必须是对象")
-        if not isinstance(payload.get("name"), str) or not isinstance(payload.get("strategy_type"), str):
-            raise ValueError("name 和 strategy_type 必须是字符串")
-        version = self._repository.create_asset(
-            name=payload["name"], strategy_type=payload["strategy_type"],
-            description=str(payload.get("description", "")), expression=expression,
-            validation=validation, metadata=metadata,
-        )
+        if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
+        if not isinstance(payload.get("name"), str) or not isinstance(payload.get("strategy_type"), str): raise ValueError("name 和 strategy_type 必须是字符串")
+        meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": element_refs}
+        version = self._repository.create_asset(name=payload["name"], strategy_type=payload["strategy_type"], description=str(payload.get("description", "")), expression=expanded, validation=validation, metadata=meta)
         return {"ok": True, "asset": self._repository.get_asset(version["asset_id"]), "version": version}
 
     def create_version(self, asset_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         expression = payload.get("expression")
         if not isinstance(expression, Mapping):
             raise ValueError("expression 必须是对象")
-        validation = self.validate_expression(expression)
-        if not validation["valid"]:
-            raise StrategyExpressionValidationError(validation)
+        expanded, element_refs = self._expand_elements(expression)
+        validation = self.validate_expression(expanded)
+        if not validation["valid"]: raise StrategyExpressionValidationError(validation)
         metadata = payload.get("metadata") or {}
-        if not isinstance(metadata, Mapping):
-            raise ValueError("metadata 必须是对象")
-        return {"ok": True, "version": self._repository.create_version(
-            asset_id, expression=expression, validation=validation, metadata=metadata,
-        )}
+        if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
+        meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": element_refs}
+        return {"ok": True, "version": self._repository.create_version(asset_id, expression=expanded, validation=validation, metadata=meta)}
 
     def list_assets(self, *, strategy_type: str | None, limit: int, offset: int) -> dict[str, Any]:
         if strategy_type is not None and strategy_type not in {"selection", "buy", "sell", "risk"}:
