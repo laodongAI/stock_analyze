@@ -628,6 +628,7 @@ class SameInputReplayService:
             "v2_economic_ledger": v2_result.get("economic_ledger", {}),
             "v1_review": v1_result.get("review"),
             "v2_review": v2_result.get("review"),
+            "v2_fifo_reconstruction": v2_result.get("fifo_reconstruction"),
         }
         # Decision inputs are frozen once and shared; engine outputs remain independent.
         bar_components = frozen["bar_components"]

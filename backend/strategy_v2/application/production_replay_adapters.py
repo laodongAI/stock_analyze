@@ -891,6 +891,7 @@ class V2BacktestReplayAdapter:
             "selection_events": selection_events,
             "economic_ledger": economic_ledger,
             "review": review,
+            "fifo_reconstruction": report.get("trade_reconstruction"),
             "engine_result": {
                 "report_id": report.get("report_id"),
                 "report_hash": report.get("report_hash"),

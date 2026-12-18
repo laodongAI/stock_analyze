@@ -364,11 +364,135 @@ def _compare_economic_ledgers(v1: Mapping[str, Any], v2: Mapping[str, Any]) -> d
         "differences": differences,
         "accounting_methods": {
             "v1": "weighted_average",
-            "v2": "weighted_average_current_paper_account_repository",
-            "fifo_lot_storage_verified": False,
+            "v2": "fifo_reconstructed_from_immutable_fill_stream",
+            "fifo_reconstruction_verified": fifo_accounting["status"] == "parity",
+            "paper_position_display_cost": "aggregate_average_price",
             "lot_cost_method_equivalent": False,
         },
         "compared_fields": list(_ECONOMIC_LEDGER_FIELDS),
+    }
+
+
+def _audit_fifo_reconstruction(
+    reconstruction: Any,
+    fills: Sequence[Mapping[str, Any]],
+    *,
+    replay_scope: Mapping[str, Any],
+    snapshot_id: str,
+) -> dict[str, Any]:
+    """Verify FIFO lot allocations against every immutable V2 fill identity."""
+    if not isinstance(reconstruction, Mapping):
+        return {"status": "insufficient_data", "comparable": False,
+                "reason": "V2 runner did not return its FIFO trade reconstruction."}
+    expected_run = replay_scope.get("run_id")
+    expected_timeframe = replay_scope.get("timeframe")
+    if (
+        reconstruction.get("method") != "FIFO"
+        or reconstruction.get("run_id") != expected_run
+        or reconstruction.get("snapshot_id") != snapshot_id
+        or reconstruction.get("timeframe") != expected_timeframe
+    ):
+        return {"status": "insufficient_data", "comparable": False,
+                "reason": "FIFO reconstruction method/run/snapshot/timeframe binding is incomplete."}
+    closed = reconstruction.get("closed_trade_lots")
+    opened = reconstruction.get("open_lots")
+    summary = reconstruction.get("summary")
+    if not isinstance(closed, list) or not isinstance(opened, list) or not isinstance(summary, Mapping):
+        return {"status": "insufficient_data", "comparable": False,
+                "reason": "FIFO reconstruction is missing closed/open lot arrays or summary."}
+    buy_fills: dict[str, int] = {}
+    sell_fills: dict[str, int] = {}
+    for fill in fills:
+        if not isinstance(fill, Mapping):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "V2 fill evidence contains a non-object row."}
+        fill_id = fill.get("fill_id")
+        quantity = fill.get("quantity")
+        side = str(fill.get("side") or "").upper()
+        if not isinstance(fill_id, str) or not fill_id.strip():
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "V2 FIFO verification requires a stable fill_id on every fill."}
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "V2 FIFO verification requires positive integer fill quantities."}
+        target = buy_fills if side == "BUY" else sell_fills if side == "SELL" else None
+        if target is None or fill_id in buy_fills or fill_id in sell_fills:
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "V2 fill side or fill identity is invalid/duplicated."}
+        target[fill_id] = quantity
+    if not buy_fills or not sell_fills:
+        return {"status": "insufficient_data", "comparable": False,
+                "reason": "FIFO parity requires both entry and exit fills."}
+    consumed_entries: dict[str, int] = defaultdict(int)
+    consumed_exits: dict[str, int] = defaultdict(int)
+    for lot in closed:
+        if not isinstance(lot, Mapping):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Closed FIFO lot evidence contains a non-object row."}
+        entry_id, exit_id, quantity = lot.get("entry_fill_id"), lot.get("exit_fill_id"), lot.get("quantity")
+        if (
+            entry_id not in buy_fills or exit_id not in sell_fills
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+            or lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
+            or lot.get("timeframe") != expected_timeframe
+        ):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Closed FIFO lot has invalid fill lineage, quantity, or run binding."}
+        consumed_entries[str(entry_id)] += quantity
+        consumed_exits[str(exit_id)] += quantity
+    for lot in opened:
+        if not isinstance(lot, Mapping):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Open FIFO lot evidence contains a non-object row."}
+        entry_id, quantity = lot.get("entry_fill_id"), lot.get("remaining_quantity")
+        if (
+            entry_id not in buy_fills
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+            or lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
+            or lot.get("timeframe") != expected_timeframe
+        ):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Open FIFO lot has invalid entry lineage, quantity, or run binding."}
+        consumed_entries[str(entry_id)] += quantity
+    if consumed_entries != buy_fills or consumed_exits != sell_fills:
+        return {"status": "diverged", "comparable": True,
+                "reason": "FIFO lot allocations do not reconcile exactly to V2 entry/exit fills.",
+                "entry_fill_differences": {
+                    key: {"fill": buy_fills.get(key, 0), "lots": consumed_entries.get(key, 0)}
+                    for key in set(buy_fills) | set(consumed_entries)
+                    if buy_fills.get(key, 0) != consumed_entries.get(key, 0)
+                },
+                "exit_fill_differences": {
+                    key: {"fill": sell_fills.get(key, 0), "lots": consumed_exits.get(key, 0)}
+                    for key in set(sell_fills) | set(consumed_exits)
+                    if sell_fills.get(key, 0) != consumed_exits.get(key, 0)
+                }}
+    expected_summary = {
+        "buy_quantity": sum(buy_fills.values()),
+        "sell_quantity": sum(sell_fills.values()),
+        "closed_quantity": sum(item["quantity"] for item in closed),
+        "open_quantity": sum(item["remaining_quantity"] for item in opened),
+        "closed_trade_lots": len(closed),
+        "open_lots": len(opened),
+    }
+    summary_differences = {
+        key: {"expected": value, "actual": summary.get(key)}
+        for key, value in expected_summary.items() if summary.get(key) != value
+    }
+    if summary_differences:
+        return {"status": "diverged", "comparable": True,
+                "reason": "FIFO reconstruction summary does not reconcile to its lot rows.",
+                "summary_differences": summary_differences}
+    return {
+        "status": "parity", "comparable": True, "method": "FIFO",
+        "run_id": expected_run, "snapshot_id": snapshot_id,
+        "timeframe": expected_timeframe,
+        "entry_fill_count": len(buy_fills), "exit_fill_count": len(sell_fills),
+        "closed_lot_count": len(closed), "open_lot_count": len(opened),
+        "buy_quantity": expected_summary["buy_quantity"],
+        "sell_quantity": expected_summary["sell_quantity"],
+        "closed_quantity": expected_summary["closed_quantity"],
+        "open_quantity": expected_summary["open_quantity"],
     }
 
 
@@ -476,17 +600,10 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "v2": dict(v2_review),
         }
 
-    fifo_accounting = {
-        "status": "insufficient_data",
-        "comparable": False,
-        "v1_method": "weighted_average",
-        "v2_method": "weighted_average_current_paper_account_repository",
-        "reason": (
-            "V2 native paper_positions currently stores aggregate average_price and "
-            "does not persist FIFO acquisition lots or sell-side lot allocations."
-        ),
-        "execution_gate": "blocked_until_fifo_lot_ledger_and_replay_evidence",
-    }
+    fifo_accounting = _audit_fifo_reconstruction(
+        case.get("v2_fifo_reconstruction"), case.get("v2_fills") or [],
+        replay_scope=replay_scope, snapshot_id=str(binding.get("snapshot_id") or ""),
+    )
     statuses = (
         [item["status"] for item in bar_results]
         + [selection["status"], fills["status"], orders["status"], ledgers["status"],
