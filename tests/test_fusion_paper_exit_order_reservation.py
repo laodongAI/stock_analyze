@@ -141,3 +141,36 @@ def test_concurrent_exit_order_creation_cannot_over_reserve_position(monkeypatch
     finally:
         for connection in opened:
             connection.close()
+
+
+def test_fusion_paper_order_creation_rolls_back_when_lifecycle_event_fails(monkeypatch):
+    from infrastructure.repositories import fusion_paper_ledger as ledger_module
+
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(store, "connect", lambda: connection)
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    repo.approve_live_variant(
+        "enqueue-rollback", 1, "bull", "baseline", "balanced",
+        {"test": True}, True, force=True,
+    )
+
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("forced lifecycle event failure")
+
+    monkeypatch.setattr(ledger_module, "_record_paper_order_event", fail_event)
+    now = datetime.now(timezone.utc)
+    with pytest.raises(RuntimeError, match="forced lifecycle event failure"):
+        repo.enqueue_paper_order(
+            "enqueue-rollback", 1, "123001", "bull", "baseline",
+            (now - timedelta(minutes=1)).isoformat(),
+            (now + timedelta(hours=1)).isoformat(),
+            10,
+        )
+
+    assert connection.execute(
+        "SELECT COUNT(*) FROM fusion_paper_order WHERE strategy_id='enqueue-rollback'"
+    ).fetchone()[0] == 0
+    assert connection.in_transaction is False
+    connection.close()
