@@ -565,7 +565,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - V1 replay now accepts an exact `decision_timestamps` allow-list. The adapter retains pre-window rows for indicator warm-up but only executes on the exact frozen decision Bars; this prevents warm-up history from silently becoming additional trading sessions.
 - Added a concrete V2 context builder around the existing read-only `V1BacktestContextBuilder`. It checks every context timestamp and source OHLCV against the frozen bond bars, plus optional source-revision attestations. The production factory uses this builder by default.
 - The V2 adapter independently rejects contexts with a different Bar sequence, symbol, timeframe, run ID, snapshot ID, or non-backtest/unclosed/as-of-misaligned context. Future execution Bars must be closed and strictly later than their signal Bar.
-- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 39 test functions across four files; authored only, not executed.
+- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 40 test functions across four files; authored only, not executed.
 
 
 - Same-input parity now requires explicit bond, stock and index OHLCV snapshots plus source revisions. The V2 SQLite context builder verifies historical stock/index mappings and all three source revisions against that frozen package; it rejects missing auxiliary evidence rather than silently comparing different market contexts.
@@ -587,3 +587,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 - Adapter regression fixtures now exercise both production selection-capture paths: V1 Session `pool` sink events and V2 native selection evidence from BacktestRunner decisions. Selection snapshot timestamps are normalized to UTC before cross-engine matching, so equivalent Shanghai and UTC representations are not treated as different Bars.
 - Latest CI attempt after this code update: runs `50220210229` (Ubuntu backend/frontend) and `50220210260` (Windows backend) all ended before the first step; the job step lists are empty. This is runner provisioning failure evidence, not a pytest or frontend build result.
+
+
+- Cross-engine lifecycle timestamps are normalized to UTC before event comparison. This preserves identity when V1 emits Asia/Shanghai wall-clock timestamps and V2 emits UTC timestamps for the same completed Bar. A regression fixture covers the equivalent +08:00/+00:00 sequence.
