@@ -354,3 +354,29 @@ def test_full_replay_parity_never_claims_fifo_until_native_lot_ledger_exists(mon
     assert result["status"] == "not_proven"
     assert result["fifo_accounting"]["status"] == "insufficient_data"
     assert "did not return its FIFO trade reconstruction" in result["fifo_accounting"]["reason"]
+
+
+
+def test_full_replay_parity_detects_fifo_lot_quantity_not_reconciled_to_fills(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_fifo_reconstruction"]["closed_trade_lots"][0]["quantity"] = 99
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["fifo_accounting"]["status"] == "diverged"
+    assert result["status"] == "diverged"
+    assert result["fifo_accounting"]["entry_fill_differences"]["buy-fill-1"] == {
+        "fill": 100, "lots": 99,
+    }
+
+
+def test_full_replay_parity_rejects_fifo_reconstruction_from_another_snapshot(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_fifo_reconstruction"]["snapshot_id"] = "another-snapshot"
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["fifo_accounting"]["status"] == "insufficient_data"
+    assert result["status"] == "not_proven"
