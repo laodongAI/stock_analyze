@@ -539,3 +539,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - V1 strategy-set account capital must exactly match the shared `trade_inputs.starting_cash`; the adapter rejects a mismatched legacy account instead of silently comparing different starting capital.
 - V1 selection cadence and cost scale/model ID, V2 execution model ID/participation/slippage/fee settings, custom order-sizer identity and shared ReviewReport builder identity are all required in the fingerprinted input contract.
 - Production data/context builders must attest to the exact replay fingerprint and are rejected if they mutate the frozen input package. The V1 builder returns `data_by_code` plus the fingerprint; the V2 builder returns contexts, next-Bar data and the fingerprint.
+
+
+- The migration audit CLI exits with code 3 for database integrity/foreign-key/duplicate-reference failures, code 2 when technical integrity is clean but source mapping/static migration/historical linkage is still unproven, and code 0 only when every declared migration acceptance gate is proven.
