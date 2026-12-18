@@ -19,7 +19,7 @@ def main() -> int:
     report = build_rs_native_ledger_mapping_plan(args.v1_db, args.v2_db)
     with open(args.output, "w", encoding="utf-8") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
-        stream.write("\\n")
+        stream.write(chr(10))
     print(json.dumps({
         "native_mapping_ready": report["native_mapping_ready"],
         "fifo_lot_storage": report["fifo_lot_storage"]["status"],

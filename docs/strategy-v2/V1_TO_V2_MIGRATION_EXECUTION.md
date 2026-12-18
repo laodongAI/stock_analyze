@@ -35,6 +35,15 @@ python -m pytest `
 
 if ($LASTEXITCODE -ne 0) { throw "Migration tests failed; do not migrate the databases." }
 
+python scripts/audit_rs_native_ledger_mapping.py `
+  --v1-db "E:\\stock-analysis\\data_cache\\store.db" `
+  --v2-db "E:\\stock-analysis\\data_cache\\strategy_v2.db" `
+  --output "E:\\stock-analysis\\data_cache\\rs_native_ledger_mapping.json"
+
+$rsMappingExit = $LASTEXITCODE
+Write-Host "RS mapping audit exit code: $rsMappingExit"
+Write-Host "RS mapping report: data_cache\\rs_native_ledger_mapping.json"
+
 python scripts/migrate_v1_to_v2.py `
   --v1-db "E:\stock-analysis\data_cache\store.db" `
   --v2-db "E:\stock-analysis\data_cache\strategy_v2.db" `
