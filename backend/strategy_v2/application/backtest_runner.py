@@ -16,6 +16,7 @@ from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepos
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
 from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
+from backend.strategy_v2.domain.account_state import build_account_state_snapshot
 
 
 def _json_safe(value):
@@ -220,7 +221,7 @@ class BacktestRunner:
             decisions: list[Mapping] = []
             peak = float(starting_cash)
             max_drawdown = 0.0
-            for context in ordered:
+            for bar_index, context in enumerate(ordered):
                 if lease_guard is not None:
                     lease_guard()
                 price = context.features.get("bond_price")
@@ -278,10 +279,38 @@ class BacktestRunner:
                     risk_state["estimated_loss_pct"] = max(float(stop_loss_pct), mark_loss_pct)
                     stop_price = average_entry * (1.0 - float(stop_loss_pct) / 100.0)
                     risk_state["stop_triggered"] = current_mark <= stop_price
+                mark_metadata = context.features.get("__meta__", {})
+                mark_revision = str(mark_metadata.get("source_revision") or "")
+                price_basis = str(mark_metadata.get("price_basis") or "")
+                trusted_marks = {}
+                for held in account_state["positions"]:
+                    held_symbol = held["symbol"]
+                    if (held_symbol in last_prices
+                            and last_price_timestamps.get(held_symbol) == context.bar_timestamp
+                            and mark_revision and price_basis):
+                        trusted_marks[held_symbol] = {
+                            "price": last_prices[held_symbol],
+                            "timestamp": context.bar_timestamp,
+                            "source": "v1_backtest_completed_bar",
+                            "source_revision": mark_revision,
+                            "price_basis": price_basis,
+                        }
+                drawdown_value = risk_state.get("portfolio_drawdown_pct")
+                drawdown_value = (
+                    float(drawdown_value) if isinstance(drawdown_value, (int, float))
+                    and not isinstance(drawdown_value, bool) and math.isfinite(float(drawdown_value))
+                    else None
+                )
+                account_snapshot = build_account_state_snapshot(
+                    account_state, trusted_marks, as_of=context.as_of,
+                    portfolio_drawdown_pct=drawdown_value,
+                    equity_curve_revision=f"{run_id}:{context.bar_timestamp.isoformat()}",
+                )
                 execution_context = replace(
                     context, position_quantity=position_quantity,
                     available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
-                    risk_state=risk_state,
+                    risk_state=risk_state, account_id=account["account_id"],
+                    account_state_snapshot=account_snapshot, bar_index=bar_index,
                 )
                 # A historical signal may consume only the immediately next eligible
                 # completed Bar. Passing several future Bars to the engine would book

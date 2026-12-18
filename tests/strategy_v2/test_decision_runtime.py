@@ -23,7 +23,7 @@ def _expr_feature(key, op, value):
     ]}
 
 
-def _approved_snapshot(tmp_path):
+def _approved_snapshot(tmp_path, *, buy_confirm_bars=1, buy_cooldown_bars=0):
     path = str(tmp_path / "strategy-v2.db")
     strategies = SQLiteStrategyRepository(path)
     strategies._now = lambda: "2026-02-28T00:00:00+00:00"
@@ -47,6 +47,10 @@ def _approved_snapshot(tmp_path):
         metadata = {"validation": validation}
         if kind == "selection":
             metadata["selection_config"] = {"target_count": 10}
+        if kind == "buy":
+            metadata["bar_signal_policy"] = {
+                "confirm_bars": buy_confirm_bars, "cooldown_bars": buy_cooldown_bars,
+            }
         if kind == "risk":
             metadata["risk_policy"] = {
                 "max_trade_loss_pct": 2, "stop_loss_pct": 1.5, "max_single_bond_position_pct": 20,
@@ -78,8 +82,8 @@ def _approved_snapshot(tmp_path):
     return strategies, suites, snapshot
 
 
-def _context(snapshot, *, macd_hist=0.2, position=0):
-    timestamp = datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)
+def _context(snapshot, *, macd_hist=0.2, position=0, timestamp=None, bar_index=0):
+    timestamp = timestamp or datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)
     return DecisionContext(
         run_id="paper-run-1", snapshot_id=snapshot["snapshot_id"],
         symbol="123001", timeframe="5m", as_of=timestamp,
@@ -358,3 +362,25 @@ def test_runtime_blocks_native_combo_when_candidate_pool_snapshot_differs(monkey
     result = StrategyRuntime(strategies, suites).evaluate(context)
     assert result.signal is SignalType.BLOCKED
     assert result.reason_code == "CANDIDATE_UNIVERSE_SNAPSHOT_MISMATCH"
+
+
+def test_runtime_persists_consecutive_buy_confirmation_and_cooldown(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(
+        tmp_path, buy_confirm_bars=2, buy_cooldown_bars=1,
+    )
+    runtime = StrategyRuntime(strategies, suites)
+    first = _context(snapshot, bar_index=0)
+    first_result = runtime.evaluate(first)
+    assert first_result.signal is SignalType.HOLD
+    assert first_result.reason_code == "BUY_BAR_CONFIRMING"
+
+    second_time = first.bar_timestamp + timedelta(minutes=5)
+    second = _context(snapshot, timestamp=second_time, bar_index=1)
+    second_result = runtime.evaluate(second)
+    assert second_result.signal is SignalType.BUY
+
+    third_time = second_time + timedelta(minutes=5)
+    third = _context(snapshot, timestamp=third_time, bar_index=2)
+    third_result = runtime.evaluate(third)
+    assert third_result.signal is SignalType.HOLD
+    assert third_result.reason_code == "BUY_BAR_CONFIRMING"
