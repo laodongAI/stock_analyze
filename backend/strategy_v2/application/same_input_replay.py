@@ -352,7 +352,7 @@ class FusionPaperReplayEvidenceCollector:
                     "all_order_fill_totals_match": all(
                         sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
                         + sum(item["quantity"] for item in stop_fills if item["order_id"] == order["order_id"])
-                        <= int(order["filled_quantity"])
+                        == int(order["filled_quantity"])
                         for order in orders
                     ),
                     "historical_lifecycle_complete": False,
