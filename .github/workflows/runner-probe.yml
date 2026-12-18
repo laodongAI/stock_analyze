@@ -1,0 +1,26 @@
+name: Runner allocation probe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ubuntu-hosted-runner-probe:
+    name: Minimal Ubuntu hosted runner probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm runner allocation
+        run: echo "ubuntu-runner-assigned"
+
+  windows-hosted-runner-probe:
+    name: Minimal Windows hosted runner probe
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm runner allocation
+        shell: pwsh
+        run: Write-Output "windows-runner-assigned"
