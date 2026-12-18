@@ -12,7 +12,9 @@ from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 from backend.application.services.legacy_strategy_set_engine import replay as replay_v1
-from backend.strategy_v2.application.same_input_replay import build_replay_fingerprint
+from backend.strategy_v2.application.same_input_replay import (
+    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint,
+)
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 
 
@@ -377,4 +379,34 @@ class V2BacktestReplayAdapter:
         }
 
 
-__all__ = ["LegacyV1StrategySetReplayAdapter", "V2BacktestReplayAdapter"]
+def create_production_same_input_replay_service(
+    *,
+    v1_data_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+    v1_strategy_set_resolver: Callable[[Mapping[str, Any]], list[Any]],
+    v2_backtest_runner: BacktestRunner,
+    v2_context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
+    evidence_collector: FusionPaperReplayEvidenceCollector | None = None,
+    v1_review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    v2_order_sizer: Callable[[Any], int | None] | None = None,
+) -> SameInputReplayService:
+    """Wire the real V1/V2 engines behind the shared frozen-input application entry."""
+    return SameInputReplayService(
+        v1_runner=LegacyV1StrategySetReplayAdapter(
+            data_builder=v1_data_builder,
+            strategy_set_resolver=v1_strategy_set_resolver,
+            review_builder=v1_review_builder,
+        ),
+        v2_runner=V2BacktestReplayAdapter(
+            runner=v2_backtest_runner,
+            context_builder=v2_context_builder,
+            order_sizer=v2_order_sizer,
+        ),
+        evidence_collector=evidence_collector,
+    )
+
+
+__all__ = [
+    "LegacyV1StrategySetReplayAdapter",
+    "V2BacktestReplayAdapter",
+    "create_production_same_input_replay_service",
+]
