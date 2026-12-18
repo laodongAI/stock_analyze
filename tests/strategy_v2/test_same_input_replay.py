@@ -372,9 +372,7 @@ def test_same_input_service_attaches_persisted_fusion_and_manual_evidence(monkey
         return result
 
     inputs = _inputs()
-    inputs.update({
-        "start": datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
-        "end": datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
+    inputs["replay_scope"].update({
         "strategy_id": "strategy-a", "strategy_version": 1, "account_id": "account-a",
     })
     result = module.SameInputReplayService(
