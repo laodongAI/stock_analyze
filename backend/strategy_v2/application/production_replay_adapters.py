@@ -346,6 +346,10 @@ class V2BacktestReplayAdapter:
                 raise ValueError("V2 replay has ambiguous duplicate orders for the same instrument/side/Bar")
             canonical_order_keys[order_id] = stable_key
             canonical_key_owners[stable_key] = order_id
+        fill_sequence_by_id = {
+            str(fill["fill_id"]): int(fill.get("execution_sequence") or 0)
+            for fill in report.get("fills", []) if fill.get("fill_id")
+        }
         event_groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
         for event in events:
             payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
@@ -377,7 +381,11 @@ class V2BacktestReplayAdapter:
                     "ORDER_SUBMITTED": 0, "FILL_RECORDED": 1,
                     "ORDER_BAR_PROCESSED": 2, "ORDER_CANCELLED": 3, "ORDER_EXPIRED": 3,
                 }.get(event_type, 9)
-                return parsed.astimezone(timezone.utc), priority, str(event.get("event_id") or "")
+                fill_sequence = (
+                    fill_sequence_by_id.get(str(event.get("reference_id")), 0)
+                    if event_type == "FILL_RECORDED" else 0
+                )
+                return parsed.astimezone(timezone.utc), priority, fill_sequence, str(event.get("event_id") or "")
 
             # Order by the immutable Bar timestamps carried in event payloads,
             # not the wall-clock time at which SQLite happened to persist them.
