@@ -524,3 +524,10 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - The audit now compares exact V1 `fusion_strategy_version` ID/version keys with V2 strategy-version metadata references and with source ID/version keys in the non-empty migration ledger. Mapping is not marked proven if any source row is unmapped, any target reference is unknown, the ledger is missing/empty, or a source version is referenced by more than one target version.
 - Manual Paper order lifecycle records now have SQLite triggers preventing UPDATE and DELETE. Order mutation and event insertion remain in the same transaction.
 - The real DB report and all test results remain pending execution on the user's Windows environment or a functioning hosted Runner.
+
+
+## 2026-12-18 — Cross-engine stable order identity
+
+- V1 random/persisted order IDs and V2 account order IDs are not assumed to match. Both adapters now derive a canonical order key from instrument, side and the timezone-normalized signal Bar timestamp; raw engine order IDs remain attached for traceability.
+- Fill aggregation uses the canonical order key, allowing partial fills to be compared across engines even when their internal order IDs differ. If an engine emits multiple indistinguishable orders for the same instrument/side/signal Bar, the adapter fails closed instead of guessing an ordinal match.
+- Added adapter assertions that V1 and V2 derive the same canonical key from equivalent signal Bars.
