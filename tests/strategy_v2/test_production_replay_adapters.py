@@ -364,10 +364,13 @@ def test_v1_sqlite_context_builder_attests_each_bar_against_frozen_ohlcv():
         ],
     }
     payload["replay_scope"].update({"code": "123001", "timeframe": "5m"})
+    from backend.strategy_v2.application.decision_runtime import DecisionContext
     contexts = []
     for stamp, row in zip((start, end), payload["market_snapshot"]["bond_bars"]):
-        contexts.append(SimpleNamespace(
-            bar_timestamp=stamp,
+        contexts.append(DecisionContext(
+            run_id="replay-run-v2", snapshot_id="suite-snapshot-v2",
+            symbol="123001", timeframe="5m", as_of=stamp,
+            bar_timestamp=stamp, closed_bar=True, execution_mode="backtest",
             features={
                 "__market_bar__": {
                     "timestamp": stamp.isoformat(), "source_revision": "bond-rev-1",
@@ -414,8 +417,11 @@ def test_v1_sqlite_context_builder_rejects_ohlcv_mismatch():
         }],
     }
     payload["replay_scope"].update({"code": "123001", "timeframe": "5m"})
-    context = SimpleNamespace(
-        bar_timestamp=start,
+    from backend.strategy_v2.application.decision_runtime import DecisionContext
+    context = DecisionContext(
+        run_id="replay-run-v2", snapshot_id="suite-snapshot-v2",
+        symbol="123001", timeframe="5m", as_of=start,
+        bar_timestamp=start, closed_bar=True, execution_mode="backtest",
         features={"__market_bar__": {
             "timestamp": start.isoformat(), "open": 100, "high": 101,
             "low": 99, "close": 100.6, "volume": 1000,
