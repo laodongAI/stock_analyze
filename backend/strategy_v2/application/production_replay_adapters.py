@@ -177,12 +177,14 @@ class LegacyV1StrategySetReplayAdapter:
         economic_ledger = {
             "cash": cash,
             "position_quantity": position_quantity,
-            "market_value": market_value if marks_complete else None,
             "total_fees": fees,
-            "net_asset_value": cash + market_value if marks_complete else None,
-            "total_pnl": cash + market_value - float(replay_input["trade_inputs"]["starting_cash"])
-                if marks_complete else None,
         }
+        if marks_complete:
+            economic_ledger.update({
+                "market_value": market_value,
+                "net_asset_value": cash + market_value,
+                "total_pnl": cash + market_value - float(replay_input["trade_inputs"]["starting_cash"]),
+            })
         strategy_summary = next(
             (item for item in summary.get("sets", []) if item.get("strategy_id") == strategy_id),
             {},
@@ -343,11 +345,14 @@ class V2BacktestReplayAdapter:
         economic_ledger = {
             "cash": cash,
             "position_quantity": position_quantity,
-            "market_value": market_value if marks_complete else None,
             "total_fees": fees,
-            "net_asset_value": cash + market_value if marks_complete else None,
-            "total_pnl": cash + market_value - float(trade["starting_cash"]) if marks_complete else None,
         }
+        if marks_complete:
+            economic_ledger.update({
+                "market_value": market_value,
+                "net_asset_value": cash + market_value,
+                "total_pnl": cash + market_value - float(trade["starting_cash"]),
+            })
         return {
             "input_fingerprint": _fingerprint(replay_input),
             "order_events": order_events,
