@@ -340,8 +340,8 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   remains a single-source compatibility path. Empty minute windows now have a
   cooldown, but full provider-failure, failover-order and stale-data behavior
   still needs executable tests across bond, stock and index daily/minute paths.
-- Latest mainline Actions runs `50198063752` (Ubuntu backend/frontend) and
-  `50198063869` (Windows) still have no runner allocation or executed steps.
+- Latest mainline Actions runs `50198424605` (Ubuntu backend/frontend) and
+  `50198424523` (Windows) still have no runner allocation or executed steps.
   No pytest, frontend build, Windows startup, API smoke or database-backed
   parity test has run in this environment.
 - Do not treat source-level regression additions as test passes. Keep
