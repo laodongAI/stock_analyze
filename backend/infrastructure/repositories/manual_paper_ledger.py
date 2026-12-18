@@ -247,8 +247,7 @@ class ManualPaperLedgerRepository:
             self._record_order_event(
                 conn, order_id, "created", signal_ts.isoformat(), "pending",
                 qty, 0, str(reason or "")[:240],
-                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},
-            )
+                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},            )
             conn.commit()
         except Exception:
             conn.rollback()
@@ -290,7 +289,8 @@ class ManualPaperLedgerRepository:
                 """UPDATE fusion_manual_order SET reserved_cash=0,reserved_quantity=0,
                    status='cancelled',updated_at=? WHERE order_id=?""",
                 (now, order_id),
-            )            self._record_order_event(
+            )
+            self._record_order_event(
                 conn, order_id, "cancelled", now, "cancelled",
                 requested, filled, "用户取消模拟委托",
                 {"released_cash": float(reserve or 0), "released_quantity": int(reserve_qty or 0)},
@@ -497,8 +497,7 @@ class ManualPaperLedgerRepository:
             if not row or row[0] not in ("active","triggered"):
                 conn.rollback()
                 return False
-            if row[1] and str(row[1]) >= str(bar_at):
-                conn.rollback()
+            if row[1] and str(row[1]) >= str(bar_at):                conn.rollback()
                 return False
             conn.execute(
                 "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
@@ -747,8 +746,7 @@ class ManualPaperLedgerRepository:
                             (uuid.uuid4().hex,order_id,order["account_id"],order["code"],
                              float(stop_price[0]),qty,bar_at,now,now),
                         )
-                reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)
-                reserve_qty_left = int(order["reserved_quantity"] or 0)
+                reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)                reserve_qty_left = int(order["reserved_quantity"] or 0)
             else:
                 cash_proceeds = float(plan["cash_proceeds"])
                 if not math.isfinite(cash_proceeds) or cash_proceeds < 0:
