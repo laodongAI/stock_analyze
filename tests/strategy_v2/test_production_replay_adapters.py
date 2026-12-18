@@ -188,3 +188,32 @@ def test_production_factory_wires_both_engine_adapters_into_one_same_input_servi
     assert isinstance(service, SameInputReplayService)
     assert isinstance(service._v1_runner, adapters.LegacyV1StrategySetReplayAdapter)
     assert isinstance(service._v2_runner, adapters.V2BacktestReplayAdapter)
+
+
+
+def test_v1_adapter_rejects_builder_that_does_not_attest_to_shared_input():
+    inputs = _inputs()
+    adapter = adapters.LegacyV1StrategySetReplayAdapter(
+        data_builder=lambda _: {"data_by_code": {}, "input_fingerprint": "0" * 64},
+        strategy_set_resolver=lambda _: [],
+    )
+    try:
+        adapter(inputs)
+    except ValueError as exc:
+        assert "V1 data builder must attest" in str(exc)
+    else:
+        raise AssertionError("V1 builder fingerprint mismatch was accepted")
+
+
+def test_v2_adapter_rejects_context_builder_fingerprint_mismatch():
+    inputs = _inputs()
+    adapter = adapters.V2BacktestReplayAdapter(
+        runner=SimpleNamespace(),
+        context_builder=lambda _: ([], {}, "0" * 64),
+    )
+    try:
+        adapter(inputs)
+    except ValueError as exc:
+        assert "V2 context builder must return" in str(exc)
+    else:
+        raise AssertionError("V2 context builder fingerprint mismatch was accepted")
