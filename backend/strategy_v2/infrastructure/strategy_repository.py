@@ -126,6 +126,7 @@ class SQLiteStrategyRepository:
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
+            self._verify_element_dependencies(db, meta)
             db.execute("INSERT INTO strategy_assets VALUES(?,?,?,?, 'active',?,?)",
                        (asset_id,name.strip(),strategy_type,description,now,now))
             db.execute("INSERT INTO strategy_versions(asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at) VALUES(?,1,NULL,?,?,?,?,?)",
@@ -139,6 +140,7 @@ class SQLiteStrategyRepository:
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
+            self._verify_element_dependencies(db, meta)
             asset = db.execute("SELECT status FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone()
             if asset is None:
                 raise StrategyNotFoundError(asset_id)
@@ -260,6 +262,23 @@ class SQLiteStrategyRepository:
         if row is None: raise StrategyNotFoundError(f"{element_id}@v{version}")
         return {"element_id": row["element_id"], "version": row["version"], "parent_version": row["parent_version"], "expression": json.loads(row["expression_json"]), "metadata": json.loads(row["metadata_json"]), "dependencies": json.loads(row["dependency_json"]), "content_hash": row["content_hash"], "created_at": row["created_at"]}
 
+    @staticmethod
+    def _verify_element_dependencies(db: sqlite3.Connection, metadata: Mapping[str, Any]) -> None:
+        dependencies = metadata.get("element_dependencies", [])
+        if not isinstance(dependencies, list):
+            raise ValueError("element_dependencies 必须是数组")
+        for item in dependencies:
+            if not isinstance(item, Mapping):
+                raise ValueError("基础元素依赖记录必须是对象")
+            element_id, version, expected_hash = item.get("element_id"), item.get("version"), item.get("content_hash")
+            if not isinstance(element_id, str) or not element_id or not isinstance(version, int) or isinstance(version, bool) or version < 1:
+                raise ValueError("基础元素依赖缺少有效 element_id/version")
+            row = db.execute("""SELECT e.status,v.content_hash FROM strategy_elements e
+                JOIN strategy_element_versions v ON v.element_id=e.element_id
+                WHERE e.element_id=? AND v.version=?""", (element_id, version)).fetchone()
+            if row is None or row["status"] != "active" or row["content_hash"] != expected_hash:
+                raise StrategyConflictError(f"基础元素依赖已变化或不可用: {element_id}@v{version}")
+
     def create_element(self, *, name: str, description: str, expression: Mapping[str, Any], validation: Mapping[str, Any], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not name.strip(): raise ValueError("基础元素名称不能为空")
         element_id, now = str(uuid.uuid4()), self._now(); meta = dict(metadata or {})
@@ -267,6 +286,7 @@ class SQLiteStrategyRepository:
         digest = content_hash({"expression": expression, "metadata": meta, "dependencies": deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
+            self._verify_element_dependencies(db, meta)
             db.execute("INSERT INTO strategy_elements VALUES(?,?,?,'active',?,?)", (element_id, name.strip(), description.strip(), now, now))
             db.execute("INSERT INTO strategy_element_versions (element_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at) VALUES(?,1,NULL,?,?,?,?,?)", (element_id, canonical_json(expression), canonical_json(meta), canonical_json(deps), digest, now))
         return self.get_element_version(element_id, 1)
@@ -275,7 +295,8 @@ class SQLiteStrategyRepository:
         meta = dict(metadata or {}); deps = {key: validation.get(key, []) for key in ("node_dependencies", "feature_dependencies", "required_timeframes", "warmup_bars", "node_contracts", "feature_contracts", "feature_contract_manifest_hash", "node_contract_manifest_hash")}
         digest = content_hash({"expression": expression, "metadata": meta, "dependencies": deps})
         with closing(self._connect()) as connection, connection as db:
-            db.execute("BEGIN IMMEDIATE"); row = db.execute("SELECT status FROM strategy_elements WHERE element_id=?", (element_id,)).fetchone()
+            db.execute("BEGIN IMMEDIATE"); self._verify_element_dependencies(db, meta)
+            row = db.execute("SELECT status FROM strategy_elements WHERE element_id=?", (element_id,)).fetchone()
             if row is None: raise StrategyNotFoundError(element_id)
             if row["status"] != "active": raise StrategyConflictError("已废弃或归档的基础元素不能追加新版本")
             duplicate = db.execute("SELECT version FROM strategy_element_versions WHERE element_id=? AND content_hash=?", (element_id, digest)).fetchone()
