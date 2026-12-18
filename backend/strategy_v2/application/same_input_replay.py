@@ -121,10 +121,39 @@ class FusionPaperReplayEvidenceCollector:
             )
             order_rows = [dict(zip(order_fields, row)) for row in orders]
             order_ids = [row["order_id"] for row in order_rows]
+            decision_clauses = ["occurred_at >= ?", "occurred_at < ?"]
+            decision_args: list[Any] = [start.isoformat(), end.isoformat()]
+            if strategy_id is not None:
+                decision_clauses.append("strategy_id = ?")
+                decision_args.append(strategy_id)
+            if strategy_version is not None:
+                decision_clauses.append("strategy_version = ?")
+                decision_args.append(int(strategy_version))
+            decision_rows = conn.execute(
+                """SELECT event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                          market_regime,signal_score,price,quantity,amount,pnl,reason,payload_json
+                   FROM fusion_paper_event WHERE """
+                + " AND ".join(decision_clauses) + " ORDER BY occurred_at,event_id",
+                decision_args,
+            ).fetchall()
+            decision_fields = (
+                "event_id", "event_type", "code", "strategy_id", "strategy_version",
+                "occurred_at", "market_regime", "signal_score", "price", "quantity",
+                "amount", "pnl", "reason", "payload_json",
+            )
+            decision_events = []
+            for row in decision_rows:
+                item = dict(zip(decision_fields, row))
+                try:
+                    item["payload"] = json.loads(item.pop("payload_json") or "{}")
+                except (TypeError, ValueError):
+                    item["payload"] = None
+                    item["payload_malformed"] = True
+                decision_events.append(item)
             if not order_ids:
                 return {
                     "orders": [], "order_events": [], "fills": [], "no_fills": [],
-                    "decision_events": [], "positions": [],
+                    "decision_events": decision_events, "positions": [],
                     "coverage": {"order_count": 0, "event_count": 0, "fill_count": 0},
                 }
             marks = ",".join("?" for _ in order_ids)
@@ -178,35 +207,6 @@ class FusionPaperReplayEvidenceCollector:
                 "no_fill_id": row[0], "order_id": row[1],
                 "bar_timestamp": row[2], "reason": row[3],
             } for row in no_fill_rows]
-            decision_clauses = ["occurred_at >= ?", "occurred_at < ?"]
-            decision_args: list[Any] = [start.isoformat(), end.isoformat()]
-            if strategy_id is not None:
-                decision_clauses.append("strategy_id = ?")
-                decision_args.append(strategy_id)
-            if strategy_version is not None:
-                decision_clauses.append("strategy_version = ?")
-                decision_args.append(int(strategy_version))
-            decision_rows = conn.execute(
-                """SELECT event_id,event_type,code,strategy_id,strategy_version,occurred_at,
-                          market_regime,signal_score,price,quantity,amount,pnl,reason,payload_json
-                   FROM fusion_paper_event WHERE """
-                + " AND ".join(decision_clauses) + " ORDER BY occurred_at,event_id",
-                decision_args,
-            ).fetchall()
-            decision_fields = (
-                "event_id", "event_type", "code", "strategy_id", "strategy_version",
-                "occurred_at", "market_regime", "signal_score", "price", "quantity",
-                "amount", "pnl", "reason", "payload_json",
-            )
-            decision_events = []
-            for row in decision_rows:
-                item = dict(zip(decision_fields, row))
-                try:
-                    item["payload"] = json.loads(item.pop("payload_json") or "{}")
-                except (TypeError, ValueError):
-                    item["payload"] = None
-                    item["payload_malformed"] = True
-                decision_events.append(item)
             position_ids = sorted({row["position_id"] for row in order_rows if row["position_id"]})
             positions = []
             if position_ids:
