@@ -13,6 +13,16 @@ from urllib.parse import quote
 
 
 SOURCE_TABLES = ("rs_order", "rs_fill", "rs_position", "rs_trade", "rs_account")
+SOURCE_REQUIRED_COLUMNS = {
+    "rs_account": {"account_id", "name", "cash", "frozen_cash", "created_at"},
+    "rs_order": {
+        "order_id", "account_id", "run_id", "snapshot_id", "code", "side",
+        "quantity", "remaining_quantity", "status", "signal_at", "strategy_id",
+        "version", "limit_price", "fee_rate",
+    },
+    "rs_fill": {"fill_id", "order_id", "bar_at", "quantity", "price", "fee"},
+    "rs_position": {"account_id", "code", "quantity", "average_cost", "as_of"},
+}
 TARGET_TABLES = ("paper_accounts", "paper_orders", "paper_fills", "paper_positions", "paper_ledger_events")
 
 REQUIRED_COLUMNS = {
@@ -20,7 +30,7 @@ REQUIRED_COLUMNS = {
     "paper_orders": {
         "order_id", "account_id", "run_id", "snapshot_id", "symbol", "side",
         "quantity", "remaining_quantity", "status", "idempotency_key",
-        "signal_timestamp", "strategy_version", "limit_price", "fee_rate",
+        "signal_timestamp", "strategy_version", "limit_price", "fee_rate", "created_at",
     },
     "paper_fills": {
         "fill_id", "order_id", "timestamp", "quantity", "price", "fee",
@@ -115,24 +125,21 @@ def build_rs_native_ledger_mapping_plan(
     try:
         source = _schema(source_connection)
         target = _schema(target_connection)
+        account_plan = _table_plan(
+            source, target, "rs_account", "paper_accounts",
+            SOURCE_REQUIRED_COLUMNS["rs_account"],
+        )
         order_plan = _table_plan(
             source, target, "rs_order", "paper_orders",
-            {
-                "order_id", "account_id", "run_id", "snapshot_id", "code", "side",
-                "quantity", "status", "signal_at", "strategy_id", "version",
-            },
+            SOURCE_REQUIRED_COLUMNS["rs_order"],
         )
         fill_plan = _table_plan(
             source, target, "rs_fill", "paper_fills",
-            {"fill_id", "order_id", "bar_at", "quantity", "price", "fee"},
-        )
-        account_plan = _table_plan(
-            source, target, "rs_account", "paper_accounts",
-            {"account_id", "name", "cash", "frozen_cash", "created_at"},
+            SOURCE_REQUIRED_COLUMNS["rs_fill"],
         )
         position_plan = _table_plan(
             source, target, "rs_position", "paper_positions",
-            {"account_id", "code", "quantity", "average_cost", "as_of"},
+            SOURCE_REQUIRED_COLUMNS["rs_position"],
         )
         trade_plan = {
             "source_table": "rs_trade",
@@ -144,6 +151,23 @@ def build_rs_native_ledger_mapping_plan(
         }
         plans = [account_plan, order_plan, fill_plan, position_plan, trade_plan]
         for plan in plans:
+            required = SOURCE_REQUIRED_COLUMNS.get(plan["source_table"], set())
+            source_columns = set(source.get(plan["source_table"], {}).get("columns", []))
+            missing_columns = required - source_columns
+            null_counts = {}
+            if source.get(plan["source_table"]) and not missing_columns:
+                for column in sorted(required):
+                    quoted = '"' + column.replace('"', '""') + '"'
+                    null_counts[column] = int(source_connection.execute(
+                        f'SELECT COUNT(*) FROM "{plan["source_table"]}" '
+                        f'WHERE {quoted} IS NULL OR TRIM(CAST({quoted} AS TEXT)) = ""'
+                    ).fetchone()[0])
+            plan["null_required_source_value_counts"] = null_counts
+            plan["missing_source_values"] = {
+                key: count for key, count in null_counts.items() if count
+            }
+            if plan["missing_source_values"]:
+                plan["status"] = "blocked_required_source_values_missing"
             plan["source_row_count"] = (
                 int(source_connection.execute(
                     f'SELECT COUNT(*) FROM "{plan["source_table"]}"'

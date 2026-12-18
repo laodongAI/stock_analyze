@@ -72,7 +72,8 @@ def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptan
             );
             CREATE TABLE rs_order(
                 order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,code TEXT,side TEXT,
-                quantity INTEGER,status TEXT,signal_at TEXT,strategy_id TEXT,version INTEGER
+                quantity INTEGER,remaining_quantity INTEGER,status TEXT,signal_at TEXT,strategy_id TEXT,
+                version INTEGER,limit_price REAL,fee_rate REAL
             );
             CREATE TABLE rs_fill(fill_id TEXT,order_id TEXT,bar_at TEXT,quantity INTEGER,price REAL,fee REAL);
             CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL,as_of TEXT);
@@ -91,3 +92,31 @@ def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptan
     ] == "archive_only_round_trip_record"
     assert result["native_mapping_ready"] is False
     assert result["acceptance"] is False
+
+
+
+def test_rs_native_mapping_plan_detects_missing_row_level_order_fill_provenance(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_account(account_id TEXT,name TEXT,cash REAL,frozen_cash REAL,created_at TEXT);
+            CREATE TABLE rs_order(
+                order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,code TEXT,side TEXT,
+                quantity INTEGER,remaining_quantity INTEGER,status TEXT,signal_at TEXT,
+                strategy_id TEXT,version INTEGER,limit_price REAL,fee_rate REAL
+            );
+            CREATE TABLE rs_fill(fill_id TEXT,order_id TEXT,bar_at TEXT,quantity INTEGER,price REAL,fee REAL);
+            CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL,as_of TEXT);
+        """)
+        db.execute(
+            "INSERT INTO rs_order VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("o1","a1",None,"s1","123001","BUY",10,10,"open","2026-12-01 09:30:00","strategy",1,100,0.001),
+        )
+    _make_v2(target)
+
+    result = build_rs_native_ledger_mapping_plan(source, target)
+    order = next(item for item in result["mappings"] if item["source_table"] == "rs_order")
+
+    assert order["status"] == "blocked_required_source_values_missing"
+    assert order["missing_source_values"]["run_id"] == 1
+    assert result["native_mapping_ready"] is False
