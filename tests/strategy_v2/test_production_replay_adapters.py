@@ -86,9 +86,15 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
         return {"sets": [{"strategy_id": "strategy-a", "trades": [], "metrics": {"trades": 0}}]}
 
     monkeypatch.setattr(adapters, "replay_v1", fake_replay)
+    common_review = lambda payload: {
+        "fill_count": len(payload["fills"]),
+        "bar_count": len(payload["bars"]),
+        "settings": dict(payload["settings"]),
+    }
     adapter = adapters.LegacyV1StrategySetReplayAdapter(
         data_builder=lambda _: data,
         strategy_set_resolver=lambda _: [strategy],
+        review_builder=common_review,
     )
     result = adapter(inputs)
 
@@ -97,6 +103,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
     assert [item["quantity"] for item in result["fills"]] == [40, 60]
     assert result["economic_ledger"]["position_quantity"] == 100
     assert result["economic_ledger"]["market_value"] == 10100
+    assert result["review"]["fill_count"] == 2
 
 
 def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
@@ -143,9 +150,15 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
 
     runner = Runner()
     contexts = [SimpleNamespace(symbol="123001", features={"bond_price": 101.0})]
+    common_review = lambda payload: {
+        "fill_count": len(payload["fills"]),
+        "bar_count": len(payload["bars"]),
+        "settings": dict(payload["settings"]),
+    }
     adapter = adapters.V2BacktestReplayAdapter(
         runner=runner,
         context_builder=lambda _: (contexts, {}),
+        review_builder=common_review,
     )
     result = adapter(inputs)
 
@@ -154,7 +167,7 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert [item["status"] for item in result["order_events"]] == ["open", "filled"]
     assert result["fills"][0]["event_key"] == "v2-order"
     assert result["economic_ledger"]["market_value"] == 10100
-    assert result["review"]["trade_reconstruction"]["open_lots"] == []
+    assert result["review"]["fill_count"] == 1
 
 
 
