@@ -504,12 +504,24 @@ class LegacyV1StrategySetReplayAdapter:
             order_id = (record.get("detail") or {}).get("order_id")
             if not order_id:
                 raise ValueError("V1 fill sink record is missing its stable order_id")
+            fill_stamp = _aware_timestamp(
+                record.get("bar_end") or record.get("bar_at"),
+                naive_zone=ZoneInfo("Asia/Shanghai"),
+            )
+            signal_stamp = _aware_timestamp(
+                record.get("signal_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
+            )
+            last_replay_stamp = _parse_aware_timestamp(replay_input["bars"][-1]["timestamp"])
+            if (
+                not fill_stamp or not signal_stamp
+                or datetime.fromisoformat(fill_stamp) <= datetime.fromisoformat(signal_stamp)
+                or datetime.fromisoformat(fill_stamp).astimezone(timezone.utc)
+                    > last_replay_stamp.astimezone(timezone.utc)
+            ):
+                raise ValueError("V1 fill must occur strictly after its signal Bar and within the frozen replay window")
             fills.append({
                 "event_key": canonical_order_keys[str(order_id)], "order_id": str(order_id),
-                "bar_timestamp": _aware_timestamp(
-                    record.get("bar_end") or record.get("bar_at"),
-                    naive_zone=ZoneInfo("Asia/Shanghai"),
-                ),
+                "bar_timestamp": fill_stamp,
                 "effective_price": float(record["price"]),
                 "quantity": int(record["quantity"]), "fee": float(record["fee"]),
                 "side": str(record["side"]).upper(), "fill_id": record.get("fill_id"),
@@ -812,12 +824,23 @@ class V2BacktestReplayAdapter:
                     if isinstance(item, Mapping)
                 ],
             })
-        fills = [{
-            "event_key": canonical_order_keys[str(item["order_id"])], "order_id": str(item["order_id"]),
-            "fill_id": item.get("fill_id"), "bar_timestamp": item.get("timestamp"),
-            "effective_price": float(item["price"]), "quantity": int(item["quantity"]),
-            "fee": float(item["fee"]), "side": str(item["side"]).upper(),
-        } for item in report.get("fills", [])]
+        fills = []
+        last_replay_stamp = expected_timestamps[-1].astimezone(timezone.utc)
+        for item in report.get("fills", []):
+            order_id = str(item["order_id"])
+            fill_stamp = _parse_aware_timestamp(item.get("timestamp"))
+            signal_stamp = _parse_aware_timestamp(order_by_id[order_id].get("signal_timestamp"))
+            if (
+                fill_stamp <= signal_stamp
+                or fill_stamp.astimezone(timezone.utc) > last_replay_stamp
+            ):
+                raise ValueError("V2 fill must occur strictly after its signal Bar and within the frozen replay window")
+            fills.append({
+                "event_key": canonical_order_keys[order_id], "order_id": order_id,
+                "fill_id": item.get("fill_id"), "bar_timestamp": fill_stamp.isoformat(),
+                "effective_price": float(item["price"]), "quantity": int(item["quantity"]),
+                "fee": float(item["fee"]), "side": str(item["side"]).upper(),
+            })
         account = dict(result.account)
         contexts_by_symbol: dict[str, Any] = {}
         for context in contexts:
