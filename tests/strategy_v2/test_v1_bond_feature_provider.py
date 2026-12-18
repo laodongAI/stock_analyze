@@ -439,3 +439,52 @@ def test_point_in_time_bond_features_match_synthetic_golden_vector(tmp_path):
     assert features["is_resale_active"] is True
     assert features["resale_event_stage"] == "active"
     assert features["__meta__"]["trading_calendar_version"] == vector["trading_calendar_version"]
+
+
+def test_point_in_time_event_revision_replay_is_stable_before_new_observation(tmp_path):
+    path = tmp_path / "point-in-time-replay.db"
+    _database(path, include_event=False)
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO bond_profile_event_history VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (1, "123001", "call", "announced", "2026-03-30", "2026-04-02",
+                 "2026-04-06", "2026-04-08", "2026-04-01T09:30:00+08:00",
+                 "exchange", "{}"),
+                (2, "123001", "call", "cancelled", "2026-03-30", None,
+                 None, None, "2026-04-01T10:01:00+08:00",
+                 "exchange", "{}"),
+            ],
+        )
+    provider = V1BondFeatureProvider(str(path))
+    first_as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    first_meta = {
+        **_indicator_metadata(),
+        "as_of": first_as_of.isoformat(),
+        "bar_timestamp": first_as_of.isoformat(),
+    }
+    first = provider.build(
+        code="123001", as_of=first_as_of, bar_timestamp=first_as_of,
+        timeframe="5m", indicator_features={}, indicator_metadata=first_meta,
+    )
+    replay = provider.build(
+        code="123001", as_of=first_as_of, bar_timestamp=first_as_of,
+        timeframe="5m", indicator_features={}, indicator_metadata=first_meta,
+    )
+    assert first["redeem_event_stage"] == "announced"
+    assert replay["redeem_event_stage"] == "announced"
+    assert first["__meta__"]["source_revision"] == replay["__meta__"]["source_revision"]
+
+    later_as_of = first_as_of + timedelta(minutes=2)
+    later_meta = {
+        **_indicator_metadata(),
+        "as_of": later_as_of.isoformat(),
+        "bar_timestamp": later_as_of.isoformat(),
+    }
+    later = provider.build(
+        code="123001", as_of=later_as_of, bar_timestamp=later_as_of,
+        timeframe="5m", indicator_features={}, indicator_metadata=later_meta,
+    )
+    assert later["redeem_event_stage"] == "cancelled"
+    assert later["is_redeem_risk"] is False
+    assert later["__meta__"]["source_revision"] != first["__meta__"]["source_revision"]

@@ -24,6 +24,6 @@ tests/strategy_v2/fixtures/bond_point_in_time_golden_vectors.json
 
 ## 验证边界
 
-新增测试会通过 V1BondFeatureProvider 的真实 SQLite 查询路径加载 fixture，核对点时 profile、Tick、事件阶段、单位和数值。当前没有运行测试。
+新增测试会通过 V1BondFeatureProvider 的真实 SQLite 查询路径加载 fixture，核对点时 profile、Tick、事件阶段、单位和数值；另有事件观察时间回放测试，验证同一 as_of 的 fingerprint 稳定，未来状态修订不污染历史视图。当前没有运行测试。
 
 这些合成 vectors 只能验证代码公式和契约，不验证历史行情覆盖率、数据源修订、事件采集完整性或真实交易日历。故所有新 FeatureSpec 继续保持 golden_vector_status=pending，且不加入 DEFAULT_FEATURE_TYPES。
