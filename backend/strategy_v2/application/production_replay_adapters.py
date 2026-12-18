@@ -1,0 +1,372 @@
+"""Concrete adapters for the production V1 strategy-set and V2 backtest engines.
+
+Data/context builders are injected deliberately: both engines consume different
+native feature structures, but they must be built from the same frozen replay
+input and fingerprint. The adapters do not replace either engine's accounting.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime
+from typing import Any, Callable, Mapping
+from zoneinfo import ZoneInfo
+
+from backend.application.services.legacy_strategy_set_engine import replay as replay_v1
+from backend.strategy_v2.application.same_input_replay import build_replay_fingerprint
+from backend.strategy_v2.application.backtest_runner import BacktestRunner
+
+
+def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
+    return build_replay_fingerprint(**{
+        key: inputs[key] for key in (
+            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+            "trade_inputs", "event_inputs", "review_settings", "binding",
+            "bar_components", "replay_scope",
+        )
+    })
+
+
+def _aware_timestamp(value: Any, *, naive_zone: ZoneInfo | None = None) -> str | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            # V1's legacy _iso() intentionally emits naive Asia/Shanghai wall time.
+            try:
+                parsed = datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        if naive_zone is None:
+            return None
+        parsed = parsed.replace(tzinfo=naive_zone)
+    return parsed.isoformat()
+
+
+class LegacyV1StrategySetReplayAdapter:
+    """Run the real V1 replay() and normalize its persisted sink stream."""
+
+    def __init__(
+        self,
+        *,
+        data_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+        strategy_set_resolver: Callable[[Mapping[str, Any]], list[Any]],
+        review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    ):
+        self._data_builder = data_builder
+        self._strategy_set_resolver = strategy_set_resolver
+        self._review_builder = review_builder
+
+    def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
+        scope = replay_input["replay_scope"]
+        strategy_id = scope.get("strategy_id")
+        version = scope.get("strategy_version")
+        if not isinstance(strategy_id, str) or not strategy_id:
+            raise ValueError("V1 replay scope requires strategy_id")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise ValueError("V1 replay scope requires a positive strategy_version")
+        data_by_code = self._data_builder(replay_input)
+        if not isinstance(data_by_code, Mapping) or not data_by_code:
+            raise ValueError("V1 data builder returned an empty data_by_code mapping")
+        strategy_sets = self._strategy_set_resolver(replay_input)
+        selected_sets = [item for item in strategy_sets if item.strategy_id == strategy_id]
+        if len(selected_sets) != 1:
+            raise ValueError("V1 replay must resolve exactly one immutable strategy-set definition")
+        records: list[tuple[str, dict[str, Any]]] = []
+
+        def sink(kind: str, record: dict[str, Any]) -> None:
+            records.append((str(kind), dict(record)))
+
+        summary = replay_v1(
+            dict(data_by_code), selected_sets,
+            versions={strategy_id: version},
+            days=scope.get("days"),
+            source="same_input_parity",
+            sink=sink,
+            selection_mod=int(replay_input.get("selection_mod", 585)),
+            cost_scale=float(replay_input["execution_parameters"].get("cost_scale", 1.0)),
+        )
+        matching = [
+            record for kind, record in records
+            if record.get("strategy_id") == strategy_id
+            and int(record.get("version", version)) == version
+        ]
+        last_fill_timestamp: dict[str, str] = {}
+        for kind, record in matching:
+            if kind == "fill":
+                order_id = (record.get("detail") or {}).get("order_id")
+                if order_id:
+                    last_fill_timestamp[str(order_id)] = _aware_timestamp(
+                        record.get("bar_end") or record.get("bar_at"),
+                        naive_zone=ZoneInfo("Asia/Shanghai"),
+                    ) or ""
+        order_events = []
+        sequence: dict[str, int] = defaultdict(int)
+        for kind, record in matching:
+            if kind != "order":
+                continue
+            order_id = str(record.get("order_id") or "")
+            if not order_id:
+                continue
+            requested = int(record.get("quantity") or 0)
+            filled = int(record.get("filled") or 0)
+            if requested <= 0 or filled < 0 or filled > requested:
+                raise ValueError("V1 persisted order snapshot has invalid requested/filled quantity")
+            stamp = last_fill_timestamp.get(order_id) or _aware_timestamp(
+                record.get("signal_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
+            )
+            order_events.append({
+                "order_key": order_id,
+                "event_sequence": sequence[order_id],
+                "bar_timestamp": stamp,
+                "side": str(record.get("side") or "").upper(),
+                "event": str(record.get("status") or "pending"),
+                "status": str(record.get("status") or "pending"),
+                "requested_quantity": requested,
+                "filled_quantity": filled,
+                "remaining_quantity": requested - filled,
+                "cancel_reason": record.get("reason") if record.get("status") == "cancelled" else "",
+            })
+            sequence[order_id] += 1
+        fills = []
+        for kind, record in matching:
+            if kind != "fill":
+                continue
+            order_id = (record.get("detail") or {}).get("order_id")
+            if not order_id:
+                raise ValueError("V1 fill sink record is missing its stable order_id")
+            fills.append({
+                "event_key": str(order_id), "order_id": str(order_id),
+                "bar_timestamp": _aware_timestamp(
+                    record.get("bar_end") or record.get("bar_at"),
+                    naive_zone=ZoneInfo("Asia/Shanghai"),
+                ),
+                "effective_price": float(record["price"]),
+                "quantity": int(record["quantity"]), "fee": float(record["fee"]),
+                "side": str(record["side"]).upper(), "fill_id": record.get("fill_id"),
+            })
+        account_rows = [record for kind, record in matching if kind == "account"]
+        cash = float(account_rows[-1]["cash"]) if account_rows else float(
+            replay_input["trade_inputs"]["starting_cash"]
+        )
+        position_rows: dict[str, dict[str, Any]] = {}
+        for kind, record in matching:
+            if kind == "position":
+                position_rows[str(record.get("position_id") or record.get("trade_id"))] = record
+        market_value = 0.0
+        position_quantity = 0
+        marks_complete = True
+        for position in position_rows.values():
+            quantity = int(position.get("quantity") or 0)
+            if quantity <= 0 or position.get("status") == "closed":
+                continue
+            code = str(position.get("code") or "")
+            data = data_by_code.get(code)
+            frame = getattr(data, "frame", None)
+            if frame is None or len(frame) == 0 or "close" not in frame:
+                marks_complete = False
+                continue
+            mark = float(frame["close"].iloc[-1])
+            market_value += quantity * mark
+            position_quantity += quantity
+        fees = sum(float(item["fee"]) for item in fills)
+        economic_ledger = {
+            "cash": cash,
+            "position_quantity": position_quantity,
+            "market_value": market_value if marks_complete else None,
+            "total_fees": fees,
+            "net_asset_value": cash + market_value if marks_complete else None,
+            "total_pnl": cash + market_value - float(replay_input["trade_inputs"]["starting_cash"])
+                if marks_complete else None,
+        }
+        strategy_summary = next(
+            (item for item in summary.get("sets", []) if item.get("strategy_id") == strategy_id),
+            {},
+        )
+        default_review = {
+            "trades": strategy_summary.get("trades", []),
+            "metrics": strategy_summary.get("metrics", {}),
+            "event_counts": strategy_summary.get("events", {}),
+        }
+        review = (
+            dict(self._review_builder({
+                "summary": summary, "records": matching, "fills": fills,
+                "order_events": order_events,
+            }))
+            if self._review_builder else default_review
+        )
+        return {
+            "input_fingerprint": _fingerprint(replay_input),
+            "order_events": order_events,
+            "fills": fills,
+            "economic_ledger": economic_ledger,
+            "review": review,
+            "engine_result": strategy_summary,
+            "capture_counts": {
+                "orders": len(order_events), "fills": len(fills),
+                "events": sum(kind == "event" for kind, _ in matching),
+                "trades": sum(kind == "trade" for kind, _ in matching),
+            },
+        }
+
+
+class V2BacktestReplayAdapter:
+    """Run the real V2 BacktestRunner from server-built contexts and next-Bar data."""
+
+    def __init__(
+        self,
+        *,
+        runner: BacktestRunner,
+        context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
+        order_sizer: Callable[[Any], int | None] | None = None,
+    ):
+        self._runner = runner
+        self._context_builder = context_builder
+        self._order_sizer = order_sizer
+
+    def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
+        scope = replay_input["replay_scope"]
+        snapshot_id = replay_input["binding"].get("snapshot_id")
+        run_id = scope.get("run_id")
+        if not isinstance(snapshot_id, str) or not snapshot_id:
+            raise ValueError("V2 replay binding requires the approved suite snapshot_id")
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("V2 replay scope requires a unique run_id")
+        contexts, future_bars = self._context_builder(replay_input)
+        trade = replay_input["trade_inputs"]
+        execution = replay_input["execution_parameters"]
+        start_value = scope.get("out_of_sample_start")
+        out_of_sample_start = (
+            datetime.fromisoformat(start_value.replace("Z", "+00:00"))
+            if isinstance(start_value, str) else start_value
+        )
+        result = self._runner.run(
+            run_id=run_id,
+            snapshot_id=snapshot_id,
+            account_name=str(trade.get("account_name") or f"same-input-{run_id}"),
+            starting_cash=float(trade["starting_cash"]),
+            contexts=contexts,
+            future_bars_by_timestamp=future_bars,
+            order_sizer=self._order_sizer,
+            window_type=str(trade.get("window_type") or "in_sample"),
+            out_of_sample_start=out_of_sample_start,
+            participation_rate=float(execution.get("participation_rate", 0.05)),
+            slippage_bps=float(execution.get("slippage_bps", 5.0)),
+            fee_rate=float(execution.get("fee_rate", 0.0005)),
+        )
+        report = dict(result.report)
+        orders = list(report.get("orders") or [])
+        events = list(report.get("execution_events") or [])
+        order_by_id = {str(item["order_id"]): item for item in orders}
+        event_groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+        for event in events:
+            payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+            order_id = event.get("reference_id") or payload.get("order_id")
+            if order_id and str(order_id) in order_by_id:
+                event_groups[str(order_id)].append(event)
+        order_events = []
+        for order_id, order in order_by_id.items():
+            requested = int(order["quantity"])
+            side = str(order["side"]).upper()
+            sequence = 0
+            rows = event_groups.get(order_id, [])
+            # The event table is append-only. Use event payload timestamps (Bar time),
+            # never wall-clock created_at, for replay ordering.
+            last_bar_stamp = order.get("signal_timestamp")
+            for event in rows:
+                event_type = str(event.get("event_type") or "")
+                payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+                if event_type == "ORDER_SUBMITTED":
+                    stamp = payload.get("signal_timestamp") or order.get("signal_timestamp")
+                    filled = 0
+                    remaining = requested
+                    status = "open"
+                    label = "created"
+                elif event_type == "FILL_RECORDED":
+                    stamp = payload.get("fill_timestamp")
+                    remaining = int(payload.get("remaining_quantity", order.get("remaining_quantity", 0)))
+                    filled = requested - remaining
+                    status = str(payload.get("order_status") or ("filled" if remaining == 0 else "partial"))
+                    label = status
+                    last_bar_stamp = stamp or last_bar_stamp
+                elif event_type in {"ORDER_CANCELLED", "ORDER_EXPIRED"}:
+                    remaining = int(payload.get("remaining_quantity", order.get("remaining_quantity", 0)))
+                    filled = requested - remaining
+                    status = str(payload.get("terminal_status") or (
+                        "cancelled" if event_type == "ORDER_CANCELLED" else "expired"
+                    ))
+                    label = status
+                    stamp = last_bar_stamp
+                else:
+                    continue
+                order_events.append({
+                    "order_key": order_id, "event_sequence": sequence,
+                    "bar_timestamp": _aware_timestamp(stamp),
+                    "side": side, "event": label, "status": status,
+                    "requested_quantity": requested, "filled_quantity": filled,
+                    "remaining_quantity": remaining,
+                    "cancel_reason": payload.get("reason", "") if status == "cancelled" else "",
+                })
+                sequence += 1
+        fills = [{
+            "event_key": str(item["order_id"]), "order_id": str(item["order_id"]),
+            "fill_id": item.get("fill_id"), "bar_timestamp": item.get("timestamp"),
+            "effective_price": float(item["price"]), "quantity": int(item["quantity"]),
+            "fee": float(item["fee"]), "side": str(item["side"]).upper(),
+        } for item in report.get("fills", [])]
+        account = dict(result.account)
+        contexts_by_symbol: dict[str, Any] = {}
+        for context in contexts:
+            contexts_by_symbol[str(context.symbol)] = context
+        market_value = 0.0
+        position_quantity = 0
+        marks_complete = True
+        for position in account.get("positions", []):
+            symbol = str(position["symbol"])
+            context = contexts_by_symbol.get(symbol)
+            price = context.features.get("bond_price") if context is not None else None
+            if not isinstance(price, (int, float)) or isinstance(price, bool) or float(price) <= 0:
+                marks_complete = False
+                continue
+            quantity = int(position["quantity"])
+            position_quantity += quantity
+            market_value += quantity * float(price)
+        cash = float(account["cash"])
+        fees = sum(float(item["fee"]) for item in fills)
+        economic_ledger = {
+            "cash": cash,
+            "position_quantity": position_quantity,
+            "market_value": market_value if marks_complete else None,
+            "total_fees": fees,
+            "net_asset_value": cash + market_value if marks_complete else None,
+            "total_pnl": cash + market_value - float(trade["starting_cash"]) if marks_complete else None,
+        }
+        return {
+            "input_fingerprint": _fingerprint(replay_input),
+            "order_events": order_events,
+            "fills": fills,
+            "economic_ledger": economic_ledger,
+            "review": {
+                "trade_reconstruction": report.get("trade_reconstruction", {}),
+                "metrics": report.get("metrics", {}),
+                "blockers": report.get("blockers", []),
+                "status": report.get("status"),
+            },
+            "engine_result": {
+                "report_id": report.get("report_id"),
+                "report_hash": report.get("report_hash"),
+                "run_id": run_id,
+                "status": report.get("status"),
+            },
+            "capture_counts": {
+                "orders": len(order_events), "fills": len(fills),
+                "events": len(events), "decisions": len(report.get("decisions") or []),
+            },
+        }
+
+
+__all__ = ["LegacyV1StrategySetReplayAdapter", "V2BacktestReplayAdapter"]
