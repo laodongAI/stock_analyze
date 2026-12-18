@@ -115,6 +115,12 @@ CREATE TABLE IF NOT EXISTS fusion_paper_order_event (
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_order_event_time
   ON fusion_paper_order_event(order_id, occurred_at);
+CREATE TRIGGER IF NOT EXISTS fusion_paper_order_event_no_update
+  BEFORE UPDATE ON fusion_paper_order_event
+  BEGIN SELECT RAISE(ABORT,'Fusion Paper order events are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS fusion_paper_order_event_no_delete
+  BEFORE DELETE ON fusion_paper_order_event
+  BEGIN SELECT RAISE(ABORT,'Fusion Paper order events are immutable'); END;
 CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
   alert_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
   market_regime TEXT NOT NULL, variant_key TEXT NOT NULL, code TEXT NOT NULL,
