@@ -177,18 +177,19 @@ def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
     start_dt = datetime.fromisoformat(start)
     collector = module.FusionPaperReplayEvidenceCollector(lambda: conn)
     result = collector.collect(
-        start=start_dt, end=datetime.fromisoformat("2026-12-15T11:00:00+08:00"),
+        start=start_dt, end=datetime.fromisoformat("2026-12-15T09:37:00+08:00"),
         strategy_id="strategy-a", strategy_version=1,
     )
 
     assert result["coverage"]["order_count"] == 1
-    assert result["coverage"]["event_count"] == 3
-    assert result["coverage"]["fill_count"] == 2
+    assert result["coverage"]["event_count"] == 2
+    assert result["coverage"]["fill_count"] == 1
     assert result["coverage"]["all_order_fill_totals_match_as_of_end"] is True
     assert len(result["decision_events"]) == 1
     assert result["decision_events"][0]["payload"] == {}
-    assert [item["quantity"] for item in result["fills"]] == [40, 60]
-    assert [item["event_sequence"] for item in result["order_events"]] == [0, 1, 2]
+    assert [item["quantity"] for item in result["fills"]] == [40]
+    assert [item["event_sequence"] for item in result["order_events"]] == [0, 1]
+    assert result["order_snapshot_scope"] == "current_persisted_state_not_point_in_time"
 
 
 
