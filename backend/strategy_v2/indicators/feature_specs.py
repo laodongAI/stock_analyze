@@ -72,8 +72,8 @@ def build_indicator_feature_specs(
     out=[
       FeatureSpec("macd_dif","1.0.0",assets,("close",),tf,
         "EMA(close, fast, adjust=False) - EMA(close, slow, adjust=False)",
-        (("fast",macd_fast),("slow",macd_slow)),"price",macd_slow,
-        "Recursive EMA seeded from first close; per-feature warmup threshold is slow bars; snapshot-wide service readiness also waits for signal warmup.","invalid"),
+        (("fast",macd_fast),("slow",macd_slow)),"price",macd_slow+macd_signal,
+        "Recursive EMA seeded from first close; numeric values emit from first close; V2 snapshot-wide readiness requires slow+signal bars.","invalid"),
       FeatureSpec("macd_dea","1.0.0",assets,("close",),tf,
         "EMA(DIF, signal, adjust=False)",
         (("fast",macd_fast),("slow",macd_slow),("signal",macd_signal)),"price",macd_slow+macd_signal,

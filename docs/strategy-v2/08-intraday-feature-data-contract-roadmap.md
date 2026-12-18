@@ -353,3 +353,6 @@ NodeSpec 至少包括：
 - `SQLiteStrategyRepository` 将节点合同清单及其哈希写入不可变策略版本的 dependency_json；`StrategyRuntime` 在执行前重新计算并比较合同哈希。新建 paper 执行若缺少合同清单会 BLOCK，旧版本仍允许 backtest 研究回放，但不能直接进入 paper。
 
 - Cross-asset FeatureSnapshot 现将 values、逐特征质量标志和嵌套 provenance 转为只读映射，避免对齐结果生成后被调用方原地修改；质量标志必须是 bool。
+
+- Cross-asset 对齐支持单周期及多周期两种入口；多周期入口按 5m/15m/30m/1d 分别执行同资产集对齐，并生成总 alignment fingerprint。这样不会把不同周期的最近 Bar 误当成同一时间点。
+- NativeMarketFeatureProvider 新增 `build_multi_timeframe_aligned()`，可一次返回债券/正股/指数/行业在各周期的严格对齐快照组。

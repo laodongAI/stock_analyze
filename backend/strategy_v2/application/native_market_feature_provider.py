@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 from typing import Mapping, Sequence
 
 from backend.strategy_v2.application.cross_asset_alignment import (
-    AlignedAssetSet, CrossAssetAlignmentPolicy, align_cross_asset_snapshots,
+    AlignedAssetSet, AlignedMultiTimeframeAssetSet, CrossAssetAlignmentPolicy,
+    align_cross_asset_snapshots, align_cross_asset_multi_timeframe_snapshots,
 )
 from backend.strategy_v2.application.multi_timeframe_features import (
     FeatureSnapshot,
@@ -181,4 +182,32 @@ class NativeMarketFeatureProvider:
         return align_cross_asset_snapshots(
             snapshots, required_assets=symbols, as_of=as_of,
             policy=effective_policy, anchor_asset=anchor_asset,
+        )
+
+
+    def build_multi_timeframe_aligned(
+        self,
+        *,
+        symbols: Mapping[str, str],
+        as_of: datetime,
+        timeframes: Sequence[str] = ("5m", "15m", "30m", "1d"),
+        policies: Mapping[str, CrossAssetAlignmentPolicy] | None = None,
+        anchor_asset: str = "bond",
+    ) -> AlignedMultiTimeframeAssetSet:
+        """Build aligned bond/stock/index snapshots across all requested periods."""
+        periods = tuple(timeframes)
+        if not periods or any(period not in self.max_age for period in periods):
+            raise ValueError("native_feature_multi_timeframe_alignment_periods_invalid")
+        snapshots = self.build(symbols=symbols, as_of=as_of, timeframes=periods)
+        effective = dict(policies or {
+            period: CrossAssetAlignmentPolicy(
+                timeframe=period, max_age=self.max_age[period],
+            )
+            for period in periods
+        })
+        if set(effective) != set(periods):
+            raise ValueError("native_feature_multi_timeframe_policy_coverage_mismatch")
+        return align_cross_asset_multi_timeframe_snapshots(
+            snapshots, required_assets=symbols, as_of=as_of,
+            policies=effective, anchor_asset=anchor_asset,
         )

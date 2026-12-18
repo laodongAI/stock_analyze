@@ -186,6 +186,50 @@ def align_cross_asset_snapshots(
     )
 
 
+
+@dataclass(frozen=True, slots=True)
+class AlignedMultiTimeframeAssetSet:
+    as_of: datetime
+    groups: Mapping[str, AlignedAssetSet]
+    alignment_id: str
+
+    def __post_init__(self) -> None:
+        if self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
+            raise FeatureAssemblyError("aligned_multi_timeframe_as_of_timezone_missing")
+        object.__setattr__(self, "groups", MappingProxyType(dict(self.groups)))
+
+
+def align_cross_asset_multi_timeframe_snapshots(
+    snapshots: tuple[FeatureSnapshot, ...] | list[FeatureSnapshot],
+    *,
+    required_assets: Mapping[str, str],
+    as_of: datetime,
+    policies: Mapping[str, CrossAssetAlignmentPolicy],
+    anchor_asset: str = "bond",
+) -> AlignedMultiTimeframeAssetSet:
+    """Align required assets independently at every required timeframe."""
+    if not isinstance(policies, Mapping) or not policies:
+        raise FeatureAssemblyError("cross_asset_timeframe_policies_missing")
+    if any(timeframe not in SUPPORTED_TIMEFRAMES for timeframe in policies):
+        raise FeatureAssemblyError("cross_asset_timeframe_policy_unsupported")
+    groups = {}
+    for timeframe, policy in sorted(policies.items()):
+        if policy.timeframe != timeframe:
+            raise FeatureAssemblyError("cross_asset_timeframe_policy_key_mismatch")
+        rows = [item for item in snapshots if item.timeframe == timeframe]
+        groups[timeframe] = align_cross_asset_snapshots(
+            rows, required_assets=required_assets, as_of=as_of,
+            policy=policy, anchor_asset=anchor_asset,
+        )
+    digest_payload = {
+        "as_of": as_of.astimezone(timezone.utc).isoformat(),
+        "groups": {timeframe: group.alignment_id for timeframe, group in sorted(groups.items())},
+    }
+    digest = sha256(json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return AlignedMultiTimeframeAssetSet(as_of, groups, digest)
+
+
 __all__ = [
-    "CrossAssetAlignmentPolicy", "AlignedAssetSet", "align_cross_asset_snapshots",
+    "CrossAssetAlignmentPolicy", "AlignedAssetSet", "AlignedMultiTimeframeAssetSet",
+    "align_cross_asset_snapshots", "align_cross_asset_multi_timeframe_snapshots",
 ]

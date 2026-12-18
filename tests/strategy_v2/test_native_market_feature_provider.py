@@ -119,3 +119,14 @@ def test_provider_alignment_blocks_stale_cross_asset_snapshots():
         assert False, "expected stale cross-asset snapshot to be blocked"
     except ValueError as exc:
         assert "cross_asset_bar_stale" in str(exc)
+
+
+
+def test_provider_builds_cross_asset_alignment_for_daily_15m_and_5m():
+    provider = NativeMarketFeatureProvider(FakeMarketData())
+    aligned = provider.build_multi_timeframe_aligned(
+        symbols={"bond": "123001", "stock": "300001", "index": "399006"},
+        as_of=AS_OF, timeframes=("5m", "15m", "1d"),
+    )
+    assert set(aligned.groups) == {"5m", "15m", "1d"}
+    assert all(group.alignment_status == "exact" for group in aligned.groups.values())

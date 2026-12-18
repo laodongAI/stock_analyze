@@ -13,6 +13,7 @@ def _by_id(specs):
 
 
 def test_feature_specs_cover_all_native_indicator_outputs():
+    assert _by_id(IndicatorService().feature_specs)["macd_dif"].warmup_bars == 35
     assert set(_by_id(IndicatorService().feature_specs)) == {
         "macd_dif","macd_dea","macd_hist","kdj_k","kdj_d","kdj_j","rsi","atr",
         "volume_sma","volume_ratio","change_pct","ma5","ma10","ma20","ema12","ema26",

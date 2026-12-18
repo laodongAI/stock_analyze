@@ -125,3 +125,37 @@ def test_blocks_duplicate_member_snapshot_and_invalid_policy():
             timeframe="5m", max_age=timedelta(minutes=5),
             max_timestamp_skew=timedelta(seconds=1),
         )
+
+
+
+def test_aligns_cross_assets_independently_across_multiple_timeframes():
+    rows = []
+    for timeframe in ("5m", "15m", "1d"):
+        for asset in ("bond", "stock", "index"):
+            symbol = {"bond": "123001", "stock": "000001", "index": "399006"}[asset]
+            stamp = AS_OF - (timedelta(days=1) if timeframe == "1d" else timedelta(0))
+            rows.append(FeatureSnapshot(
+                asset_type=asset, symbol=symbol, timeframe=timeframe,
+                as_of=AS_OF, bar_timestamp=stamp, source="test",
+                source_revision=f"{asset}-{timeframe}", price_basis="raw",
+                closed_bar=True, values={"macd_hist": 0.1},
+                feature_validity={"macd_hist": True}, feature_fresh={"macd_hist": True},
+                feature_warmup_complete={"macd_hist": True},
+            ))
+    from backend.strategy_v2.application.cross_asset_alignment import (
+        align_cross_asset_multi_timeframe_snapshots,
+    )
+    policies = {
+        timeframe: CrossAssetAlignmentPolicy(
+            timeframe=timeframe,
+            max_age=timedelta(days=2) if timeframe == "1d" else timedelta(minutes=8),
+        )
+        for timeframe in ("5m", "15m", "1d")
+    }
+    result = align_cross_asset_multi_timeframe_snapshots(
+        rows, required_assets={"bond": "123001", "stock": "000001", "index": "399006"},
+        as_of=AS_OF, policies=policies,
+    )
+    assert set(result.groups) == {"5m", "15m", "1d"}
+    assert all(set(group.members) == {"bond", "stock", "index"} for group in result.groups.values())
+    assert result.alignment_id
