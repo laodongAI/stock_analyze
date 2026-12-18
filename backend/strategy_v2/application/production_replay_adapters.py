@@ -28,6 +28,20 @@ def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
     })
 
 
+def _canonical_order_key(
+    code: Any, side: Any, signal_timestamp: Any, *, naive_zone: ZoneInfo | None = None,
+) -> str:
+    timestamp = _aware_timestamp(signal_timestamp, naive_zone=naive_zone)
+    if not timestamp:
+        raise ValueError("replay order identity requires a timezone-aware signal Bar timestamp")
+    instant = datetime.fromisoformat(timestamp).astimezone(timezone.utc).isoformat()
+    return "ord-" + sha256({
+        "code": str(code or "").strip(),
+        "side": str(side or "").upper(),
+        "signal_timestamp": instant,
+    })[:32]
+
+
 def _aware_timestamp(value: Any, *, naive_zone: ZoneInfo | None = None) -> str | None:
     if isinstance(value, datetime):
         parsed = value
@@ -117,6 +131,22 @@ class LegacyV1StrategySetReplayAdapter:
             if record.get("strategy_id") == strategy_id
             and int(record.get("version", version)) == version
         ]
+        canonical_order_keys: dict[str, str] = {}
+        canonical_key_owners: dict[str, str] = {}
+        for kind, record in matching:
+            if kind != "order":
+                continue
+            order_id = str(record.get("order_id") or "")
+            if not order_id or order_id in canonical_order_keys:
+                continue
+            stable_key = _canonical_order_key(
+                record.get("code"), record.get("side"), record.get("signal_at"),
+                naive_zone=ZoneInfo("Asia/Shanghai"),
+            )
+            if stable_key in canonical_key_owners and canonical_key_owners[stable_key] != order_id:
+                raise ValueError("V1 replay has ambiguous duplicate orders for the same instrument/side/Bar")
+            canonical_order_keys[order_id] = stable_key
+            canonical_key_owners[stable_key] = order_id
         last_fill_timestamp: dict[str, str] = {}
         order_events = []
         sequence: dict[str, int] = defaultdict(int)
@@ -142,7 +172,7 @@ class LegacyV1StrategySetReplayAdapter:
                 record.get("signal_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
             )
             order_events.append({
-                "order_key": order_id,
+                "order_key": canonical_order_keys[order_id],
                 "event_sequence": sequence[order_id],
                 "bar_timestamp": stamp,
                 "side": str(record.get("side") or "").upper(),
@@ -162,7 +192,7 @@ class LegacyV1StrategySetReplayAdapter:
             if not order_id:
                 raise ValueError("V1 fill sink record is missing its stable order_id")
             fills.append({
-                "event_key": str(order_id), "order_id": str(order_id),
+                "event_key": canonical_order_keys[str(order_id)], "order_id": str(order_id),
                 "bar_timestamp": _aware_timestamp(
                     record.get("bar_end") or record.get("bar_at"),
                     naive_zone=ZoneInfo("Asia/Shanghai"),
@@ -309,6 +339,17 @@ class V2BacktestReplayAdapter:
         orders = list(report.get("orders") or [])
         events = list(report.get("execution_events") or [])
         order_by_id = {str(item["order_id"]): item for item in orders}
+        canonical_order_keys: dict[str, str] = {}
+        canonical_key_owners: dict[str, str] = {}
+        for order_id, order in order_by_id.items():
+            stable_key = _canonical_order_key(
+                order.get("symbol") or order.get("code"), order.get("side"),
+                order.get("signal_timestamp"),
+            )
+            if stable_key in canonical_key_owners and canonical_key_owners[stable_key] != order_id:
+                raise ValueError("V2 replay has ambiguous duplicate orders for the same instrument/side/Bar")
+            canonical_order_keys[order_id] = stable_key
+            canonical_key_owners[stable_key] = order_id
         event_groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
         for event in events:
             payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
@@ -376,7 +417,7 @@ class V2BacktestReplayAdapter:
                 else:
                     continue
                 order_events.append({
-                    "order_key": order_id, "event_sequence": sequence,
+                    "order_key": canonical_order_keys[order_id], "event_sequence": sequence,
                     "bar_timestamp": _aware_timestamp(stamp),
                     "side": side, "event": label, "status": status,
                     "requested_quantity": requested, "filled_quantity": filled,
@@ -385,7 +426,7 @@ class V2BacktestReplayAdapter:
                 })
                 sequence += 1
         fills = [{
-            "event_key": str(item["order_id"]), "order_id": str(item["order_id"]),
+            "event_key": canonical_order_keys[str(item["order_id"])], "order_id": str(item["order_id"]),
             "fill_id": item.get("fill_id"), "bar_timestamp": item.get("timestamp"),
             "effective_price": float(item["price"]), "quantity": int(item["quantity"]),
             "fee": float(item["fee"]), "side": str(item["side"]).upper(),
