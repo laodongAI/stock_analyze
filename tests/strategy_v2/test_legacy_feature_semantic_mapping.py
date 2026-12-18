@@ -59,3 +59,17 @@ def test_every_builtin_indicator_node_matches_feature_unit_and_warmup_contract()
     assert any(row["feature_spec_id"] == "stock_bond_relative_strength" for row in report["features"])
     assert report["mismatches"] == []
     assert report["non_indicator_inputs"]
+
+
+def test_native_catalog_rows_link_to_explicit_v1_feature_contracts():
+    from backend.strategy_v2.application.feature_semantic_mapping import build_native_catalog_feature_mappings
+
+    rows = {row.catalog_key: row for row in build_native_catalog_feature_mappings()}
+    assert rows["c15_ret"].native_contract_id == "v1.bond.c15.ret"
+    assert rows["c15_ret"].native_contract_parity == "not_proven"
+    assert rows["j15l"].native_contract_id == "v1.bond.j15l"
+    assert rows["j15l"].native_contract_parity == "different"
+    assert rows["vr5"].native_contract_id == "v1.bond.vr5"
+    assert rows["vr5"].native_contract_parity == "v1_only"
+    # The raw 5m open alias must not be confused with an aggregated 15m open.
+    assert rows["open"].native_contract_id is None

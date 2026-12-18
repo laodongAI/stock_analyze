@@ -15,6 +15,9 @@ from backend.strategy_v2.indicators.feature_specs import (
 )
 from backend.strategy_v2.domain.builtin_nodes import build_builtin_registry
 from backend.strategy_v2.application.native_feature_catalog import NATIVE_EVALUATOR_FEATURES
+from backend.strategy_v2.application.native_feature_contracts import (
+    NATIVE_FEATURE_CONTRACTS,
+)
 
 Parity = Literal["equivalent", "different", "not_proven", "v1_only", "v2_only"]
 
@@ -212,6 +215,29 @@ class NativeCatalogFeatureMapping:
     unit: str | None
     warmup_bars: int | None
     dependency: str
+    native_contract_id: str | None = None
+    native_contract_parity: str | None = None
+
+
+_NATIVE_CATALOG_CONTRACT_IDS = {
+    "c15_open": "v1.bond.15m.open",
+    "c15_close": "v1.bond.15m.close",
+    "c15_ret": "v1.bond.c15.ret",
+    "c15_mid": "v1.bond.c15.mid",
+    "c15_ma5": "v1.bond.c15.ma5",
+    "c15_ma20": "v1.bond.c15.ma20",
+    "c15_breakout_high": "v1.bond.c15.breakout_high",
+    "c15_low_prev": "v1.bond.c15.low_prev",
+    "c15_age": "v1.bond.c15.age",
+    "j15l": "v1.bond.j15l",
+    "k15l": "v1.bond.k15l",
+    "d15l": "v1.bond.d15l",
+    "c15_j": "v1.bond.c15.j",
+    "c15_k": "v1.bond.c15.k",
+    "c15_d": "v1.bond.c15.d",
+    "vr5": "v1.bond.vr5",
+    "c15_vr": "v1.bond.c15.vr",
+}
 
 
 def build_native_catalog_feature_mappings(
@@ -244,12 +270,16 @@ def build_native_catalog_feature_mappings(
             status = "derived_feature_requires_own_semantics"
         elif item.status in {"context", "context_pending"}:
             status = "runtime_context_not_indicator"
+        contract_id = _NATIVE_CATALOG_CONTRACT_IDS.get(key)
+        contract = NATIVE_FEATURE_CONTRACTS.get(contract_id or "")
         rows.append(NativeCatalogFeatureMapping(
             catalog_key=key, catalog_status=item.status,
             asset_type=item.asset_type, timeframe=item.timeframe,
             source_key=item.source_key, feature_id=feature_id,
             series_offset=offset, mapping_status=status, unit=unit,
             warmup_bars=warmup, dependency=item.dependency,
+            native_contract_id=contract.feature_id if contract else None,
+            native_contract_parity=contract.parity if contract else None,
         ))
     return tuple(rows)
 
