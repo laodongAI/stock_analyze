@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
@@ -103,6 +104,7 @@ def _target_source_references(connection: sqlite3.Connection, tables: list[str])
         escaped_columns = ",".join(f'"{column.replace(chr(34), chr(34)*2)}"' for column in json_columns)
         for row in connection.execute(f'SELECT {escaped_columns} FROM "{escaped_table}"'):
             scanned_rows += 1
+            row_references: set[tuple[str, str | None]] = set()
             for raw in row:
                 if not isinstance(raw, str) or not raw:
                     continue
@@ -110,7 +112,10 @@ def _target_source_references(connection: sqlite3.Connection, tables: list[str])
                     parsed = json.loads(raw)
                 except (TypeError, ValueError):
                     continue
-                _walk_source_refs(parsed, references)
+                found: list[tuple[str, str | None]] = []
+                _walk_source_refs(parsed, found)
+                row_references.update(found)
+            references.extend(sorted(row_references))
         scanned_columns.extend(f"{table}.{column}" for column in json_columns)
     counts: dict[tuple[str, str | None], int] = {}
     for reference in references:
@@ -125,6 +130,7 @@ def _target_source_references(connection: sqlite3.Connection, tables: list[str])
             for key, count in sorted(counts.items())
         ],
         "duplicate_source_references": duplicates,
+        "unique_source_reference_count": len(counts),
         "scanned_json_rows": scanned_rows,
         "scanned_json_columns": sorted(set(scanned_columns)),
     }
@@ -146,7 +152,7 @@ def audit_strategy_migration_databases(
     if not v1_path.is_file() or not v2_path.is_file():
         raise FileNotFoundError("both V1 and V2 SQLite database files must exist")
 
-    with _connect_readonly(v1_path) as v1, _connect_readonly(v2_path) as v2:
+    with closing(_connect_readonly(v1_path)) as v1, closing(_connect_readonly(v2_path)) as v2:
         v1_tables, v2_tables = _table_names(v1), _table_names(v2)
         v1_counts, v2_counts = _row_counts(v1, v1_tables), _row_counts(v2, v2_tables)
         v1_integrity, v2_integrity = _integrity(v1), _integrity(v2)
@@ -157,7 +163,14 @@ def audit_strategy_migration_databases(
         source_refs = _target_source_references(v2, v2_tables)
         source_version_count = source_counts.get("fusion_strategy_version")
         has_source_refs = bool(source_refs["references"])
-        has_migration_ledger = bool(migration_tables)
+        has_migration_ledger = bool(migration_tables) and sum(migration_counts.values()) > 0
+        source_reference_count = len(source_refs["references"])
+        source_to_target_mapping_proven = (
+            source_version_count is not None
+            and source_reference_count == source_version_count
+            and has_migration_ledger
+            and not source_refs["duplicate_source_references"]
+        )
         return {
             "schema_version": 1,
             "read_only": True,
@@ -181,7 +194,7 @@ def audit_strategy_migration_databases(
                 ),
                 "migration_ledger_present": has_migration_ledger,
                 "source_version_rows_identified": source_version_count is not None,
-                "source_to_target_mapping_proven": has_source_refs and has_migration_ledger,
+                "source_to_target_mapping_proven": source_to_target_mapping_proven,
                 "duplicate_source_references_absent": not source_refs["duplicate_source_references"],
                 "historical_references_proven": False,
             },
