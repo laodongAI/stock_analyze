@@ -36,8 +36,10 @@ def _case():
         {"event_key": "exit-1", "quantity": 100, "effective_price": 101.0, "fee": 5.05},
     ]
     fills_v2 = [
-        {"event_key": "entry-1", "quantity": 100, "price": 100.1, "fee": 5.005},
-        {"event_key": "exit-1", "quantity": 100, "price": 101.0, "fee": 5.05},
+        {"event_key": "entry-1", "fill_id": "buy-fill-1", "side": "BUY",
+         "quantity": 100, "price": 100.1, "fee": 5.005},
+        {"event_key": "exit-1", "fill_id": "sell-fill-1", "side": "SELL",
+         "quantity": 100, "price": 101.0, "fee": 5.05},
     ]
     order_events = [
         {"order_key": "entry-order", "event_sequence": 0, "side": "BUY",
@@ -55,7 +57,8 @@ def _case():
     }
     fingerprint = _fingerprint()
     binding = {"snapshot_id": "suite-snapshot-1"}
-    replay_scope = {"code": "123001", "timeframe": "5m", "start": start.isoformat(),
+    replay_scope = {"code": "123001", "timeframe": "5m", "run_id": "run-1",
+                    "start": start.isoformat(),
                     "end": (start + timedelta(minutes=5)).isoformat()}
     fingerprint["suite_binding_hash"] = module._sha256(binding)
     fingerprint["replay_scope_hash"] = module._sha256(replay_scope)
@@ -91,6 +94,21 @@ def _case():
         "v2_economic_ledger": ledger,
         "v1_review": {"losses": [], "missed_buys": [], "missed_sells": []},
         "v2_review": {"losses": [], "missed_buys": [], "missed_sells": []},
+        "v2_fifo_reconstruction": {
+            "method": "FIFO", "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+            "timeframe": "5m",
+            "closed_trade_lots": [{
+                "entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
+                "quantity": 100, "run_id": "run-1",
+                "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
+            }],
+            "open_lots": [],
+            "summary": {
+                "buy_quantity": 100, "sell_quantity": 100,
+                "closed_quantity": 100, "open_quantity": 0,
+                "closed_trade_lots": 1, "open_lots": 0,
+            },
+        },
     }
 
 
@@ -113,18 +131,19 @@ def test_full_replay_parity_compares_all_bars_orders_partial_fills_ledger_and_re
     _patch_combo(monkeypatch)
     result = module.run_full_replay_parity(_case())
 
-    assert result["status"] == "not_proven"
-    assert result["accepted"] is False
-    assert result["fifo_accounting"]["status"] == "insufficient_data"
-    assert result["fifo_accounting"]["execution_gate"] == "blocked_until_fifo_lot_ledger_and_replay_evidence"
+    assert result["status"] == "parity"
+    assert result["accepted"] is True
+    assert result["fifo_accounting"]["status"] == "parity"
+    assert result["fifo_accounting"]["method"] == "FIFO"
+    assert result["fifo_accounting"]["closed_lot_count"] == 1
     assert result["bar_count"] == 2
     assert result["fills"]["v1_partial_fill_count"] == 3
     assert result["fills"]["v2_partial_fill_count"] == 2
     assert result["orders"]["difference_count"] == 0
     assert result["economic_ledger"]["status"] == "parity"
     assert result["accounting_semantics"]["v1"] == "weighted_average"
-    assert result["accounting_semantics"]["v2"] == "weighted_average_current_paper_account_repository"
-    assert result["accounting_semantics"]["fifo_lot_storage_verified"] is False
+    assert result["accounting_semantics"]["v2"] == "fifo_reconstructed_from_immutable_fill_stream"
+    assert result["accounting_semantics"]["fifo_reconstruction_verified"] is True
     assert result["accounting_semantics"]["lot_cost_method_equivalent"] is False
 
 
@@ -334,4 +353,4 @@ def test_full_replay_parity_never_claims_fifo_until_native_lot_ledger_exists(mon
     assert result["accepted"] is False
     assert result["status"] == "not_proven"
     assert result["fifo_accounting"]["status"] == "insufficient_data"
-    assert "does not persist FIFO acquisition lots" in result["fifo_accounting"]["reason"]
+    assert "did not return its FIFO trade reconstruction" in result["fifo_accounting"]["reason"]
