@@ -14,7 +14,7 @@ def _make_v2(path):
             CREATE TABLE paper_orders(
                 order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,symbol TEXT,side TEXT,
                 quantity INTEGER,remaining_quantity INTEGER,status TEXT,idempotency_key TEXT,
-                signal_timestamp TEXT,strategy_version TEXT,limit_price REAL,fee_rate REAL
+                signal_timestamp TEXT,strategy_version TEXT,limit_price REAL,fee_rate REAL,created_at TEXT
             );
             CREATE TABLE paper_fills(
                 fill_id TEXT,order_id TEXT,timestamp TEXT,quantity INTEGER,price REAL,fee REAL,idempotency_key TEXT
