@@ -501,7 +501,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Historical capture now excludes fills and lifecycle events after the requested replay end. Fill totals are reconciled to the latest persisted lifecycle event within the replay window, not to the current order row's cumulative fill count. Current order/account/position rows are explicitly labelled as current-state snapshots, not point-in-time history.
 - Manual Paper's new append-only order event table records creation, partial/full fills, cancellation and expiry transactionally; lifecycle validation checks requested/filled/remaining quantities, monotonic progression and fill-total reconciliation. Legacy rows without event history remain not proven.
 - Lifecycle timestamps are compared as timezone-aware instants, including when V1 Asia/Shanghai wall-time records and V2 offset-aware timestamps coexist.
-- Added 29 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py` and `test_migration_reconciliation.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture, exact source-version mapping, duplicate imports and fail-closed evidence gaps. They are authored but unexecuted.
+- Added 34 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py` and `test_migration_reconciliation.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture, exact source-version mapping, duplicate imports and fail-closed evidence gaps. They are authored but unexecuted.
 - Runner recovery has not been observed: the minimal Ubuntu/Windows probe retry again completed with empty step lists. No Python test, frontend build or Windows startup step has run. Do not infer a pass/fail result for application code from these pre-run failures.
 - Remaining work before same-data acceptance: implement and validate the production V1/V2 feature/context builders against the two real SQLite databases, supply the shared complete ReviewReport builder, then run targeted tests and the full backend/frontend/Windows suite when a real runner is allocated. Keep the two SQLite databases separate and retain legacy directories.
 
@@ -557,3 +557,12 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - A regression test also verifies the replay evidence connection factory returns independent read-only SQLite connections and refuses writes.
+
+
+## 2026-12-18 — Production replay data builders and exact-window execution
+
+- Added a concrete V1 data builder that constructs the legacy `CodeData` decision frame from a frozen `market_snapshot` (bond, stock, index and execution OHLCV). It validates timezone-aware timestamps, OHLC consistency, strict timestamp ordering, exact requested Bar coverage and excludes post-window data.
+- V1 replay now accepts an exact `decision_timestamps` allow-list. The adapter retains pre-window rows for indicator warm-up but only executes on the exact frozen decision Bars; this prevents warm-up history from silently becoming additional trading sessions.
+- Added a concrete V2 context builder around the existing read-only `V1BacktestContextBuilder`. It checks every context timestamp and source OHLCV against the frozen bond bars, plus optional source-revision attestations. The production factory uses this builder by default.
+- The V2 adapter independently rejects contexts with a different Bar sequence, symbol, timeframe, run ID, snapshot ID, or non-backtest/unclosed/as-of-misaligned context. Future execution Bars must be closed and strictly later than their signal Bar.
+- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 34 test functions across four files; authored only, not executed.
