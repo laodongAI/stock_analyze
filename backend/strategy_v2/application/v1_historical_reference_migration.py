@@ -94,6 +94,48 @@ def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str
     return refs
 
 
+def _invalid_strategy_reference_fields(table: str, record: dict[str, Any]) -> list[str]:
+    """Flag malformed explicit strategy/version bindings instead of archiving them as unbound."""
+    invalid: list[str] = []
+
+    def valid_version(value: Any) -> bool:
+        try:
+            parsed = int(value)
+            return value is not None and parsed > 0 and str(parsed) == str(value).strip()
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    if table == "rs_iteration":
+        if record.get("strategy_id") is not None:
+            for field in ("from_version", "to_version"):
+                value = record.get(field)
+                if value is not None and not valid_version(value):
+                    invalid.append(field)
+    elif record.get("strategy_id") is not None and "version" in record:
+        if not valid_version(record.get("version")):
+            invalid.append("version")
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            if value.get("strategy_id") is not None and not valid_version(value.get("version")):
+                invalid.append(path or "root")
+            for key, child in value.items():
+                visit(child, f"{path}.{key}" if path else str(key))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                visit(child, f"{path}[{index}]")
+
+    for column, raw in record.items():
+        if not (str(column).endswith("_json") and isinstance(raw, (str, bytes))):
+            continue
+        try:
+            decoded = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            continue
+        visit(decoded, str(column))
+    return invalid
+
+
 def _invalid_json_fields(record: dict[str, Any]) -> list[str]:
     """Expose malformed structured history instead of silently losing its references."""
     invalid: list[str] = []
@@ -160,6 +202,7 @@ def import_v1_historical_records(
             source_id = hashlib.sha256(f"{table}|{source_key}".encode("utf-8")).hexdigest()
             link_refs = _source_refs(table, record)
             invalid_json_fields = _invalid_json_fields(record)
+            invalid_strategy_reference_fields = _invalid_strategy_reference_fields(table, record)
             links = []
             for strategy_id, version, role in link_refs:
                 targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version, table)

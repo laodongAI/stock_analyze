@@ -221,3 +221,17 @@ def test_explicit_but_malformed_strategy_versions_are_not_treated_as_unbound():
         "rs_iteration",
         {"strategy_id": "s1", "from_version": "bad", "to_version": 2},
     ) == ["from_version"]
+
+
+def test_nested_strategy_reference_without_version_is_reported():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _invalid_strategy_reference_fields,
+    )
+
+    record = {
+        "run_id": "run-1",
+        "results_json": '{"experiments":[{"strategy_id":"s1"}]}',
+    }
+    assert _invalid_strategy_reference_fields("rs_backtest", record) == [
+        "results_json.experiments[0]"
+    ]
