@@ -17,8 +17,8 @@ SOURCE_REQUIRED_COLUMNS = {
     "rs_account": {"account_id", "name", "cash", "frozen_cash", "created_at"},
     "rs_order": {
         "order_id", "account_id", "run_id", "snapshot_id", "code", "side",
-        "quantity", "remaining_quantity", "status", "signal_at", "strategy_id",
-        "version", "limit_price", "fee_rate",
+        "quantity", "filled_quantity", "remaining_quantity", "status", "signal_at",
+        "created_at", "strategy_id", "version", "limit_price", "fee_rate",
     },
     "rs_fill": {"fill_id", "order_id", "bar_at", "quantity", "price", "fee"},
     "rs_position": {"account_id", "code", "quantity", "average_cost", "as_of"},
