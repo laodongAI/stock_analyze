@@ -1,5 +1,9 @@
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from dataclasses import FrozenInstanceError
 import pytest
+from backend.strategy_v2.indicators.contracts import Bar, IndicatorRequest
 from backend.strategy_v2.indicators.feature_specs import FeatureSpec
 from backend.strategy_v2.indicators.service import IndicatorService
 
@@ -67,7 +71,41 @@ def test_every_feature_spec_exposes_unit_semantics_and_pending_golden_vector_sta
     specs=IndicatorService().feature_specs
     assert all(spec.unit_semantics for spec in specs)
     assert all(spec.golden_vector_status == "pending" for spec in specs)
-    assert all(spec.golden_vector_id is None for spec in specs)
+    assert all(spec.golden_vector_id == "indicator-core-ohlcv-v1" for spec in specs)
     assert "CNY per 100 face value" in _by_id(specs)["ma20"].unit_semantics
     assert "手 per bar" in _by_id(specs)["volume_sma"].unit_semantics
     assert "unbounded" in _by_id(specs)["kdj_j"].unit_semantics
+
+
+def test_indicator_core_golden_vector_matches_all_feature_outputs():
+    fixture_path = Path(__file__).parents[1] / "fixtures" / "strategy_v2" / "indicator_core_ohlcv_v1.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    tz = timezone(timedelta(hours=8))
+    start = datetime(2026, 1, 1, 15, 0, tzinfo=tz)
+    bond_bars = tuple(
+        Bar(timestamp=start + timedelta(days=i), is_closed=True, **row)
+        for i, row in enumerate(fixture["bars"])
+    )
+    stock_bars = tuple(
+        Bar(
+            timestamp=start + timedelta(days=i), is_closed=True,
+            open=close, high=close + 0.5, low=close - 0.5,
+            close=close, volume=1000,
+        )
+        for i, close in enumerate(fixture["stock_close"])
+    )
+    service = IndicatorService(**fixture["parameters"])
+    assert {spec.golden_vector_id for spec in service.feature_specs} == {fixture["id"]}
+    request = IndicatorRequest(
+        symbol="sh113000", market="bond", timeframe=fixture["timeframe"],
+        bars=bond_bars, as_of=bond_bars[-1].timestamp,
+        source="sina_kline", source_revision="golden-v1",
+        volume_metadata=fixture["volume_metadata"],
+    )
+    snapshot = service.calculate(request, stock_bars=stock_bars)
+    assert snapshot.warmup_complete
+    assert set(fixture["expected"]).issubset(snapshot.values)
+    for key, expected in fixture["expected"].items():
+        actual = snapshot.values[key]
+        assert actual.valid, key
+        assert actual.value == pytest.approx(expected, rel=1e-10, abs=1e-10), key

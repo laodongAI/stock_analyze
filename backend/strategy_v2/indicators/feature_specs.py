@@ -1,6 +1,6 @@
 """Semantic FeatureSpec contracts for existing V2 indicator calculations."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 
@@ -126,7 +126,7 @@ def build_indicator_feature_specs(
       (("period",relative_period),),"ratio",relative_period+1,
       "Exact timestamp matches only; endpoints N bond bars apart; no forward-fill; missing intermediate stock bars invalidate endpoint.",
       "unknown"))
-    return tuple(out)
+    return tuple(replace(spec, golden_vector_id="indicator-core-ohlcv-v1") for spec in out)
 
 
 __all__=["FeatureSpec","build_indicator_feature_specs"]
