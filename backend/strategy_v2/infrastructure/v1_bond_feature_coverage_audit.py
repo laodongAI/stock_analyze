@@ -107,6 +107,11 @@ class V1BondFeatureCoverageAuditor:
                         + (" AND " if where else " WHERE ")
                         + "best_bid IS NOT NULL AND best_ask IS NOT NULL", args,
                     ).fetchone()[0])
+                    quote["valid_two_sided_quotes"] = int(db.execute(
+                        "SELECT COUNT(*) FROM market_tick" + where
+                        + (" AND " if where else " WHERE ")
+                        + "best_bid>0 AND best_ask>0 AND best_ask>=best_bid", args,
+                    ).fetchone()[0])
                     quote["crossed_quotes"] = int(db.execute(
                         "SELECT COUNT(*) FROM market_tick" + where
                         + (" AND " if where else " WHERE ")

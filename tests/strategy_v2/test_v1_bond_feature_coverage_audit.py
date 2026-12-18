@@ -57,6 +57,7 @@ def test_read_only_audit_reports_premium_units_event_aliases_and_quote_coverage(
     assert report["read_only"] is True
     assert report["market_tick"]["rows"] == 5
     assert report["market_tick"]["two_sided_quotes"] == 5
+    assert report["market_tick"]["valid_two_sided_quotes"] == 5
     assert report["market_tick"]["crossed_quotes"] == 0
     assert report["premium_rate"]["unit_inference"] == "percentage_point"
     assert report["premium_rate"]["sample_count"] == 5
