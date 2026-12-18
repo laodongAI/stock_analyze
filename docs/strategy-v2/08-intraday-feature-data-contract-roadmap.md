@@ -263,3 +263,16 @@ NodeSpec 至少包括：
 - 用户本机 pytest / Windows 回归。
 - FeatureSpec 与所有 V1/V2 历史策略节点、节点版本及数据字段的完整映射。
 - 跨资产时间对齐服务和历史 fingerprint。
+
+
+### FeatureSpec 首批实现记录
+
+- 基础指标 FeatureSpec 与 IndicatorService 参数绑定：`68cf7c3b31dcb28bc1ccd1539aa45edaecc51be8`。
+- 单位语义、成交量来源白名单和 Golden Vector 状态显式化：`432af5aeffdea001b09292ef07ed0dd8ad1b10bd`。
+- 当前覆盖 MACD、KDJ、RSI、ATR、MA/EMA、成交量均值/比率、单Bar收益和正股-转债相对强弱。
+- 已明确区分计算公式、输出单位、窗口是否包含当前Bar、预热门槛、缺失策略和成交量来源元数据。
+- KDJ 以共享公式实现为准：RSV rolling window 后 K/D 分别使用 EMA span=5；J 不截断到 0–100。
+- 成交量比要求来源白名单、单位“手”、per_bar 模式和周期匹配；否则为 UNKNOWN，不使用未验证成交量。
+- Golden Vector 当前明确标记为 pending，未将尚未建立的固定向量冒充已验证。下一步补齐每个 FeatureSpec 的独立 golden vectors 和公式回归。
+
+当前阶段判定：**FeatureSpec 基础目录已建立，公式/单位/窗口语义已登记；Golden Vector 与旧节点映射尚未验收，不能宣称 FeatureSpec 阶段全部完成。**
