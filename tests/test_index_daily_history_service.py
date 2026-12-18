@@ -149,3 +149,53 @@ def test_index_daily_history_tries_tencent_when_eastmoney_is_empty_and_sina_fail
     assert len(rows) == 1
     assert calls == ["eastmoney", "sina", "tencent"]
     assert repository.merged[0][2].attrs["source_provider"] == "tencent"
+
+
+def test_index_daily_history_full_view_uses_exclusive_cursor_pages():
+    dates = pd.date_range("2026-05-01", periods=205, freq="D")
+    repository = FakeIndexDailyRepository(pd.DataFrame({
+        "date": dates, "open": 10.0, "high": 11.0, "low": 9.0,
+        "close": 10.5, "volume": 100.0,
+    }))
+    service = _service(
+        repository, lambda *args: (_ for _ in ()).throw(AssertionError("already current")),
+    )
+
+    rows = service.fetch_history("000001", page_size=100)
+
+    assert len(rows) == 205
+    assert rows["date"].is_monotonic_increasing
+    assert rows["date"].is_unique
+    assert [call[2] for call in repository.calls] == [
+        None, "2026-08-14", "2026-05-06",
+    ]
+
+
+def test_index_daily_history_provider_failure_has_per_code_cooldown():
+    repository = FakeIndexDailyRepository()
+    calls = []
+
+    def unavailable(*args):
+        calls.append(args)
+        raise RuntimeError("provider down")
+
+    service = _service(repository, unavailable)
+    service.fetch_page("000001", limit=10)
+    service.fetch_page("000001", limit=10)
+
+    assert len(calls) == 1
+
+
+def test_index_daily_history_cooldown_is_independent_per_index_code():
+    repository = FakeIndexDailyRepository()
+    calls = []
+
+    def unavailable(code, *args):
+        calls.append(code)
+        raise RuntimeError("provider down")
+
+    service = _service(repository, unavailable)
+    service.fetch_page("000001", limit=10)
+    service.fetch_page("399006", limit=10)
+
+    assert calls == ["000001", "399006"]
