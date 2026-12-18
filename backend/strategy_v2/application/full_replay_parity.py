@@ -210,7 +210,10 @@ def _compare_selection_evidence(
             "reason": "both engines must provide at least one complete top-10 selection snapshot",
         }
     differences = []
-    for stamp in sorted(set(left) | set(right)):
+    # V1's selection pool is refreshed at its configured daily selection Bar;
+    # V2 may evaluate the same frozen universe at every decision Bar. Compare
+    # V2 only at the V1 selection timestamps, and require an exact counterpart.
+    for stamp in sorted(left):
         a, b = left.get(stamp), right.get(stamp)
         if a != b:
             differences.append({"bar_timestamp": stamp, "v1": a, "v2": b})
