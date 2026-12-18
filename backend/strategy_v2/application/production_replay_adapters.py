@@ -12,12 +12,103 @@ import math
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
-from backend.application.services.legacy_strategy_set_engine import replay as replay_v1
+from backend.application.services.legacy_strategy_set_engine import (
+    CodeData, replay as replay_v1,
+)
+from backend.domains.strategy.legacy_strategy_set_rules import build_decision_frame
 from backend.strategy_v2.application.same_input_replay import (
     FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint,
     canonical_order_key, sha256,
 )
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
+
+
+class FrozenMarketSnapshotV1DataBuilder:
+    """Build V1 CodeData only from the immutable OHLCV payload in market_snapshot.
+
+    Expected market_snapshot schema:
+      code, bond_bars, execution_bars, optional stock_bars/index_bars and metadata.
+    Bar timestamps are timezone-aware ISO strings; V1's legacy frame uses
+    Asia/Shanghai-naive timestamps, so conversion is explicit and deterministic.
+    """
+
+    def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
+        from datetime import timezone
+        import pandas as pd
+
+        snapshot = replay_input.get("market_snapshot")
+        if not isinstance(snapshot, Mapping):
+            raise ValueError("market_snapshot must be an object")
+        code = str(snapshot.get("code") or replay_input.get("replay_scope", {}).get("code") or "").strip()
+        if not code:
+            raise ValueError("market_snapshot requires one convertible-bond code")
+        raw_bond = snapshot.get("bond_bars")
+        raw_execution = snapshot.get("execution_bars")
+        if not isinstance(raw_bond, list) or not raw_bond:
+            raise ValueError("market_snapshot.bond_bars must contain completed OHLCV bars")
+        if not isinstance(raw_execution, list) or not raw_execution:
+            raise ValueError("market_snapshot.execution_bars must contain next-Bar execution OHLCV bars")
+
+        def frame(rows: Any, field: str, *, required: bool) -> Any:
+            if rows is None and not required:
+                return None
+            if not isinstance(rows, list) or (required and not rows):
+                raise ValueError(f"market_snapshot.{field} must be a non-empty Bar list")
+            result = pd.DataFrame(rows)
+            time_column = next((name for name in ("datetime", "dt", "date") if name in result.columns), None)
+            required_columns = {"open", "high", "low", "close", "volume"}
+            if time_column is None or not required_columns.issubset(result.columns):
+                raise ValueError(f"market_snapshot.{field} requires timestamp and OHLCV fields")
+            stamps = pd.to_datetime(result[time_column], errors="coerce", utc=True)
+            if stamps.isna().any():
+                raise ValueError(f"market_snapshot.{field} contains invalid Bar timestamps")
+            if not stamps.is_monotonic_increasing or stamps.duplicated().any():
+                raise ValueError(f"market_snapshot.{field} Bar timestamps must be strictly increasing")
+            for name in required_columns:
+                numeric = pd.to_numeric(result[name], errors="coerce")
+                if numeric.isna().any() or (~numeric.map(lambda value: pd.notna(value) and float(value) > 0)).any() if name != "volume" else numeric.isna().any() or (numeric < 0).any():
+                    raise ValueError(f"market_snapshot.{field}.{name} contains invalid values")
+                result[name] = numeric.astype(float)
+            result[time_column] = stamps.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+            if time_column != "datetime":
+                result = result.rename(columns={time_column: "datetime"})
+            return result
+
+        bond = frame(raw_bond, "bond_bars", required=True)
+        execution = frame(raw_execution, "execution_bars", required=True)
+        stock = frame(snapshot.get("stock_bars"), "stock_bars", required=False)
+        index = frame(snapshot.get("index_bars"), "index_bars", required=False)
+        first = pd.Timestamp(replay_input["bars"][0]["timestamp"])
+        last = pd.Timestamp(replay_input["bars"][-1]["timestamp"])
+        first = first.tz_convert("Asia/Shanghai").tz_localize(None)
+        last = last.tz_convert("Asia/Shanghai").tz_localize(None)
+        decision = bond[(bond["datetime"] >= first) & (bond["datetime"] <= last)]
+        if decision.empty:
+            raise ValueError("bond_bars do not overlap the frozen replay Bar window")
+        if decision["datetime"].iloc[0] != first or decision["datetime"].iloc[-1] != last:
+            raise ValueError("bond_bars must cover every boundary Bar in the frozen replay window")
+        bar_minutes = int(snapshot.get("bar_minutes") or 5)
+        if bar_minutes != 5:
+            raise ValueError("V1 strategy-set production replay currently requires 5-minute decision Bars")
+        decision_frame = build_decision_frame(bond, stock, index)
+        if decision_frame.empty:
+            raise ValueError("V1 decision-frame builder requires at least 30 valid 5-minute bond Bars")
+        if not decision_frame["dt"].isin(decision["datetime"]).all():
+            raise ValueError("V1 decision frame contains Bars outside the frozen replay window")
+        data = CodeData(
+            code=code, frame=decision_frame,
+            listing_date=snapshot.get("listing_date"),
+            status=snapshot.get("status"),
+            name=str(snapshot.get("name") or code),
+            stock_code=snapshot.get("stock_code"),
+            bar_minutes=bar_minutes,
+            exec_bars=execution.rename(columns={"datetime": "datetime"}),
+            volume_meta=dict(snapshot.get("volume_meta") or {}),
+        )
+        return {
+            "data_by_code": {code: data},
+            "input_fingerprint": _fingerprint(replay_input),
+        }
 
 
 def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
