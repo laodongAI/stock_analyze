@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 
 from backend.application.services.legacy_strategy_set_engine import replay as replay_v1
 from backend.strategy_v2.application.same_input_replay import (
-    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint, sha256,
+    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint,
+    canonical_order_key, sha256,
 )
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 
@@ -27,20 +28,6 @@ def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
             "bar_components", "replay_scope",
         )
     })
-
-
-def _canonical_order_key(
-    code: Any, side: Any, signal_timestamp: Any, *, naive_zone: ZoneInfo | None = None,
-) -> str:
-    timestamp = _aware_timestamp(signal_timestamp, naive_zone=naive_zone)
-    if not timestamp:
-        raise ValueError("replay order identity requires a timezone-aware signal Bar timestamp")
-    instant = datetime.fromisoformat(timestamp).astimezone(timezone.utc).isoformat()
-    return "ord-" + sha256({
-        "code": str(code or "").strip(),
-        "side": str(side or "").upper(),
-        "signal_timestamp": instant,
-    })[:32]
 
 
 def _aware_timestamp(value: Any, *, naive_zone: ZoneInfo | None = None) -> str | None:
@@ -147,7 +134,7 @@ class LegacyV1StrategySetReplayAdapter:
             order_id = str(record.get("order_id") or "")
             if not order_id or order_id in canonical_order_keys:
                 continue
-            stable_key = _canonical_order_key(
+            stable_key = canonical_order_key(
                 record.get("code"), record.get("side"), record.get("signal_at"),
                 naive_zone=ZoneInfo("Asia/Shanghai"),
             )
@@ -351,7 +338,7 @@ class V2BacktestReplayAdapter:
         canonical_order_keys: dict[str, str] = {}
         canonical_key_owners: dict[str, str] = {}
         for order_id, order in order_by_id.items():
-            stable_key = _canonical_order_key(
+            stable_key = canonical_order_key(
                 order.get("symbol") or order.get("code"), order.get("side"),
                 order.get("signal_timestamp"),
             )
