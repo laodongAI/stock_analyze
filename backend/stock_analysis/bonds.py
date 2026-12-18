@@ -822,25 +822,20 @@ def fetch_indices_spot() -> list[dict]:
 
 
 def fetch_index_daily(code: str) -> pd.DataFrame:
-    """code: 000001(上证) / 399006(创业板指)，本地沉淀，每日最多抓一次。"""
-    prefix = "sh" if code == "000001" else "sz"
-    df = store.load_daily("index", code)
-    if df.empty:
+    """兼容入口：通过 Application 多源降级服务返回完整日线历史。"""
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("指数代码不能为空")
+    code = code.strip()
+    # Preserve the historical CSV seed path, but all network synchronization
+    # and subsequent reads now go through the shared bounded-page service.
+    if store.load_daily("index", code).empty:
+        prefix = "sh" if code == "000001" else "sz"
         path = os.path.join(CACHE_DIR, f"index_{prefix}{code}.csv")
         if os.path.exists(path):
-            df = pd.read_csv(path, parse_dates=["date"])
-            store.merge_daily("index", code, df)
-    if len(df) and df["date"].max().date() >= store.last_trading_day():
-        return df
-    if len(df) and store.fetched_today(f"index_daily_{code}"):
-        return df
-    # AKShare 1.20.44 起接口更名；由 Infrastructure Provider 统一兼容新旧名称。
-    raw = retry_call(
-        lambda: _ak_bond_provider.index_daily(symbol=f"{prefix}{code}")
-    )
-    store.merge_daily("index", code, normalize_ohlc(raw, "date"))
-    store.mark_fetched(f"index_daily_{code}")
-    return store.load_daily("index", code)
+            cached = pd.read_csv(path, parse_dates=["date"])
+            if not cached.empty:
+                store.merge_daily("index", code, cached)
+    return _get_index_daily_history_service().fetch_history(code)
 
 
 @timed("market.fetch_index_kline")
