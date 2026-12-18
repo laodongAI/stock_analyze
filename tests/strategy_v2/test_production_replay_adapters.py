@@ -16,7 +16,7 @@ def _inputs():
         "code": "123001", "timeframe": "5m",
         "start": start.isoformat(), "end": (start + timedelta(minutes=10)).isoformat(),
         "strategy_id": "strategy-a", "strategy_version": 2,
-        "run_id": "replay-run-v2",
+        "run_id": "replay-run-v2", "selection_mod": 600,
     }
     return {
         "market_snapshot": {"as_of": start.isoformat(), "close": 100},
