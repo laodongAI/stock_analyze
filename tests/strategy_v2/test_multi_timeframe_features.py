@@ -188,3 +188,35 @@ def test_feature_level_freshness_is_checked_after_snapshot_merge():
             [*aliases(), FeatureAlias("old_feature", "bond", "123001", "5m", "old_feature")],
             as_of=AS_OF, policy=AssemblyPolicy(max_age={"5m": timedelta(minutes=5)}),
         )
+
+
+
+def test_feature_snapshot_freezes_values_quality_and_nested_provenance():
+    values = {"macd_hist": 0.5}
+    provenance = {"macd_hist": {"bar_timestamp": AS_OF.isoformat(), "source": "test"}}
+    snap = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="5m",
+        as_of=AS_OF, bar_timestamp=AS_OF, source="test", source_revision="rev",
+        price_basis="raw", closed_bar=True, values=values,
+        feature_validity={"macd_hist": True}, feature_fresh={"macd_hist": True},
+        feature_warmup_complete={"macd_hist": True}, feature_provenance=provenance,
+    )
+    values["macd_hist"] = 99
+    provenance["macd_hist"]["source"] = "mutated"
+    assert snap.values["macd_hist"] == 0.5
+    assert snap.feature_provenance["macd_hist"]["source"] == "test"
+    with pytest.raises(TypeError):
+        snap.values["macd_hist"] = 2
+    with pytest.raises(TypeError):
+        snap.feature_provenance["macd_hist"]["source"] = "changed"
+
+
+def test_feature_snapshot_rejects_non_boolean_quality_flags():
+    with pytest.raises(FeatureAssemblyError, match="feature_fresh_values_must_be_boolean"):
+        FeatureSnapshot(
+            asset_type="bond", symbol="123001", timeframe="5m",
+            as_of=AS_OF, bar_timestamp=AS_OF, source="test", source_revision="rev",
+            price_basis="raw", closed_bar=True, values={"macd_hist": 0.5},
+            feature_validity={"macd_hist": True}, feature_fresh={"macd_hist": 1},
+            feature_warmup_complete={"macd_hist": True},
+        )

@@ -103,7 +103,7 @@ class SQLiteStrategyRepository:
     def create_version(self, asset_id: str, *, expression: Mapping[str,Any],
                        validation: Mapping[str,Any], metadata: Mapping[str,Any]|None=None) -> dict[str,Any]:
         meta=dict(metadata or {})
-        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
+        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars","node_contracts","node_contract_manifest_hash")}
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")

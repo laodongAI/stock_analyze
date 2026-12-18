@@ -53,6 +53,7 @@ jobs:
             tests/test_market_data_normalization.py \
             tests/strategy_v2/test_indicator_feature_specs.py \
             tests/strategy_v2/test_cross_asset_alignment.py \
+            tests/strategy_v2/test_multi_timeframe_features.py \
             tests/strategy_v2/test_native_market_feature_provider.py \
             tests/strategy_v2/test_indicator_service.py \
             tests/strategy_v2/test_indicator_cache_warmup.py \

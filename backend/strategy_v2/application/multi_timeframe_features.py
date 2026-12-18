@@ -76,6 +76,18 @@ class FeatureSnapshot:
             object.__setattr__(self, "feature_provenance", {
                 **completed, **dict(self.feature_provenance)
             })
+        for quality_name in ("feature_validity", "feature_fresh", "feature_warmup_complete"):
+            quality = dict(getattr(self, quality_name))
+            if any(not isinstance(value, bool) for value in quality.values()):
+                raise FeatureAssemblyError(f"{quality_name}_values_must_be_boolean")
+            object.__setattr__(self, quality_name, MappingProxyType(quality))
+        provenance = {}
+        for key, value in self.feature_provenance.items():
+            if not isinstance(value, Mapping):
+                raise FeatureAssemblyError("feature_provenance_values_must_be_mappings")
+            provenance[key] = MappingProxyType(dict(value))
+        object.__setattr__(self, "values", MappingProxyType(dict(self.values)))
+        object.__setattr__(self, "feature_provenance", MappingProxyType(provenance))
 
 
 @dataclass(frozen=True, slots=True)
