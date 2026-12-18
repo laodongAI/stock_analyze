@@ -247,8 +247,7 @@ class ManualPaperLedgerRepository:
                    VALUES (?,?,?,?, 'LIMIT',?,?,0,?,?,?,?,?, 'pending',?,?,?,?,?)""",
                 (
                     order_id, account_id, code, side, price, qty, reserve, reserve_qty, stop,
-                    risk["risk_amount"] if risk else None,
-                    risk["risk_pct"] if risk else None,
+                    risk["risk_amount"] if risk else None,                    risk["risk_pct"] if risk else None,
                     signal_ts.isoformat(), expiry_ts.isoformat(), str(reason or "")[:240], now, now,
                 ),
             )
@@ -256,7 +255,8 @@ class ManualPaperLedgerRepository:
                 conn, order_id, "created", signal_ts.tz_convert("UTC").isoformat(), "pending",
                 qty, 0, str(reason or "")[:240],
                 {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},
-            )            conn.commit()
+            )
+            conn.commit()
         except Exception:
             conn.rollback()
             raise
@@ -497,8 +497,7 @@ class ManualPaperLedgerRepository:
         """Advance a stop cursor monotonically under a write lock."""
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        try:            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT status,last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop_id,)
             ).fetchone()
@@ -747,8 +746,7 @@ class ManualPaperLedgerRepository:
                     else:
                         conn.execute(
                             """INSERT INTO fusion_manual_stop
-                               (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
-                                filled_quantity,status,last_checked_at,created_at,updated_at)
+                               (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,                                filled_quantity,status,last_checked_at,created_at,updated_at)
                                VALUES (?,?,?,?,?,?,0,'active',?,?,?)""",
                             (uuid.uuid4().hex,order_id,order["account_id"],order["code"],
                              float(stop_price[0]),qty,bar_at,now,now),
