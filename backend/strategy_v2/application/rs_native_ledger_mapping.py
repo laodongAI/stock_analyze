@@ -20,7 +20,7 @@ SOURCE_REQUIRED_COLUMNS = {
         "quantity", "filled_quantity", "remaining_quantity", "status", "signal_at",
         "created_at", "strategy_id", "version", "limit_price", "fee_rate",
     },
-    "rs_fill": {"fill_id", "order_id", "bar_at", "quantity", "price", "fee"},
+    "rs_fill": {"fill_id", "bar_at", "quantity", "price", "fee"},
     "rs_position": {"account_id", "code", "quantity", "average_cost", "as_of"},
 }
 TARGET_TABLES = ("paper_accounts", "paper_orders", "paper_fills", "paper_positions", "paper_ledger_events")
@@ -149,6 +149,48 @@ def build_rs_native_ledger_mapping_plan(
             "source_primary_key": source.get("rs_trade", {}).get("primary_key", []),
             "note": "A completed round-trip trade is not an order, fill, or current position. Preserve it as historical evidence; do not synthesize native paper ledger events.",
         }
+        # A fill must resolve to an actual order. The legacy RS fill schema may
+        # carry this explicit link in detail_json; trade_id is not an order ID.
+        fill_link_coverage = {
+            "total": 0, "linked": 0, "missing_order_reference": 0,
+            "unresolved_order_reference": 0, "link_source": None,
+        }
+        if "rs_fill" in source:
+            fill_columns = set(source["rs_fill"]["columns"])
+            if "order_id" in fill_columns:
+                fill_link_coverage["link_source"] = "rs_fill.order_id"
+            elif "detail_json" in fill_columns:
+                fill_link_coverage["link_source"] = "rs_fill.detail_json.order_id"
+            fill_rows = source_connection.execute('SELECT * FROM "rs_fill"').fetchall()
+            fill_link_coverage["total"] = len(fill_rows)
+            known_orders = set()
+            if "rs_order" in source and "order_id" in source["rs_order"]["columns"]:
+                known_orders = {
+                    str(row[0]) for row in source_connection.execute(
+                        'SELECT "order_id" FROM "rs_order" WHERE "order_id" IS NOT NULL'
+                    ).fetchall()
+                }
+            for row in fill_rows:
+                values = dict(row)
+                order_ref = values.get("order_id")
+                if order_ref is None or not str(order_ref).strip():
+                    raw_detail = values.get("detail_json")
+                    try:
+                        detail = json.loads(raw_detail) if raw_detail else {}
+                    except (TypeError, ValueError, UnicodeDecodeError):
+                        detail = {}
+                    order_ref = detail.get("order_id") if isinstance(detail, dict) else None
+                if order_ref is None or not str(order_ref).strip():
+                    fill_link_coverage["missing_order_reference"] += 1
+                elif str(order_ref) not in known_orders:
+                    fill_link_coverage["unresolved_order_reference"] += 1
+                else:
+                    fill_link_coverage["linked"] += 1
+            if (
+                fill_link_coverage["missing_order_reference"]
+                or fill_link_coverage["unresolved_order_reference"]
+            ):
+                fill_plan["status"] = "blocked_fill_order_link_unproven"
         plans = [account_plan, order_plan, fill_plan, position_plan, trade_plan]
         for plan in plans:
             required = SOURCE_REQUIRED_COLUMNS.get(plan["source_table"], set())
@@ -187,6 +229,7 @@ def build_rs_native_ledger_mapping_plan(
             "source_schema": {key: source.get(key) for key in SOURCE_TABLES},
             "target_schema": {key: target.get(key) for key in TARGET_TABLES + ("paper_position_lots",)},
             "mappings": plans,
+            "fill_order_link_coverage": fill_link_coverage,
             "fifo_lot_storage": {
                 "status": "available" if fifo_ready else "not_available",
                 "table_present": fifo_table_present,

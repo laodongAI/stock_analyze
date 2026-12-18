@@ -121,3 +121,54 @@ def test_rs_native_mapping_plan_detects_missing_row_level_order_fill_provenance(
     assert order["status"] == "blocked_required_source_values_missing"
     assert order["missing_source_values"]["run_id"] == 1
     assert result["native_mapping_ready"] is False
+
+
+
+def test_rs_fill_detail_json_order_reference_is_verified_against_real_order_rows(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_order(order_id TEXT PRIMARY KEY);
+            CREATE TABLE rs_fill(
+                fill_id TEXT PRIMARY KEY,trade_id TEXT,code TEXT,side TEXT,bar_at TEXT,
+                price REAL,quantity INTEGER,fee REAL,detail_json TEXT
+            );
+        """)
+        db.execute("INSERT INTO rs_order VALUES('o1')")
+        db.execute(
+            "INSERT INTO rs_fill VALUES(?,?,?,?,?,?,?,?,?)",
+            ("f1","t1","123001","BUY","2026-12-01 09:35:00",100,10,0.5,'{"order_id":"o1"}'),
+        )
+    _make_v2(target)
+
+    result = build_rs_native_ledger_mapping_plan(source, target)
+
+    assert result["fill_order_link_coverage"] == {
+        "total": 1, "linked": 1, "missing_order_reference": 0,
+        "unresolved_order_reference": 0,
+        "link_source": "rs_fill.detail_json.order_id",
+    }
+
+
+def test_rs_fill_trade_id_is_never_mistaken_for_order_id(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_order(order_id TEXT PRIMARY KEY);
+            CREATE TABLE rs_fill(
+                fill_id TEXT PRIMARY KEY,trade_id TEXT,code TEXT,side TEXT,bar_at TEXT,
+                price REAL,quantity INTEGER,fee REAL,detail_json TEXT
+            );
+        """)
+        db.execute("INSERT INTO rs_order VALUES('t1')")
+        db.execute(
+            "INSERT INTO rs_fill VALUES(?,?,?,?,?,?,?,?,?)",
+            ("f1","t1","123001","BUY","2026-12-01 09:35:00",100,10,0.5,"{}"),
+        )
+    _make_v2(target)
+
+    result = build_rs_native_ledger_mapping_plan(source, target)
+
+    assert result["fill_order_link_coverage"]["linked"] == 0
+    assert result["fill_order_link_coverage"]["missing_order_reference"] == 1
+    assert result["mappings"][2]["status"] == "blocked_fill_order_link_unproven"
