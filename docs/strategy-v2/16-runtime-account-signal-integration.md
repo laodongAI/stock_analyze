@@ -28,12 +28,12 @@ BacktestRunner 每个已完成 Bar：
 - 从 V2 paper ledger 读取现金、冻结资金和持仓；
 - 使用当前 as-of Bar 更新本标的 mark；
 - 为持仓构造有来源、source_revision、price_basis 和时间戳的 mark；
-- 从同一顺序账本和运行中的权益峰值计算当前回撤；
+- 从同一顺序账本和 V2 持久化账户净值曲线计算当前回撤；
 - 构造 AccountStateSnapshot，并把 account_id、snapshot、bar_index 注入 DecisionContext。
 
 历史回测当前只支持单一可转债标的。持有其他标的但没有同一 as_of 可信 mark 时，快照降级并禁止新增风险。
 
-当前 equity_curve_revision 是 run_id + Bar 时间戳的运行内标识。它不是独立持久化的账户净值曲线版本；跨进程实时模拟的净值曲线仓储仍待实现。
+历史回测的 equity_curve_revision 现由 append-only V2 账户净值快照生成的 SHA-256 revision 提供。实时模拟上下文生产方尚未接入该净值快照写入路径。
 
 ## 3. StrategyRuntime 信号状态
 

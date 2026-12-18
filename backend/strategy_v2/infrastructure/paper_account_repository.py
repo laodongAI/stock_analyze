@@ -908,7 +908,7 @@ class SQLitePaperAccountRepository:
             raise ValueError("market_value must be a finite non-negative number or UNKNOWN")
         if not isinstance(marks, Mapping) or not isinstance(source_revision, str) or not source_revision.strip():
             raise ValueError("marks and source_revision are required")
-        as_of_text = as_of.isoformat()
+        as_of_text = as_of.astimezone(timezone.utc).isoformat()
         marks_json = canonical_json(marks)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
