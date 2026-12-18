@@ -100,13 +100,13 @@ def test_same_input_replay_rejects_runner_fingerprint_mismatch(monkeypatch):
 
 def test_same_input_replay_requires_a_component_case_for_every_bar():
     def runner(inputs):
-        result = _runner_result(inputs)
-        result["bar_components"] = result["bar_components"][:1]
-        return result
+        return _runner_result(inputs)
 
+    inputs = _inputs()
+    inputs["bar_components"] = inputs["bar_components"][:1]
     service = module.SameInputReplayService(v1_runner=runner, v2_runner=runner)
-    with pytest.raises(ValueError, match="exactly one component case per input bar"):
-        service.run(_inputs())
+    with pytest.raises(ValueError, match="one decision component case per Bar"):
+        service.run(inputs)
 
 
 def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
