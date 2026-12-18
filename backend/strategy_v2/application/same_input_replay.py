@@ -302,6 +302,41 @@ class FusionPaperReplayEvidenceCollector:
                 "quantity": int(row[4]), "fee": float(row[5]), "slippage": float(row[6]),
                 "account_id": row[7], "code": row[8], "side": row[9],
             } for row in fill_rows]
+            lifecycle_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_manual_order_event'"
+            ).fetchone()
+            lifecycle_events = []
+            if lifecycle_table:
+                lifecycle_rows = conn.execute(
+                    f"""SELECT e.event_id,e.order_id,e.event_type,e.occurred_at,e.status,
+                               e.requested_quantity,e.filled_quantity,e.remaining_quantity,e.reason,o.side
+                        FROM fusion_manual_order_event e
+                        JOIN fusion_manual_order o ON o.order_id=e.order_id
+                        WHERE e.order_id IN ({marks})
+                        ORDER BY e.occurred_at,e.event_id""",
+                    order_ids,
+                ).fetchall()
+                sequence_by_order: dict[str, int] = {}
+                for row in lifecycle_rows:
+                    event_id, order_key, event_type, occurred_at, status, requested, filled, remaining, reason, side = row
+                    sequence = sequence_by_order.get(order_key, 0)
+                    sequence_by_order[order_key] = sequence + 1
+                    lifecycle_events.append({
+                        "event_id": event_id, "order_key": order_key,
+                        "event_sequence": sequence, "bar_timestamp": occurred_at,
+                        "side": str(side).upper(), "event": event_type, "status": status,
+                        "requested_quantity": int(requested), "filled_quantity": int(filled),
+                        "remaining_quantity": int(remaining), "cancel_reason": reason or "",
+                    })
+            lifecycle_by_order: dict[str, list[dict[str, Any]]] = {}
+            for event in lifecycle_events:
+                lifecycle_by_order.setdefault(event["order_key"], []).append(event)
+            lifecycle_complete = bool(lifecycle_table) and all(
+                lifecycle_by_order.get(order["order_id"])
+                and lifecycle_by_order[order["order_id"]][0]["event"] == "created"
+                and lifecycle_by_order[order["order_id"]][-1]["status"] == order["status"]
+                for order in orders
+            )
             stop_rows = conn.execute(
                 f"""SELECT sf.fill_id,s.parent_order_id,sf.bar_at,sf.price,sf.quantity,
                            sf.fee,sf.slippage,s.account_id,s.code
@@ -341,22 +376,44 @@ class FusionPaperReplayEvidenceCollector:
                 "last_price": row[6], "realized_pnl": row[7],
                 "opened_at": row[8], "updated_at": row[9],
             } for row in position_rows]
+            stop_event_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_manual_stop_event'"
+            ).fetchone()
+            stop_events = []
+            if stop_event_table:
+                stop_ids = [row[0] for row in conn.execute(
+                    f"SELECT stop_id FROM fusion_manual_stop WHERE parent_order_id IN ({marks})",
+                    order_ids,
+                ).fetchall()]
+                if stop_ids:
+                    smarks = ",".join("?" for _ in stop_ids)
+                    stop_event_rows = conn.execute(
+                        f"""SELECT event_id,stop_id,event_type,occurred_at,payload_json
+                            FROM fusion_manual_stop_event WHERE stop_id IN ({smarks})
+                            ORDER BY occurred_at,event_id""",
+                        stop_ids,
+                    ).fetchall()
+                    stop_events = [{
+                        "event_id": row[0], "stop_id": row[1], "event_type": row[2],
+                        "occurred_at": row[3], "payload": json.loads(row[4] or "{}"),
+                    } for row in stop_event_rows]
             return {
                 "orders": orders, "fills": fills, "stop_fills": stop_fills,
                 "accounts": accounts, "positions": positions,
-                "lifecycle_events": [],
+                "lifecycle_events": lifecycle_events, "stop_events": stop_events,
                 "coverage": {
                     "order_count": len(orders), "fill_count": len(fills),
                     "stop_fill_count": len(stop_fills), "account_count": len(accounts),
                     "position_count": len(positions),
                     "all_order_fill_totals_match": all(
                         sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
-                        + sum(item["quantity"] for item in stop_fills if item["order_id"] == order["order_id"])
                         == int(order["filled_quantity"])
                         for order in orders
                     ),
-                    "historical_lifecycle_complete": False,
-                    "lifecycle_gap": "manual orders do not persist a complete append-only lifecycle stream",
+                    "historical_lifecycle_complete": lifecycle_complete,
+                    "lifecycle_gap": None if lifecycle_complete else (
+                        "legacy/manual order lifecycle events are missing or do not reconcile to current status"
+                    ),
                 },
             }
         finally:
