@@ -71,6 +71,7 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
 def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
     """Expose every unresolved strategy-version binding instead of hiding it in archive counts."""
     linked, unresolved, unbound, invalid_json, invalid_strategy_refs = [], [], [], [], []
+    linked_relationships, unresolved_relationships = [], []
     by_table: dict[str, dict[str, int]] = {}
     for record in history.get("results", []):
         table = str(record["source_table"])
@@ -96,6 +97,16 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
                 "columns": malformed_fields,
             })
             counts["invalid_json_reference_fields"] += len(malformed_fields)
+        for relationship in record.get("history_relationships", []):
+            detail = {
+                "source_table": table,
+                "source_key": record["source_key"],
+                **dict(relationship),
+            }
+            if relationship.get("status") == "linked":
+                linked_relationships.append(detail)
+            else:
+                unresolved_relationships.append(detail)
         for link in record.get("strategy_links", []):
             status = str(link.get("status") or "")
             detail = {
@@ -128,6 +139,10 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
         ),
         "invalid_strategy_reference_fields": invalid_strategy_refs,
         "invalid_json_reference_fields": invalid_json,
+        "linked_history_relationship_count": len(linked_relationships),
+        "unresolved_history_relationship_count": len(unresolved_relationships),
+        "unresolved_history_relationships": unresolved_relationships,
+        "all_historical_relationships_resolved": not unresolved_relationships,
         "by_source_table": by_table,
         "unresolved_references": unresolved,
         "all_explicit_references_linked": (
@@ -192,9 +207,10 @@ def run_v1_migration_batch(
             history_manifest_count += 1
     history_missing = len(history_missing_records)
     history_link_reconciliation = _reconcile_historical_links(history)
-    all_historical_links_resolved = history_link_reconciliation[
-        "all_explicit_references_linked"
-    ]
+    all_historical_links_resolved = (
+        history_link_reconciliation["all_explicit_references_linked"]
+        and history_link_reconciliation["all_historical_relationships_resolved"]
+    )
     excluded = sum(
         item["status"].startswith("excluded_") for item in manifest_statuses
     )
@@ -251,6 +267,9 @@ def run_v1_migration_batch(
             "historical_link_reconciliation": history_link_reconciliation,
             "all_sources_accounted": all_accounted,
             "all_historical_links_resolved": all_historical_links_resolved,
+            "all_historical_relationships_resolved": history_link_reconciliation[
+                "all_historical_relationships_resolved"
+            ],
             "historical_links_acceptance": (
                 "resolved" if all_historical_links_resolved else "blocked_unresolved_references"
             ),
