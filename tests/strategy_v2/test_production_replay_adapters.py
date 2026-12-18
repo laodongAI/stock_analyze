@@ -24,7 +24,11 @@ def _inputs():
             {"timestamp": start.isoformat()},
             {"timestamp": (start + timedelta(minutes=5)).isoformat()},
         ],
-        "execution_parameters": {"fee_rate": 0.0005, "slippage_bps": 5},
+        "execution_parameters": {
+            "fee_rate": 0.0005, "slippage_bps": 5, "participation_rate": 0.05,
+            "cost_scale": 1.0, "v1_cost_model_id": "bond-cost-v1",
+            "execution_model_id": "next-bar-v1",
+        },
         "trade_inputs": {"starting_cash": 20000, "account_name": "same-input-test"},
         "event_inputs": {"events": []},
         "review_settings": {"mfe_mae": True, "review_builder_id": "review-v1-v2-v1"},
