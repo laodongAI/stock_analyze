@@ -56,7 +56,9 @@ def _fingerprint(inputs):
 
 def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stream(monkeypatch):
     inputs = _inputs()
-    strategy = SimpleNamespace(strategy_id="strategy-a")
+    strategy = SimpleNamespace(
+        strategy_id="strategy-a", account=SimpleNamespace(initial_cash=20000),
+    )
     data = {"123001": SimpleNamespace(frame=pd.DataFrame({"close": [100.0, 101.0]}))}
 
     def fake_replay(data_by_code, sets, **kwargs):
