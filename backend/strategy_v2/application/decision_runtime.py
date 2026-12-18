@@ -112,6 +112,7 @@ class StrategyRuntime:
         state = BarSignalState(
             str(binding["asset_id"]), int(binding["version"]), context.symbol,
             context.timeframe, kind,
+            scope_id=f"{context.execution_mode}:{context.account_id or 'unbound'}:{context.run_id}",
         )
         try:
             persisted, revision = self.bar_signal_states.load(state)

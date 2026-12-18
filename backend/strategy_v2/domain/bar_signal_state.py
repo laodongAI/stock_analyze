@@ -21,12 +21,13 @@ class BarSignalState:
     last_bar_timestamp: datetime | None = None
     last_bar_index: int | None = None
     last_truth: Truth = None
+    scope_id: str = "default"
 
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (
-            self.strategy_id, self.symbol, self.timeframe, self.signal_key,
+            self.strategy_id, self.symbol, self.timeframe, self.signal_key, self.scope_id,
         )):
-            raise ValueError("strategy_id/symbol/timeframe/signal_key are required")
+            raise ValueError("scope_id/strategy_id/symbol/timeframe/signal_key are required")
         if not isinstance(self.strategy_version, int) or isinstance(self.strategy_version, bool) or self.strategy_version < 1:
             raise ValueError("strategy_version must be a positive integer")
         for name, value in (("consecutive_true_bars", self.consecutive_true_bars),
