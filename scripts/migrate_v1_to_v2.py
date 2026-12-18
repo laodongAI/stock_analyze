@@ -35,6 +35,16 @@ def _resolved_distinct_paths(v1_path: str | Path, v2_path: str | Path) -> tuple[
     return v1, v2
 
 
+
+def _validate_report_path(output_path: str | Path, v1_path: str | Path, v2_path: str | Path) -> Path:
+    output = Path(output_path).expanduser().resolve()
+    v1 = Path(v1_path).expanduser().resolve()
+    v2 = Path(v2_path).expanduser().resolve()
+    if output in {v1, v2}:
+        raise ValueError("report output path must not overwrite either database")
+    return output
+
+
 def _integrity_check(path: Path) -> list[str]:
     uri = path.as_uri() + "?mode=ro"
     with sqlite3.connect(uri, uri=True, timeout=30.0) as connection:

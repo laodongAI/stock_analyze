@@ -4,7 +4,11 @@ import sqlite3
 
 import pytest
 
-from scripts.migrate_v1_to_v2 import _backup_database, _resolved_distinct_paths
+from scripts.migrate_v1_to_v2 import (
+    _backup_database,
+    _resolved_distinct_paths,
+    _validate_report_path,
+)
 
 
 def test_v2_backup_is_consistent_and_integrity_checked(tmp_path):
@@ -45,3 +49,15 @@ def test_migration_requires_two_existing_distinct_database_files(tmp_path):
         _resolved_distinct_paths(v1, v1)
     with pytest.raises(FileNotFoundError, match="V2 database does not exist"):
         _resolved_distinct_paths(v1, tmp_path / "missing.db")
+
+
+def test_report_path_cannot_overwrite_either_database(tmp_path):
+    v1 = tmp_path / "v1.db"
+    v2 = tmp_path / "v2.db"
+    report = tmp_path / "report.json"
+
+    assert _validate_report_path(report, v1, v2) == report.resolve()
+    with pytest.raises(ValueError, match="must not overwrite"):
+        _validate_report_path(v1, v1, v2)
+    with pytest.raises(ValueError, match="must not overwrite"):
+        _validate_report_path(v2, v1, v2)
