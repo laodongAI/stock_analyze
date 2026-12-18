@@ -76,7 +76,7 @@ def build_account_state_snapshot(
 
     PnL is gross against the account's persisted average_price. It is not FIFO
     lot-level realized accounting and excludes fees; drawdown requires a
-    separate persisted equity curve and therefore remains UNKNOWN here.
+    separate persisted equity curve; callers must supply its as-of drawdown and revision.
     """
     as_of = _aware_datetime(as_of, "as_of")
     max_age = _number(max_mark_age_seconds, "max_mark_age_seconds", minimum=0)
@@ -145,8 +145,10 @@ def build_account_state_snapshot(
         if portfolio_drawdown_pct is not None else None
     )
     curve_revision = str(equity_curve_revision or "").strip() or None
-    if drawdown is None or curve_revision is None:
+    if drawdown is None:
         missing.append("portfolio_drawdown_pct")
+    if curve_revision is None:
+        missing.append("equity_curve_revision")
     risk_ready = all_marks_valid and drawdown is not None and curve_revision is not None
     quality = "valid" if risk_ready else "degraded" if not all_marks_valid else "partial"
     payload = {

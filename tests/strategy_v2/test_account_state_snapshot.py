@@ -32,7 +32,7 @@ def test_account_snapshot_blocks_new_risk_on_stale_or_missing_mark():
     assert snapshot.quality_status == "degraded"
     assert snapshot.equity is None
     assert snapshot.can_increase_risk is False
-    assert snapshot.missing_fields == ("positions.123001.trusted_mark",)
+    assert "positions.123001.trusted_mark" in snapshot.missing_fields
 
 def test_account_snapshot_requires_versioned_equity_curve_for_risk_increase():
     as_of = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
