@@ -309,6 +309,10 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(bars, list) or not bars:
         raise ValueError("full replay parity requires a non-empty ordered bars list")
     binding = case.get("binding")
+    if not isinstance(binding, Mapping):
+        raise ValueError("full replay parity requires the exact immutable suite binding")
+    if fingerprint["suite_binding_hash"].lower() != _sha256(binding):
+        raise ValueError("suite_binding_hash does not match the immutable suite binding")
     market_snapshot_id = case.get("market_snapshot_id")
     if not isinstance(market_snapshot_id, str) or not market_snapshot_id.strip():
         raise ValueError("full replay parity requires one frozen market_snapshot_id")
