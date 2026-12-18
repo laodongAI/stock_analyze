@@ -8,7 +8,7 @@ the comparison is on economic outcomes, not lot presentation.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -180,7 +180,7 @@ def _compare_selection_evidence(
             parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
             if not isinstance(parsed, datetime) or parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise ValueError(f"{side} selection evidence requires timezone-aware bar_timestamp")
-            key = parsed.isoformat()
+            key = parsed.astimezone(timezone.utc).isoformat()
             if key in projected:
                 raise ValueError(f"{side} selection evidence contains duplicate Bar snapshots")
             selected = row.get("selected_codes")
