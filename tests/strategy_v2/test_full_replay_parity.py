@@ -285,3 +285,38 @@ def test_full_replay_parity_marks_missing_v2_selection_counterpart_unproven(monk
 
     assert result["status"] == "not_proven"
     assert result["selection"]["status"] == "insufficient_data"
+
+
+
+def test_full_replay_parity_normalizes_lifecycle_timestamps_across_timezones(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v1_order_events"] = [
+        {
+            "order_key": "order-x", "event_sequence": 0,
+            "bar_timestamp": "2026-12-15T10:00:00+08:00",
+            "side": "BUY", "event": "created", "status": "pending",
+            "requested_quantity": 100, "filled_quantity": 0, "remaining_quantity": 100,
+        },
+        {
+            "order_key": "order-x", "event_sequence": 1,
+            "bar_timestamp": "2026-12-15T10:05:00+08:00",
+            "side": "BUY", "event": "filled", "status": "filled",
+            "requested_quantity": 100, "filled_quantity": 100, "remaining_quantity": 0,
+        },
+    ]
+    case["v2_order_events"] = [
+        {
+            **case["v1_order_events"][0],
+            "bar_timestamp": "2026-12-15T02:00:00+00:00",
+        },
+        {
+            **case["v1_order_events"][1],
+            "bar_timestamp": "2026-12-15T02:05:00+00:00",
+        },
+    ]
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["orders"]["status"] == "parity"
+    assert result["status"] == "parity"
