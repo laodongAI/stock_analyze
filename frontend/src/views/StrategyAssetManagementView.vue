@@ -129,9 +129,9 @@ async function saveStrategy():Promise<void>{
  }catch(e){ElMessage.error(e instanceof Error?e.message:"策略保存失败");}
  finally{saving.value=false;}
 }
-async function changeAssetStatus(asset:StrategyAssetSummary,status:"deprecated"|"archived"):Promise<void>{
+async function changeAssetStatus(asset:StrategyAssetSummary,status:"active"|"deprecated"|"archived"):Promise<void>{
  try{
-  await ElMessageBox.confirm("状态变更后不允许追加新版本或加入新套餐；历史引用和回测记录保留。","确认策略资产状态变更",{type:"warning"});
+  await ElMessageBox.confirm(status==="active"?"恢复后可用于新策略套餐和新版本引用。":"状态变更后不允许追加新版本或加入新套餐；历史引用和回测记录保留。","确认策略资产状态变更",{type:"warning"});
   await setStrategyAssetLifecycle(asset.asset_id,status,status==="archived"?"从策略资产管理中归档":"停止继续使用该策略版本");
   ElMessage.success("策略资产状态已更新");await load();
  }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"状态更新失败");}
@@ -142,7 +142,7 @@ async function inspectAsset(asset:StrategyAssetSummary):Promise<void>{
 }
 async function changeSuiteStatus(suite:StrategySuiteRecord,status:"active"|"archived"):Promise<void>{
  try{
-  await ElMessageBox.confirm("归档后不能追加套餐版本，但历史审批、快照和运行记录仍保留。","确认套餐归档",{type:"warning"});
+  await ElMessageBox.confirm(status==="active"?"恢复后可继续追加套餐版本。":"归档后不能追加套餐版本，但历史审批、快照和运行记录仍保留。","确认套餐状态变更",{type:"warning"});
   await setStrategySuiteLifecycle(suite.suite_id,status,"从策略套餐管理中归档");
   ElMessage.success("策略套餐状态已更新");await load();
  }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"套餐状态更新失败");}
@@ -238,7 +238,7 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
    <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
    <el-table v-if="layer==='elements'" :data="visibleElements" v-loading="loading" stripe>
     <el-table-column prop="name" label="自定义元素" min-width="180"/><el-table-column prop="element_id" label="元素ID" min-width="220"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
-    <el-table-column label="操作" width="230"><template #default="{row}"><el-button link type="primary" @click="openElementVersion(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status!=='active'" @click="openElementVersion(row)">发布新版本</el-button><el-button link :type="row.status==='active'?'danger':'success'" @click="changeElementStatus(row,row.status==='active'?'deprecated':'active')">{{row.status==='active'?'废弃':'恢复'}}</el-button></template></el-table-column>
+    <el-table-column label="操作" width="230"><template #default="{row}"><el-button link type="primary" @click="openElementVersion(row)">版本/编辑</el-button><el-button link type="primary" :disabled="row.status!=='active'" @click="openElementVersion(row)">发布新版本</el-button><el-button link type="danger" :disabled="row.status!=='active'" @click="changeElementStatus(row,'deprecated')">废弃</el-button><el-button link type="warning" :disabled="row.status==='archived'" @click="changeElementStatus(row,'archived')">归档</el-button><el-button v-if="row.status!=='active'" link type="success" @click="changeElementStatus(row,'active')">恢复</el-button></template></el-table-column>
    </el-table>
    <el-table v-if="layer==='elements'" :data="visibleNodes" v-loading="loading" stripe @row-click="selectedNode=$event;nodeDialogVisible=true">
     <el-table-column prop="title" label="元素名称" min-width="180"/><el-table-column prop="nodeId" label="标识" min-width="220"/><el-table-column prop="category" label="分类" width="130"/><el-table-column prop="version" label="版本" width="80"/><el-table-column prop="outputType" label="输出类型" width="100"/><el-table-column prop="outputUnit" label="单位" width="110"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="testStatus" label="验证状态" width="100"/>
@@ -246,11 +246,11 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
    </el-table>
    <el-table v-else-if="layer==='strategies'" :data="visibleAssets" v-loading="loading" stripe @row-click="inspectAsset">
     <el-table-column prop="name" label="策略名称" min-width="180"/><el-table-column prop="asset_id" label="策略ID" min-width="230"/><el-table-column label="类别" width="110"><template #default>{{kinds.find(k=>k.value===kind)?.label}}</template></el-table-column><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
-    <el-table-column label="操作" width="190"><template #default="{row}"><el-button link type="primary" @click.stop="inspectAsset(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status !== 'active'" @click.stop="openNewVersion(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'deprecated')">废弃</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'archived')">归档</el-button></template></el-table-column>
+    <el-table-column label="操作" width="190"><template #default="{row}"><el-button link type="primary" @click.stop="inspectAsset(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status !== 'active'" @click.stop="openNewVersion(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'deprecated')">废弃</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'archived')">归档</el-button><el-button v-if="row.status !== 'active'" link type="success" @click.stop="changeAssetStatus(row, 'active')">恢复</el-button></template></el-table-column>
    </el-table>
    <el-table v-else :data="visibleSuites" v-loading="loading" stripe>
     <el-table-column prop="name" label="套餐名称" min-width="180"/><el-table-column prop="suite_id" label="套餐ID" min-width="230"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="审批状态" width="110"/><el-table-column prop="lifecycle_status" label="资产状态" width="110"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
-    <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" :disabled="row.lifecycle_status === 'archived'" @click="openSuiteEditor(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.lifecycle_status === 'archived'" @click="changeSuiteStatus(row, 'archived')">归档</el-button></template></el-table-column>
+    <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" :disabled="row.lifecycle_status === 'archived'" @click="openSuiteEditor(row)">编辑并发布新版本</el-button><el-button v-if="row.lifecycle_status !== 'archived'" link type="danger" @click="changeSuiteStatus(row, 'archived')">归档</el-button><el-button v-else link type="success" @click="changeSuiteStatus(row, 'active')">恢复</el-button></template></el-table-column>
    </el-table>
    <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length&&!visibleElements.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
   </section>
@@ -258,6 +258,9 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
   <el-dialog v-model="elementEditorVisible" :title="selectedElement?'基于历史版本发布基础元素新版本':'新增受控复合基础元素'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
    <el-form label-position="top"><div class="meta-grid"><el-form-item label="元素名称"><el-input v-model="elementName" maxlength="80" :disabled="!!selectedElement"/></el-form-item><el-form-item label="元素说明"><el-input v-model="elementDescription" maxlength="240"/></el-form-item></div></el-form>
    <el-alert type="info" :closable="false" title="仅允许引用已发布节点、特征和其他已发布复合元素。服务端会展开依赖并执行类型、单位、时间周期、预热和节点契约校验；不会执行用户提交的代码。发布后版本不可修改。"/>
+   <el-table v-if="elementVersions.length" :data="elementVersions" size="small" stripe>
+    <el-table-column prop="version" label="历史版本" width="90"/><el-table-column prop="content_hash" label="内容哈希" min-width="260"/><el-table-column prop="created_at" label="发布时间" min-width="180"/>
+   </el-table>
    <ExpressionBuilder :nodes="nodes" :features="features" :elements="elements" :initial-expression="elementExpression" @update:expression="elementExpression=$event"/>
    <template #footer><el-button @click="elementEditorVisible=false">取消</el-button><el-button type="primary" :loading="elementSaving" @click="saveElement">校验并发布不可变版本</el-button></template>
   </el-dialog>

@@ -232,7 +232,7 @@ function onFeatureChange(row: ConditionRow, key: string): void {
             </label>
           </template>
         </div>
-        <div v-else class="feature-condition">
+        <div v-else-if="row.kind !== 'element'" class="feature-condition">
           <el-select v-if="row.kind !== 'between'" v-model="row.operator" size="small" class="operator-select">
             <el-option v-for="operator in comparisonOptions(row)" :key="operator"
               :label="operator" :value="operator" />
