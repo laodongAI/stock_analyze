@@ -41,6 +41,20 @@ class FrozenMarketSnapshotV1DataBuilder:
         code = str(snapshot.get("code") or replay_input.get("replay_scope", {}).get("code") or "").strip()
         if not code:
             raise ValueError("market_snapshot requires one convertible-bond code")
+        candidate_map = snapshot.get("candidate_universe_by_timestamp")
+        if not isinstance(candidate_map, Mapping):
+            raise ValueError("market_snapshot requires candidate_universe_by_timestamp for exact top-10 selection")
+        for bar in replay_input.get("bars", []):
+            stamp = datetime.fromisoformat(bar["timestamp"].replace("Z", "+00:00"))
+            utc_key = stamp.astimezone(timezone.utc).isoformat()
+            candidates = candidate_map.get(bar["timestamp"]) or candidate_map.get(utc_key)
+            if not isinstance(candidates, list) or len(candidates) < 10:
+                raise ValueError("each frozen decision Bar requires at least 10 selection candidates")
+            symbols = [str(item.get("symbol") or "").strip() for item in candidates if isinstance(item, Mapping)]
+            if len(symbols) != len(candidates) or any(not item for item in symbols) or len(set(symbols)) != len(symbols):
+                raise ValueError("frozen selection candidate symbols must be non-empty and unique")
+            if any(not isinstance(item.get("factor_values"), Mapping) for item in candidates):
+                raise ValueError("every frozen selection candidate requires factor_values")
         raw_bond = snapshot.get("bond_bars")
         raw_execution = snapshot.get("execution_bars")
         if not isinstance(raw_bond, list) or not raw_bond:
