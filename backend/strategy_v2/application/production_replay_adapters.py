@@ -7,7 +7,7 @@ input and fingerprint. The adapters do not replace either engine's accounting.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
@@ -280,8 +280,30 @@ class V2BacktestReplayAdapter:
             side = str(order["side"]).upper()
             sequence = 0
             rows = event_groups.get(order_id, [])
-            # The event table is append-only. Use event payload timestamps (Bar time),
-            # never wall-clock created_at, for replay ordering.
+
+            def event_sort_key(event: Mapping[str, Any]):
+                payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+                event_type = str(event.get("event_type") or "")
+                stamp = (
+                    payload.get("fill_timestamp") if event_type == "FILL_RECORDED"
+                    else payload.get("signal_timestamp") if event_type == "ORDER_SUBMITTED"
+                    else payload.get("bar_timestamp") if event_type in {
+                        "ORDER_BAR_PROCESSED", "ORDER_CANCELLED", "ORDER_EXPIRED"
+                    }
+                    else event.get("occurred_at")
+                )
+                parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError("V2 persisted lifecycle event timestamp must be timezone-aware")
+                priority = {
+                    "ORDER_SUBMITTED": 0, "FILL_RECORDED": 1,
+                    "ORDER_BAR_PROCESSED": 2, "ORDER_CANCELLED": 3, "ORDER_EXPIRED": 3,
+                }.get(event_type, 9)
+                return parsed.astimezone(timezone.utc), priority, str(event.get("event_id") or "")
+
+            # Order by the immutable Bar timestamps carried in event payloads,
+            # not the wall-clock time at which SQLite happened to persist them.
+            rows = sorted(rows, key=event_sort_key)
             last_bar_stamp = order.get("signal_timestamp")
             for event in rows:
                 event_type = str(event.get("event_type") or "")
