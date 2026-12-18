@@ -47,7 +47,7 @@ FIFO allocation 记录禁止 UPDATE/DELETE。Lot 的身份、开仓时间和单�
 - 缺少任一持仓可信 mark 时，market_value/equity/drawdown 保持 UNKNOWN，快照标记 degraded，不用零值填补；
 - curve_revision 是规范化快照内容的 SHA-256。
 
-BacktestRunner 已改为逐 Bar 写入账户净值快照，并把持久化 drawdown 和 curve_revision 用于 AccountStateSnapshot 与风险门禁。实时模拟写入者尚未接通，因此没有实时净值曲线证据时仍应阻止新增风险。
+BacktestRunner 已改为逐 Bar 写入账户净值快照，并把持久化 drawdown 和 curve_revision 用于 AccountStateSnapshot 与风险门禁。UnifiedExecutionEngine 的 paper 模式已在每个完成 Bar 写入账户净值快照；缺失持仓 mark、快照冲突或存储失败会使曲线质量降级并阻止新增风险。其他直接调用 StrategyRuntime 的入口仍须自行提供账户快照。
 
 ## 4. 未完成事项
 

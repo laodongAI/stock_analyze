@@ -2,7 +2,7 @@
 
 日期：2026-12-18  
 基线：main  
-状态：回测运行时已接入；实时模拟调用方必须提供账户快照和稳定 Bar 序号。尚未完成 FIFO lot、持久化净值曲线及本机运行验收。
+状态：回测运行时已接入；实时模拟由 UnifiedExecutionEngine 从 paper ledger 构造账户快照；调用方必须提供稳定 Bar 序号。尚未完成 FIFO lot、持久化净值曲线及本机运行验收。
 
 ## 1. DecisionContext
 
