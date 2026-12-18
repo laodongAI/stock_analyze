@@ -474,3 +474,31 @@ def test_paper_engine_can_exit_position_without_trusted_account_snapshot_or_sign
     assert outcome.order is not None and outcome.order["status"] == "filled"
     assert len(outcome.fills) == 1
     assert accounts.get_account(account["account_id"])["positions"] == []
+
+
+def test_buy_confirmation_does_not_advance_while_hard_risk_gate_is_blocked(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(tmp_path, buy_confirm_bars=2)
+    runtime = StrategyRuntime(strategies, suites)
+    first = _context(snapshot, bar_index=0)
+    blocked_risk_state = {
+        **first.risk_state, "portfolio_drawdown_pct": 20,
+    }
+    first = DecisionContext(**{
+        **{field: getattr(first, field) for field in first.__dataclass_fields__},
+        "risk_state": blocked_risk_state,
+    })
+    rejected = runtime.evaluate(first)
+    assert rejected.signal is SignalType.BLOCKED
+    assert rejected.reason_code == "RISK_LIMIT_BLOCKED"
+
+    second_time = first.bar_timestamp + timedelta(minutes=5)
+    second = _context(snapshot, timestamp=second_time, bar_index=1)
+    confirming = runtime.evaluate(second)
+    assert confirming.signal is SignalType.HOLD
+    assert confirming.reason_code == "BUY_BAR_CONFIRMING"
+
+    third = _context(
+        snapshot, timestamp=second_time + timedelta(minutes=5), bar_index=2,
+    )
+    accepted = runtime.evaluate(third)
+    assert accepted.signal is SignalType.BUY

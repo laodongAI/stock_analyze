@@ -419,12 +419,18 @@ class StrategyRuntime:
             self._account_snapshot_blocker(context)
             if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE else None
         )
-        if buy_snapshot_blocker:
-            buy_confirmed, buy_state_reason = False, "account_state_not_ready"
+        if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE:
+            buy_confirmed = False
+            buy_state_reason = (
+                "account_state_not_ready" if buy_snapshot_blocker else "deferred_until_risk_gate"
+            )
         else:
             buy_confirmed, buy_state_reason = self._advance_signal_state(
                 context, "buy", bindings["buy"], versions["buy"],
-                True if truth["buy"] is TruthValue.TRUE else False if truth["buy"] is TruthValue.FALSE else None,
+                False if context.position_quantity > 0 else (
+                    False if truth["buy"] is TruthValue.FALSE
+                    else None if truth["buy"] is TruthValue.UNKNOWN else False
+                ),
             )
         sell_confirmed, sell_state_reason = self._advance_signal_state(
             context, "sell", bindings["sell"], versions["sell"],
@@ -516,7 +522,13 @@ class StrategyRuntime:
             if buy_snapshot_blocker:
                 return result(SignalType.BLOCKED, "ACCOUNT_STATE_NOT_READY",
                               buy_snapshot_blocker, bindings, evidence)
-            if context.bar_index is None or buy_state_reason in {"state_revision_conflict", "state_contract_invalid"}:
+            buy_confirmed, buy_state_reason = self._advance_signal_state(
+                context, "buy", bindings["buy"], versions["buy"], True,
+            )
+            evidence["bar_signal_state"]["buy"] = buy_state_reason
+            if context.bar_index is None or buy_state_reason in {
+                "state_revision_conflict", "state_contract_invalid",
+            }:
                 return result(SignalType.BLOCKED, "BUY_BAR_STATE_UNAVAILABLE",
                               "买入连续 Bar 状态不可用，禁止新增仓位", bindings, evidence)
             if not buy_confirmed:
