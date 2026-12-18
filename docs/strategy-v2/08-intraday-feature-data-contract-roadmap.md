@@ -362,3 +362,13 @@ NodeSpec 至少包括：
 
 - 节点清单哈希现同时覆盖 AST 直接引用的 FeatureSpec（不只是 NodeDefinition 的输入）；直接特征依赖逐项登记公式、单位、预热、窗口和缺失策略。尚无 FeatureSpec 的字段显式记为 `not_in_feature_spec`，不会被漏掉。
 - 策略版本的 dependencies_json 同时保存 `node_contracts`、`feature_contracts`、两类清单哈希；执行时比较的总哈希同时覆盖节点版本和 AST 直接特征绑定。
+
+
+## 17. 本轮验收边界（2026-12-18）
+
+- Golden Vector 17 项使用独立 pandas 公式再次复算，所有预期值匹配（仅 MA20 有约 1e-14 浮点舍入差异）。这不是对 IndicatorService 的 pytest 执行，FeatureSpec 的 golden_vector_status 仍保持 pending。
+- V1/V2 对照现已包括显式历史指标映射、全部 NativeFeatureCatalog key 的分类盘点，以及每个内置节点输入的 FeatureSpec 单位/预热一致性测试。尚无 FeatureSpec 的原始业务字段和 derived/context 特征被显式标记，不会冒充完成等价映射。
+- Cross-asset 单周期/多周期对齐、FeatureSnapshot 不可变、Fingerprint v2、节点版本合同、直接 AST FeatureSpec 绑定及运行时合同哈希校验均已实现并新增测试。
+- 最新 main 的 Ubuntu、Windows 和最小 Runner probe 工作流重跑仍失败；Jobs API 返回空 steps，日志 URL 为空。测试步骤没有可证明的启动记录，因此上述测试尚未真实执行。
+- 目前不能把本阶段标记为测试验收通过。仓库管理员需先恢复 GitHub-hosted Runner；恢复标准是最小 probe 出现成功 step 与日志，然后再执行 CI 中的 Provider/FeatureSpec 定向测试和 Windows 回归。
+- CI 恢复后，下一项代码工作是为剩余 not_in_feature_spec 的直接行情/条款字段、derived 特征补齐 FeatureSpec，再将 not_proven 的 V1 15m 聚合/形成中 Bar 特征逐项补上时间边界 Golden Vector；不得用普通 rolling 指标替代 V1 同时钟槽、形成中Bar或条款语义。
