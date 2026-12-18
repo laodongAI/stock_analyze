@@ -89,7 +89,7 @@ class LegacyV1StrategySetReplayAdapter:
             days=scope.get("days"),
             source="same_input_parity",
             sink=sink,
-            selection_mod=int(replay_input.get("selection_mod", 585)),
+            selection_mod=int(scope.get("selection_mod", 585)),
             cost_scale=float(replay_input["execution_parameters"].get("cost_scale", 1.0)),
         )
         matching = [
@@ -250,6 +250,8 @@ class V2BacktestReplayAdapter:
             datetime.fromisoformat(start_value.replace("Z", "+00:00"))
             if isinstance(start_value, str) else start_value
         )
+        if self._order_sizer is not None and not execution.get("order_sizer_id"):
+            raise ValueError("custom V2 order_sizer requires a fingerprinted execution_parameters.order_sizer_id")
         result = self._runner.run(
             run_id=run_id,
             snapshot_id=snapshot_id,
