@@ -783,6 +783,7 @@ class Session:
 # ---------------------------------------------------------------------------
 def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
            versions: dict[str, int] | None = None, days: list[Any] | None = None,
+           decision_timestamps: list[Any] | None = None,
            source: str = "replay", sink: Callable[[str, dict[str, Any]], None] | None = None,
            progress: Callable[[int, int, str], None] | None = None,
            selection_mod: int = 585, cost_scale: float = 1.0,
@@ -796,8 +797,29 @@ def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
     if not data_by_code:
         raise ValueError("没有可回放的转债数据")
     versions = versions or {}
-    all_days = sorted({pd.Timestamp(d).normalize() for data in data_by_code.values()
-                       for d in data.frame["day"].unique()})
+    allowed_stamps = None
+    if decision_timestamps is not None:
+        normalized = []
+        for value in decision_timestamps:
+            stamp = pd.Timestamp(value)
+            if stamp.tzinfo is not None:
+                stamp = stamp.tz_convert("Asia/Shanghai").tz_localize(None)
+            normalized.append(stamp)
+        if not normalized or len(set(normalized)) != len(normalized):
+            raise ValueError("decision_timestamps must be a non-empty unique Bar sequence")
+        if normalized != sorted(normalized):
+            raise ValueError("decision_timestamps must be strictly increasing")
+        allowed_stamps = set(normalized)
+    available_stamps = {
+        pd.Timestamp(stamp)
+        for data in data_by_code.values()
+        for stamp in data.frame["dt"]
+        if allowed_stamps is None or pd.Timestamp(stamp) in allowed_stamps
+    }
+    if allowed_stamps is not None and available_stamps != allowed_stamps:
+        missing = sorted(allowed_stamps - available_stamps)
+        raise ValueError(f"replay data is missing frozen decision Bars: {missing[:3]}")
+    all_days = sorted({stamp.normalize() for stamp in available_stamps})
     if days:
         wanted = {pd.Timestamp(d).normalize() for d in days}
         all_days = [d for d in all_days if d in wanted]
@@ -814,8 +836,11 @@ def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
     for data in data_by_code.values():
         for s in sets:
             data.signals(s.rules)
-    slots = sorted({pd.Timestamp(dt) for data in data_by_code.values() for dt in data.frame["dt"]
-                    if pd.Timestamp(dt).normalize() in set(all_days)})
+    slots = sorted({
+        pd.Timestamp(dt) for data in data_by_code.values() for dt in data.frame["dt"]
+        if pd.Timestamp(dt).normalize() in set(all_days)
+        and (allowed_stamps is None or pd.Timestamp(dt) in allowed_stamps)
+    })
     total = len(slots)
     for n, t in enumerate(slots):
         day = t.normalize()
