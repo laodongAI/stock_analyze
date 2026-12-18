@@ -501,7 +501,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Historical capture now excludes fills and lifecycle events after the requested replay end. Fill totals are reconciled to the latest persisted lifecycle event within the replay window, not to the current order row's cumulative fill count. Current order/account/position rows are explicitly labelled as current-state snapshots, not point-in-time history.
 - Manual Paper's new append-only order event table records creation, partial/full fills, cancellation and expiry transactionally; lifecycle validation checks requested/filled/remaining quantities, monotonic progression and fill-total reconciliation. Legacy rows without event history remain not proven.
 - Lifecycle timestamps are compared as timezone-aware instants, including when V1 Asia/Shanghai wall-time records and V2 offset-aware timestamps coexist.
-- Added 28 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py` and `test_migration_reconciliation.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture, exact source-version mapping, duplicate imports and fail-closed evidence gaps. They are authored but unexecuted.
+- Added 29 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py` and `test_migration_reconciliation.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture, exact source-version mapping, duplicate imports and fail-closed evidence gaps. They are authored but unexecuted.
 - Runner recovery has not been observed: the minimal Ubuntu/Windows probe retry again completed with empty step lists. No Python test, frontend build or Windows startup step has run. Do not infer a pass/fail result for application code from these pre-run failures.
 - Remaining work before same-data acceptance: implement and validate the production V1/V2 feature/context builders against the two real SQLite databases, supply the shared complete ReviewReport builder, then run targeted tests and the full backend/frontend/Windows suite when a real runner is allocated. Keep the two SQLite databases separate and retain legacy directories.
 
@@ -554,3 +554,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - Persisted evidence capture now provides `read_only_sqlite_connection_factory(path)`, which opens a dedicated read-only connection for each capture. Do not pass the V1 thread-local `store.connect()` function to the collector; closing that shared connection could disrupt the running service.
+
+
+- A regression test also verifies the replay evidence connection factory returns independent read-only SQLite connections and refuses writes.
