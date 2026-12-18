@@ -170,8 +170,9 @@ def _compare_selection_evidence(
     v1_events: Sequence[Mapping[str, Any]],
     v2_events: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    def project(rows: Sequence[Mapping[str, Any]], side: str) -> dict[str, dict[str, Any]]:
+    def project(rows: Sequence[Mapping[str, Any]], side: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
         projected: dict[str, dict[str, Any]] = {}
+        incomplete: list[str] = []
         for row in rows:
             if not isinstance(row, Mapping):
                 raise ValueError(f"{side} selection evidence must contain objects")
@@ -185,14 +186,16 @@ def _compare_selection_evidence(
             selected = row.get("selected_codes")
             count = row.get("candidate_count")
             snapshot_id = row.get("snapshot_id")
-            if not isinstance(selected, list) or len(selected) != 10:
-                raise ValueError(f"{side} selection evidence must prove exactly 10 selected bonds")
+            if not isinstance(selected, list):
+                raise ValueError(f"{side} selection evidence selected_codes must be a list")
             if any(not isinstance(code, str) or not code.strip() for code in selected):
                 raise ValueError(f"{side} selected bond codes must be non-empty strings")
-            if len(set(selected)) != 10:
+            if len(set(selected)) != len(selected):
                 raise ValueError(f"{side} selected bond codes must be unique")
+            if len(selected) != 10:
+                incomplete.append(f"{side}:{key}:selected_count={len(selected)}")
             if not isinstance(count, int) or isinstance(count, bool) or count < 10:
-                raise ValueError(f"{side} selection evidence requires at least 10 candidates")
+                incomplete.append(f"{side}:{key}:candidate_count_below_10")
             if not isinstance(snapshot_id, str) or not snapshot_id.strip():
                 raise ValueError(f"{side} selection evidence requires a market snapshot ID")
             projected[key] = {
@@ -200,14 +203,23 @@ def _compare_selection_evidence(
                 "candidate_count": count,
                 "snapshot_id": snapshot_id,
             }
-        return projected
+        return projected, incomplete
 
-    left, right = project(v1_events, "V1"), project(v2_events, "V2")
+    left, left_incomplete = project(v1_events, "V1")
+    right, right_incomplete = project(v2_events, "V2")
     if not left or not right:
         return {
             "status": "insufficient_data", "comparable": False,
             "v1_snapshot_count": len(left), "v2_snapshot_count": len(right),
             "reason": "both engines must provide at least one complete top-10 selection snapshot",
+        }
+    incomplete = left_incomplete + right_incomplete
+    if incomplete:
+        return {
+            "status": "insufficient_data", "comparable": False,
+            "v1_snapshot_count": len(left), "v2_snapshot_count": len(right),
+            "reason": "incomplete top-10 selection evidence",
+            "incomplete_evidence": incomplete[:100],
         }
     differences = []
     # V1's selection pool is refreshed at its configured daily selection Bar;
