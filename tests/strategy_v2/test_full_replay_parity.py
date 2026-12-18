@@ -54,6 +54,8 @@ def _case():
         "total_fees": 10.055, "net_asset_value": 10000.0, "total_pnl": 0.0,
     }
     fingerprint = _fingerprint()
+    binding = {"snapshot_id": "suite-snapshot-1"}
+    fingerprint["suite_binding_hash"] = module._sha256(binding)
     canonical_timestamps = json.dumps(
         [item["timestamp"] for item in bars],
         sort_keys=True, ensure_ascii=False, separators=(",", ":"),
@@ -62,7 +64,7 @@ def _case():
         canonical_timestamps.encode()
     ).hexdigest()
     return {
-        "binding": {"snapshot_id": "suite-snapshot-1"},
+        "binding": binding,
         "market_snapshot_id": "market-snapshot-1",
         "input_fingerprint": fingerprint,
         "bars": bars,
