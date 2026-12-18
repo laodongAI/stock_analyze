@@ -124,7 +124,8 @@ class FusionPaperReplayEvidenceCollector:
             if not order_ids:
                 return {
                     "orders": [], "order_events": [], "fills": [], "no_fills": [],
-                    "positions": [], "coverage": {"order_count": 0, "event_count": 0, "fill_count": 0},
+                    "decision_events": [], "positions": [],
+                    "coverage": {"order_count": 0, "event_count": 0, "fill_count": 0},
                 }
             marks = ",".join("?" for _ in order_ids)
             event_rows = conn.execute(
@@ -177,6 +178,35 @@ class FusionPaperReplayEvidenceCollector:
                 "no_fill_id": row[0], "order_id": row[1],
                 "bar_timestamp": row[2], "reason": row[3],
             } for row in no_fill_rows]
+            decision_clauses = ["occurred_at >= ?", "occurred_at < ?"]
+            decision_args: list[Any] = [start.isoformat(), end.isoformat()]
+            if strategy_id is not None:
+                decision_clauses.append("strategy_id = ?")
+                decision_args.append(strategy_id)
+            if strategy_version is not None:
+                decision_clauses.append("strategy_version = ?")
+                decision_args.append(int(strategy_version))
+            decision_rows = conn.execute(
+                """SELECT event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                          market_regime,signal_score,price,quantity,amount,pnl,reason,payload_json
+                   FROM fusion_paper_event WHERE """
+                + " AND ".join(decision_clauses) + " ORDER BY occurred_at,event_id",
+                decision_args,
+            ).fetchall()
+            decision_fields = (
+                "event_id", "event_type", "code", "strategy_id", "strategy_version",
+                "occurred_at", "market_regime", "signal_score", "price", "quantity",
+                "amount", "pnl", "reason", "payload_json",
+            )
+            decision_events = []
+            for row in decision_rows:
+                item = dict(zip(decision_fields, row))
+                try:
+                    item["payload"] = json.loads(item.pop("payload_json") or "{}")
+                except (TypeError, ValueError):
+                    item["payload"] = None
+                    item["payload_malformed"] = True
+                decision_events.append(item)
             position_ids = sorted({row["position_id"] for row in order_rows if row["position_id"]})
             positions = []
             if position_ids:
@@ -195,7 +225,7 @@ class FusionPaperReplayEvidenceCollector:
                 positions = [dict(zip(fields, row)) for row in position_rows]
             return {
                 "orders": order_rows, "order_events": events, "fills": fills,
-                "no_fills": no_fills, "positions": positions,
+                "no_fills": no_fills, "decision_events": decision_events, "positions": positions,
                 "coverage": {
                     "order_count": len(order_rows), "event_count": len(events),
                     "fill_count": len(fills), "no_fill_count": len(no_fills),
@@ -206,6 +236,127 @@ class FusionPaperReplayEvidenceCollector:
                         sum(f["quantity"] for f in fills if f["order_id"] == o["order_id"])
                         == int(o["filled_quantity"]) for o in order_rows
                     ),
+                },
+            }
+        finally:
+            conn.close()
+
+
+
+    def collect_manual(
+        self,
+        *,
+        start: datetime,
+        end: datetime,
+        account_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Export manual-account orders/fills; do not invent missing historical transitions."""
+        if start.tzinfo is None or end.tzinfo is None or start >= end:
+            raise ValueError("manual-paper evidence range must be timezone-aware and non-empty")
+        clauses = ["o.signal_at < ?", "o.expires_at >= ?"]
+        args: list[Any] = [end.isoformat(), start.isoformat()]
+        if account_id is not None:
+            clauses.append("o.account_id = ?")
+            args.append(account_id)
+        where = " AND ".join(clauses)
+        conn = self._connection_factory()
+        try:
+            order_rows = conn.execute(
+                f"""SELECT o.order_id,o.account_id,o.code,o.side,o.order_type,o.limit_price,
+                           o.requested_quantity,o.filled_quantity,o.reserved_cash,
+                           o.reserved_quantity,o.stop_price,o.risk_amount,o.risk_pct,
+                           o.status,o.signal_at,o.expires_at,o.reason
+                    FROM fusion_manual_order o WHERE {where}
+                    ORDER BY o.signal_at,o.order_id""",
+                args,
+            ).fetchall()
+            fields = (
+                "order_id", "account_id", "code", "side", "order_type", "limit_price",
+                "requested_quantity", "filled_quantity", "reserved_cash", "reserved_quantity",
+                "stop_price", "risk_amount", "risk_pct", "status", "signal_at", "expires_at", "reason",
+            )
+            orders = [dict(zip(fields, row)) for row in order_rows]
+            order_ids = [row["order_id"] for row in orders]
+            if not order_ids:
+                return {
+                    "orders": [], "fills": [], "stop_fills": [], "positions": [],
+                    "lifecycle_events": [],
+                    "coverage": {
+                        "order_count": 0, "fill_count": 0,
+                        "historical_lifecycle_complete": False,
+                        "lifecycle_gap": "manual orders do not persist a complete append-only lifecycle stream",
+                    },
+                }
+            marks = ",".join("?" for _ in order_ids)
+            fill_rows = conn.execute(
+                f"""SELECT f.fill_id,f.order_id,f.bar_at,f.price,f.quantity,f.fee,f.slippage,
+                           o.account_id,o.code,o.side
+                    FROM fusion_manual_fill f
+                    JOIN fusion_manual_order o ON o.order_id=f.order_id
+                    WHERE f.order_id IN ({marks}) ORDER BY f.bar_at,f.fill_id""",
+                order_ids,
+            ).fetchall()
+            fills = [{
+                "fill_id": row[0], "order_id": row[1], "event_key": row[1],
+                "bar_timestamp": row[2], "effective_price": float(row[3]),
+                "quantity": int(row[4]), "fee": float(row[5]), "slippage": float(row[6]),
+                "account_id": row[7], "code": row[8], "side": row[9],
+            } for row in fill_rows]
+            stop_rows = conn.execute(
+                f"""SELECT sf.fill_id,s.parent_order_id,sf.bar_at,sf.price,sf.quantity,
+                           sf.fee,sf.slippage,s.account_id,s.code
+                    FROM fusion_manual_stop_fill sf
+                    JOIN fusion_manual_stop s ON s.stop_id=sf.stop_id
+                    WHERE s.parent_order_id IN ({marks})
+                    ORDER BY sf.bar_at,sf.fill_id""",
+                order_ids,
+            ).fetchall()
+            stop_fills = [{
+                "fill_id": row[0], "order_id": row[1], "event_key": row[1] + ":stop",
+                "bar_timestamp": row[2], "effective_price": float(row[3]),
+                "quantity": int(row[4]), "fee": float(row[5]), "slippage": float(row[6]),
+                "account_id": row[7], "code": row[8], "side": "SELL", "stop_loss": True,
+            } for row in stop_rows]
+            account_ids = sorted({row["account_id"] for row in orders})
+            amarks = ",".join("?" for _ in account_ids)
+            account_rows = conn.execute(
+                f"""SELECT account_id,initial_cash,available_cash,frozen_cash,realized_pnl,status
+                    FROM fusion_manual_account WHERE account_id IN ({amarks})""",
+                account_ids,
+            ).fetchall()
+            accounts = [{
+                "account_id": row[0], "initial_cash": row[1], "available_cash": row[2],
+                "frozen_cash": row[3], "realized_pnl": row[4], "status": row[5],
+            } for row in account_rows]
+            position_rows = conn.execute(
+                f"""SELECT position_id,account_id,code,quantity,average_cost,entry_fee,
+                           last_price,realized_pnl,opened_at,updated_at
+                    FROM fusion_manual_position WHERE account_id IN ({amarks})
+                    ORDER BY opened_at,position_id""",
+                account_ids,
+            ).fetchall()
+            positions = [{
+                "position_id": row[0], "account_id": row[1], "code": row[2],
+                "quantity": row[3], "average_cost": row[4], "entry_fee": row[5],
+                "last_price": row[6], "realized_pnl": row[7],
+                "opened_at": row[8], "updated_at": row[9],
+            } for row in position_rows]
+            return {
+                "orders": orders, "fills": fills, "stop_fills": stop_fills,
+                "accounts": accounts, "positions": positions,
+                "lifecycle_events": [],
+                "coverage": {
+                    "order_count": len(orders), "fill_count": len(fills),
+                    "stop_fill_count": len(stop_fills), "account_count": len(accounts),
+                    "position_count": len(positions),
+                    "all_order_fill_totals_match": all(
+                        sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
+                        + sum(item["quantity"] for item in stop_fills if item["order_id"] == order["order_id"])
+                        <= int(order["filled_quantity"])
+                        for order in orders
+                    ),
+                    "historical_lifecycle_complete": False,
+                    "lifecycle_gap": "manual orders do not persist a complete append-only lifecycle stream",
                 },
             }
         finally:
