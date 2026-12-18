@@ -31,6 +31,8 @@ def test_v1_source_connection_is_read_only(tmp_path):
         connection.execute("INSERT INTO sentinel VALUES('preserve-me')")
 
     with open_v1_source_readonly(path) as connection:
+        assert connection.in_transaction is True
+        assert connection.execute("PRAGMA query_only").fetchone()[0] == 1
         assert connection.execute("SELECT value FROM sentinel").fetchone()[0] == "preserve-me"
         try:
             connection.execute("CREATE TABLE forbidden(value TEXT)")
