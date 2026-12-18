@@ -102,7 +102,7 @@ def _context(snapshot, *, macd_hist=0.2, position=0, timestamp=None, bar_index=0
         symbol="123001", timeframe="5m", as_of=timestamp,
         bar_timestamp=timestamp, closed_bar=True,
         features={
-            "bond_rating": "AA", "macd_hist": macd_hist,
+            "bond_rating": "AA", "bond_price": 100.0, "macd_hist": macd_hist,
             "is_suspended": False, "is_redeem_risk": False,
             "bond_amount": 2_000_000, "remaining_years": 2.0,
             "__meta__": {"closed_bar": True, "fresh": True, "validity": "valid",
@@ -197,6 +197,10 @@ def test_unified_engine_uses_next_bar_and_paper_ledger(tmp_path) -> None:
     assert result.execution is not None and result.execution.fills[0].timestamp > context.bar_timestamp
     assert result.order is not None and result.order["status"] == "filled"
     assert result.fills[0]["timestamp"] == next_time.isoformat()
+    curve = accounts.list_equity_snapshots(account["account_id"])
+    assert len(curve) == 1
+    assert curve[0]["equity"] == 10000
+    assert result.decision.evidence["account_state_snapshot"]["quality_status"] == "valid"
     assert accounts.reconcile_account(account["account_id"])["balanced"] is True
 
 

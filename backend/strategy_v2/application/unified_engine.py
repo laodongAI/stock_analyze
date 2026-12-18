@@ -1,8 +1,9 @@
 """Shared signal-to-paper-fill orchestration for backtests and live paper runs."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+import math
 from typing import Sequence
 
 from backend.strategy_v2.application.decision_runtime import (
@@ -12,6 +13,7 @@ from backend.strategy_v2.application.execution_model import (
     ExecutionBar, ExecutionRequest, ExecutionResult, FillStatus, NextBarExecutionModel, OrderSide,
 )
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from backend.strategy_v2.domain.account_state import build_account_state_snapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,118 @@ class UnifiedExecutionEngine:
         self.runtime = runtime
         self.execution_model = execution_model
         self.accounts = accounts
+
+    def _prepare_paper_context(self, context: DecisionContext, account_id: str) -> DecisionContext:
+        account = self.accounts.get_account(account_id)
+        metadata = context.features.get("__meta__", {})
+        metadata = metadata if isinstance(metadata, dict) else {}
+        source = str(metadata.get("source") or "").strip()
+        source_revision = str(metadata.get("source_revision") or "").strip()
+        price_basis = str(metadata.get("price_basis") or "").strip()
+        raw_price = context.features.get("bond_price")
+        bar_age = (
+            (context.as_of - context.bar_timestamp).total_seconds()
+            if context.as_of.tzinfo is not None and context.as_of.utcoffset() is not None
+            and context.bar_timestamp.tzinfo is not None and context.bar_timestamp.utcoffset() is not None
+            else None
+        )
+        current_mark = (
+            float(raw_price) if isinstance(raw_price, (int, float))
+            and not isinstance(raw_price, bool) and math.isfinite(float(raw_price))
+            and float(raw_price) > 0 and source and source_revision and price_basis
+            and bar_age is not None and 0 <= bar_age <= 120
+            else None
+        )
+        supplied_snapshot = context.account_state_snapshot
+        marks: dict[str, dict] = {}
+        complete_marks = True
+        market_value = 0.0
+        current_quantity = 0
+        for held in account["positions"]:
+            symbol = str(held["symbol"])
+            quantity = int(held["quantity"])
+            mark = None
+            if symbol == context.symbol and current_mark is not None:
+                mark = {
+                    "price": current_mark, "timestamp": context.bar_timestamp.isoformat(),
+                    "source": source, "source_revision": source_revision,
+                    "price_basis": price_basis,
+                }
+            elif (supplied_snapshot is not None
+                  and supplied_snapshot.account_id == account_id
+                  and supplied_snapshot.as_of == context.as_of):
+                prior = next((item for item in supplied_snapshot.positions if item.symbol == symbol), None)
+                prior_age = (
+                    (context.as_of - prior.mark_timestamp).total_seconds()
+                    if prior is not None and prior.mark_timestamp is not None else None
+                )
+                if (prior is not None and prior.mark_valid and prior.mark_price is not None
+                        and prior.mark_timestamp is not None and prior_age is not None
+                        and 0 <= prior_age <= 120 and prior.mark_source
+                        and prior.mark_source_revision and prior.price_basis):
+                    mark = {
+                        "price": prior.mark_price,
+                        "timestamp": prior.mark_timestamp.isoformat() if prior.mark_timestamp else None,
+                        "source": prior.mark_source,
+                        "source_revision": prior.mark_source_revision,
+                        "price_basis": prior.price_basis,
+                    }
+            if mark is None:
+                complete_marks = False
+            else:
+                marks[symbol] = mark
+                market_value += quantity * float(mark["price"])
+            if symbol == context.symbol:
+                current_quantity = quantity
+        if not account["positions"]:
+            market_value = 0.0
+        if not complete_marks:
+            market_value = None
+        curve = None
+        try:
+            curve = self.accounts.record_equity_snapshot(
+                account_id=account_id, as_of=context.as_of,
+                cash=float(account["cash"]), frozen_cash=float(account["frozen_cash"]),
+                market_value=market_value, marks=marks,
+                source_revision=source_revision or "unavailable",
+            )
+        except Exception:
+            # A curve conflict or storage failure must fail closed for new risk.
+            # Existing-position exits remain evaluable without a trusted curve.
+            curve = None
+        drawdown = curve.get("drawdown_pct") if curve else None
+        curve_revision = curve.get("curve_revision") if curve else None
+        try:
+            account_snapshot = build_account_state_snapshot(
+                account, marks, as_of=context.as_of,
+                portfolio_drawdown_pct=drawdown,
+                equity_curve_revision=curve_revision,
+            )
+        except (TypeError, ValueError):
+            account_snapshot = None
+        risk_state = dict(context.risk_state)
+        risk_state["portfolio_drawdown_pct"] = drawdown
+        if curve is not None and curve.get("equity") is not None and float(curve["equity"]) > 0:
+            if context.symbol in marks:
+                risk_state["single_bond_position_pct"] = (
+                    current_quantity * float(marks[context.symbol]["price"])
+                    / float(curve["equity"]) * 100.0
+                )
+            else:
+                risk_state["single_bond_position_pct"] = None
+            risk_state["total_position_pct"] = (
+                float(curve["market_value"]) / float(curve["equity"]) * 100.0
+                if curve.get("market_value") is not None else None
+            )
+        else:
+            risk_state["single_bond_position_pct"] = None
+            risk_state["total_position_pct"] = None
+        return replace(
+            context, account_id=account_id, account_state_snapshot=account_snapshot,
+            position_quantity=current_quantity,
+            available_cash=float(account["cash"]) - float(account["frozen_cash"]),
+            risk_state=risk_state,
+        )
 
     @staticmethod
     def _execution_request(order: dict) -> ExecutionRequest:
@@ -121,6 +235,8 @@ class UnifiedExecutionEngine:
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
                     fee_rate: float = 0.0005, max_wait_bars: int = 3) -> EngineResult:
+        if context.execution_mode == "paper":
+            context = self._prepare_paper_context(context, account_id)
         decision = self.runtime.evaluate(context)
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
