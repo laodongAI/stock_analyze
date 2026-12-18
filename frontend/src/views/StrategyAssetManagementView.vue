@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, importV1FusionVersions, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
 import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord } from "@/modules/strategy-v2/api";
 
@@ -39,7 +39,7 @@ const saving = ref(false);
 const suiteName = ref("");
 const suiteId = ref("");
 const migrationBusy = ref(false);
-const migrationSummary = ref("");
+const migrationSummary = ref<import("@/modules/strategy-v2/api").V1MigrationBatchSummary | null>(null);
 const suiteBindings = ref<Record<StrategyKind, {asset_id:string;version:number;content_hash:string}>>({
  selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},
  sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""},
@@ -195,12 +195,14 @@ async function saveSuite():Promise<void>{
 }
 async function migrateLegacyCombinations():Promise<void>{
  try{
-  await ElMessageBox.confirm("将从只读 V1 数据库导入全部 fusion_strategy_version 历史版本，生成 V2 四类策略资产和研究快照。导入结果保持 blocked，不授予审批或运行权限；原始 V1 数据不修改。","确认迁移旧组合版本",{type:"warning",confirmButtonText:"开始只读迁移"});
+  await ElMessageBox.confirm("执行完整 V1→V2 迁移批次：导入 Fusion、Paper Presets、StrategySet 历史版本、Strategy Lab 研究定义、四类历史策略定义，并归档 RS 运行/订单/成交/持仓/回测/复盘/选债快照及其引用关系。V1 数据库只读；V2 仅新增不可变迁移记录；所有迁移资产保持 blocked，不会开放交易或回测执行。该操作可能需要较长时间。","确认完整历史迁移",{type:"warning",confirmButtonText:"执行完整迁移"});
   migrationBusy.value=true;
-  const result=await importV1FusionVersions();
-  migrationSummary.value=`源版本 ${result.source_count} · 已导入 ${result.migrated_count} · 无效源记录 ${result.excluded_count}；执行权限关闭，逐笔等价尚未证明。`;
-  ElMessage.success("旧组合历史版本已导入 V2 研究资产目录");await load();
- }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"旧组合迁移失败");}
+  const result=await runV1MigrationBatch();
+  migrationSummary.value=result;
+  const reconciled=result.reconciliation.all_sources_accounted && result.reconciliation.history_archive_verified;
+  ElMessage[reconciled?"success":"warning"](reconciled?"源记录与历史归档数量已对账；语义等价仍未验收。":"迁移批次已返回，但存在未对账项目，请查看明细。");
+  await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"V1完整历史迁移失败");}
  finally{migrationBusy.value=false;}
 }
 async function changeNodeStatus(node:StrategyNodeSummary):Promise<void>{
@@ -230,11 +232,28 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
     <div class="actions"><el-input v-model="query" clearable placeholder="搜索名称、标识或说明" @keyup.enter="load" style="width:260px"/><el-button @click="load" :loading="loading">查询</el-button>
      <el-button v-if="layer==='elements'" type="primary" @click="openCreateElement">新增复合元素</el-button>
      <el-button v-if="layer==='strategies'" type="primary" @click="openCreateStrategy">新增策略</el-button>
-     <el-button v-if="layer==='suites'" plain :loading="migrationBusy" @click="migrateLegacyCombinations">迁移旧组合历史版本</el-button>
+     <el-button v-if="layer==='suites'" plain :loading="migrationBusy" @click="migrateLegacyCombinations">执行 V1 完整历史迁移</el-button>
      <el-button v-if="layer==='suites'" type="primary" @click="openSuiteEditor()">新增套餐</el-button>
     </div>
    </div>
-   <el-alert v-if="layer==='suites' && migrationSummary" :title="migrationSummary" type="warning" :closable="false" show-icon />
+   <el-card v-if="layer==='suites' && migrationSummary" class="migration-report" shadow="never">
+    <template #header><div class="report-head"><strong>V1 → V2 迁移对账结果</strong><el-tag type="warning">执行权限关闭 · 语义未验收</el-tag></div></template>
+    <div class="report-grid">
+     <div><span>策略源记录</span><b>{{migrationSummary.reconciliation.expected_strategy_sources}}</b></div>
+     <div><span>已登记清单</span><b>{{migrationSummary.reconciliation.manifested_strategy_sources}}</b></div>
+     <div><span>历史源记录</span><b>{{migrationSummary.reconciliation.history_expected}}</b></div>
+     <div><span>历史归档清单</span><b>{{migrationSummary.reconciliation.history_manifested}}</b></div>
+     <div><span>原生阻断导入</span><b>{{migrationSummary.reconciliation.imported_blocked}}</b></div>
+     <div><span>去重别名</span><b>{{migrationSummary.reconciliation.deduplicated_alias}}</b></div>
+     <div><span>仅归档阻断</span><b>{{migrationSummary.reconciliation.archived_only_blocked}}</b></div>
+     <div><span>排除记录</span><b>{{migrationSummary.reconciliation.excluded}}</b></div>
+     <div><span>未解析策略引用</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.unresolved_reference_count}}</b></div>
+     <div><span>未绑定历史记录</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.unbound_record_count}}</b></div>
+    </div>
+    <el-alert :type="migrationSummary.reconciliation.all_sources_accounted && migrationSummary.reconciliation.history_archive_verified ? 'success':'warning'" :closable="false" :title="migrationSummary.reconciliation.all_sources_accounted ? '源版本均已在迁移清单中得到解释（含仅归档记录）' : '仍有源版本未完成迁移清单对账'"/>
+    <el-alert :type="migrationSummary.reconciliation.all_historical_links_resolved ? 'success':'warning'" :closable="false" :title="migrationSummary.reconciliation.all_historical_links_resolved ? '显式历史策略引用和成交关系均已解析' : '仍有历史策略引用或成交关系未解析'"/>
+    <el-alert type="info" :closable="false" title="数量对账不等于交易语义等价。所有迁移资产仍不可执行；需完成 V1/V2 同输入回放、成交和 FIFO 账本对照后才能申请验收。"/>
+   </el-card>
    <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
    <el-table v-if="layer==='elements'" :data="visibleElements" v-loading="loading" stripe>
     <el-table-column prop="name" label="自定义元素" min-width="180"/><el-table-column prop="element_id" label="元素ID" min-width="220"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
@@ -290,5 +309,5 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
 </template>
 
 <style scoped>
-.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mt{margin-top:14px}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr}.meta-grid{grid-template-columns:1fr}}
+.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mt{margin-top:14px}.migration-report{margin:12px 0}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}.report-grid>div{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.report-grid span{font-size:11px;color:var(--el-text-color-secondary)}.report-grid b{font-size:18px;font-variant-numeric:tabular-nums}@media(max-width:900px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-head{align-items:flex-start;flex-direction:column}}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr}.meta-grid{grid-template-columns:1fr}}
 </style>

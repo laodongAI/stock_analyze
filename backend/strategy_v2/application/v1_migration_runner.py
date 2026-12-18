@@ -240,10 +240,13 @@ def run_v1_migration_batch(
     )
     aliases = sum(item["status"] == "deduplicated_alias" for item in manifest_statuses)
     imported = sum(item["status"] == "imported_blocked" for item in manifest_statuses)
-    accounted_statuses = imported + aliases + excluded
+    archived_only = sum(item["status"] == "archived_only_blocked" for item in manifest_statuses)
+    # Unsupported V1 kinds are deliberately preserved as immutable archive-only
+    # records. They are accounted for, but are not falsely counted as native assets.
+    accounted_statuses = imported + aliases + excluded + archived_only
     unaccounted_statuses = [
         item for item in manifest_statuses
-        if item["status"] not in {"imported_blocked", "deduplicated_alias"}
+        if item["status"] not in {"imported_blocked", "deduplicated_alias", "archived_only_blocked"}
         and not item["status"].startswith("excluded_")
     ]
     all_accounted = (
@@ -283,6 +286,7 @@ def run_v1_migration_batch(
             "history_archive_verified": history_archive_verified,
             "imported_blocked": imported,
             "deduplicated_alias": aliases,
+            "archived_only_blocked": archived_only,
             "excluded": excluded,
             "unaccounted_strategy_statuses": unaccounted_statuses,
             "orphan_typed_strategy_definitions": int(source.get("legacy_typed_strategy", {}).get("orphan_definition_count", 0)),

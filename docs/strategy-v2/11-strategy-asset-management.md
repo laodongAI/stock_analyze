@@ -46,3 +46,27 @@ This change is source editing and static review only. No GitHub Actions, runner,
 `/strategy-assets` 是基础元素、四类策略和策略套餐唯一管理入口。`/strategy-combinations` 与 `/strategy-selection` 兼容路由重定向到策略资产管理；运行、风险预审、审批、回测与复盘由 `/strategy-runtime` 承担。旧组件文件暂时保留以供后续历史数据迁移审计，不再作为可访问的构建页面。
 
 **迁移边界：** 路由入口收敛不等于旧 V1 组合/策略记录已完成迁移。旧组合的策略绑定、选债快照、审批和运行引用必须先做全量盘点与逐条映射；在映射核验完成前，不删除旧数据表、旧服务或兼容组件。V1/V2 数据库继续独立。
+
+
+## V1 完整历史迁移批次（2026-12-18）
+
+策略套餐页的迁移操作改为调用统一批次 `POST /api/v2/strategy/migrations/v1/run-batch`，而不是只导入 `fusion_strategy_version`。批次顺序固定为：
+
+1. Fusion 历史策略版本；
+2. Paper Strategy Presets；
+3. StrategySet 内置预设与已保存版本；
+4. Strategy Lab 研究定义（trade/event 保持研究语义）；
+5. V1 四类 typed strategy 定义及其历史版本；
+6. RS 运行配置、事件、交易、成交、持仓、订单、账户、回测、复盘、迭代和选债快照的原始归档与显式引用/成交关系；
+7. 再次执行源清单、目标清单、哈希、孤儿引用和历史关系对账。
+
+V1 通过只读 SQLite 连接读取，V2 仅追加不可变资产、迁移清单和历史归档。迁移批次不开放任何资产执行权限。
+
+对账状态含义：
+- `imported_blocked`：已导入原生 V2 资产，但执行阻断。
+- `deduplicated_alias`：经来源摘要验证后，多个来源指向同一规范目标。
+- `archived_only_blocked`：无安全的一对一原生资产映射，原始版本/证据已保留在归档与迁移清单中，不计作原生资产导入。
+- `excluded_*`：源记录无法安全解析或不满足迁移条件，必须在报告中单独解释。
+- 其他状态：未完成对账，不能宣称来源完整。
+
+`all_sources_accounted` 只代表每条源定义均有可解释的迁移清单状态，不代表全部变成可执行策略。`history_archive_verified` 只验证原始历史行、哈希和归档关系完整。`all_historical_links_resolved` 还要求显式策略版本引用及交易/成交关系均能解析。三者均不能替代 V1/V2 同输入回放、决策路径、成交、FIFO 成本与盈亏等价验收；`execution_enabled` 始终为 false，`acceptance` 始终为 false，直到独立验收流程完成。

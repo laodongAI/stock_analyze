@@ -194,6 +194,44 @@ export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]>
   return response.features.map((feature) => ({ key: feature.key, valueType: feature.value_type as StrategyFeatureSummary["valueType"] }));
 }
 
+export interface V1MigrationBatchSummary {
+  source_inventory_before: { strategy_source_count: number; historical_record_count: number };
+  migration: Record<string, unknown>;
+  reconciliation: {
+    expected_strategy_sources: number;
+    manifested_strategy_sources: number;
+    history_expected: number;
+    history_manifested: number;
+    history_archive_verified: boolean;
+    imported_blocked: number;
+    deduplicated_alias: number;
+    archived_only_blocked: number;
+    excluded: number;
+    unaccounted_strategy_statuses: unknown[];
+    missing_strategy_sources: unknown[];
+    strategy_source_digest_mismatches: unknown[];
+    missing_history_records: number;
+    historical_link_reconciliation: {
+      linked_reference_count: number;
+      unresolved_reference_count: number;
+      unbound_record_count: number;
+      all_explicit_references_linked: boolean;
+      all_historical_relationships_resolved: boolean;
+    };
+    all_sources_accounted: boolean;
+    all_historical_links_resolved: boolean;
+  };
+  execution_enabled: false;
+  parity_status: "not_proven";
+  acceptance: false;
+  acceptance_reason: string;
+}
+export async function runV1MigrationBatch():Promise<V1MigrationBatchSummary>{
+  const response=await apiPost<{ok:boolean;migration:V1MigrationBatchSummary}>("/api/v2/strategy/migrations/v1/run-batch",{});
+  if(!response.ok)throw new Error("V1完整历史迁移批次执行失败");
+  return response.migration;
+}
+
 export interface V1FusionMigrationSummary {
   source_count: number;
   migrated_count: number;

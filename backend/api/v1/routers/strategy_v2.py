@@ -30,6 +30,7 @@ from backend.strategy_v2.application.backtest_run_replay_kline import ReplayKlin
 from backend.strategy_v2.application.v1_native_migration import import_v1_presets_native
 from backend.strategy_v2.application.v1_fusion_migration import import_v1_fusion_versions_native, V1FusionMigrationError
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
+from backend.strategy_v2.application.v1_migration_runner import run_v1_migration_batch
 from backend.strategy_v2.application.native_review import (
     NativeReviewUnavailable,
 )
@@ -893,6 +894,15 @@ def audit_v1_migration_sources() -> dict[str, Any]:
     try:
         return {"ok": True, "audit": audit_v1_strategy_inventory()}
     except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.post("/migrations/v1/run-batch")
+def run_complete_v1_migration_batch() -> dict[str, Any]:
+    """Import V1 strategy families and immutable historical ledgers; execution remains blocked."""
+    try:
+        return {"ok": True, "migration": run_v1_migration_batch()}
+    except (V1FusionMigrationError, ValueError, RuntimeError, LookupError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
