@@ -516,3 +516,11 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   `python scripts/audit_strategy_migration.py --v1-db <existing-V1-store.db> --v2-db <configured-V2-strategy.db> --output data_cache/strategy_migration_audit.json`
 - Added four tests for exact source mapping, duplicate import detection, missing migration ledger and refusal to reuse one database path. These tests are authored but have not run because the hosted Runner has not executed any workflow step.
 - This tooling is ready for the real two-file audit, but no real database report is claimed: this session cannot access the user's local Windows SQLite files.
+
+
+## 2026-12-18 — Static strategy-source inventory and immutable manual events
+
+- Extended the read-only migration audit to parse (without importing or executing) the V1 `strategy_set_presets.PRESETS` and `strategy_lab.STRATEGIES` source definitions. It reports their IDs and unmapped IDs separately from database row counts.
+- The audit now compares exact V1 `fusion_strategy_version` ID/version keys with V2 strategy-version metadata references and with source ID/version keys in the non-empty migration ledger. Mapping is not marked proven if any source row is unmapped, any target reference is unknown, the ledger is missing/empty, or a source version is referenced by more than one target version.
+- Manual Paper order lifecycle records now have SQLite triggers preventing UPDATE and DELETE. Order mutation and event insertion remain in the same transaction.
+- The real DB report and all test results remain pending execution on the user's Windows environment or a functioning hosted Runner.
