@@ -305,3 +305,34 @@ def test_manual_paper_capture_exports_append_only_order_events():
     assert result["coverage"]["historical_lifecycle_complete"] is True
     assert [event["event"] for event in result["lifecycle_events"]] == ["created", "fill"]
     assert result["lifecycle_events"][-1]["remaining_quantity"] == 0
+
+
+
+def test_manual_order_event_writer_preserves_monotonic_quantities():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""
+        CREATE TABLE fusion_manual_order_event (
+            event_id TEXT PRIMARY KEY,order_id TEXT,event_type TEXT,occurred_at TEXT,status TEXT,
+            requested_quantity INTEGER,filled_quantity INTEGER,remaining_quantity INTEGER,
+            reason TEXT,payload_json TEXT
+        )
+    """)
+    module_event_writer = __import__(
+        "backend.infrastructure.repositories.manual_paper_ledger",
+        fromlist=["ManualPaperLedgerRepository"],
+    ).ManualPaperLedgerRepository._record_order_event
+    module_event_writer(conn, "o-1", "created", "2026-12-15T01:30:00+00:00", "pending", 100, 0)
+    module_event_writer(conn, "o-1", "fill", "2026-12-15T01:35:00+00:00", "partial", 100, 40)
+    module_event_writer(conn, "o-1", "fill", "2026-12-15T01:40:00+00:00", "filled", 100, 100)
+    rows = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity,remaining_quantity "
+        "FROM fusion_manual_order_event ORDER BY occurred_at"
+    ).fetchall()
+
+    assert rows == [
+        ("pending", 100, 0, 100),
+        ("partial", 100, 40, 60),
+        ("filled", 100, 100, 0),
+    ]
+    with pytest.raises(ValueError, match="do not reconcile"):
+        module_event_writer(conn, "o-1", "bad", "2026-12-15T01:45:00+00:00", "partial", 100, 101)
