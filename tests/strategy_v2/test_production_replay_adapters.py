@@ -108,7 +108,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
 
     assert result["input_fingerprint"] == _fingerprint(inputs)
     assert [item["filled_quantity"] for item in result["order_events"]] == [0, 40, 100]
-    assert result["order_events"][0]["order_key"] == adapters._canonical_order_key(
+    assert result["order_events"][0]["order_key"] == adapters.canonical_order_key(
         "123001", "BUY", "2026-12-15T02:00:00+00:00"
     )
     assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
@@ -177,7 +177,7 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert result["input_fingerprint"] == _fingerprint(inputs)
     assert runner.kwargs["run_id"] == "replay-run-v2"
     assert [item["status"] for item in result["order_events"]] == ["open", "filled"]
-    assert result["order_events"][0]["order_key"] == adapters._canonical_order_key(
+    assert result["order_events"][0]["order_key"] == adapters.canonical_order_key(
         "123001", "BUY", "2026-12-15T02:00:00+00:00"
     )
     assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
