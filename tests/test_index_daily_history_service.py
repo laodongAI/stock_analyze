@@ -41,10 +41,11 @@ def _bars(day):
     })
 
 
-def _service(repository, fetch):
+def _service(repository, fetch, fallbacks=()):
     return IndexDailyHistoryService(
         repository=repository,
         fetch_eastmoney=fetch,
+        fetch_fallbacks=fallbacks,
         normalizer=lambda frame, _column: frame.assign(
             date=pd.to_datetime(frame["date"])
         ),
@@ -94,3 +95,57 @@ def test_index_daily_history_applies_exclusive_cursor_after_sync_check():
     rows = service.fetch_page("000001", limit=10, before=pd.Timestamp("2026-12-14"))
     assert rows.empty
     assert repository.calls[-1] == ("index", "000001", "2026-12-14", 10)
+
+
+
+def test_index_daily_history_falls_back_from_eastmoney_to_sina():
+    repository = FakeIndexDailyRepository()
+    calls = []
+
+    def eastmoney(*args):
+        calls.append("eastmoney")
+        raise RuntimeError("EastMoney unavailable")
+
+    def sina(code, beg, end):
+        calls.append("sina")
+        assert (code, beg, end) == ("000001", "20211216", "20261215")
+        return _bars("2026-12-14")
+
+    def tencent(*args):
+        calls.append("tencent")
+        raise AssertionError("Tencent should not be called after Sina succeeds")
+
+    service = _service(
+        repository, eastmoney, (("sina", sina), ("tencent", tencent)),
+    )
+    rows = service.fetch_page("000001", limit=10)
+
+    assert len(rows) == 1
+    assert calls == ["eastmoney", "sina"]
+    assert repository.merged[0][2].attrs["source_provider"] == "sina"
+
+
+def test_index_daily_history_tries_tencent_when_eastmoney_is_empty_and_sina_fails():
+    repository = FakeIndexDailyRepository()
+    calls = []
+
+    def eastmoney(*args):
+        calls.append("eastmoney")
+        return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
+
+    def sina(*args):
+        calls.append("sina")
+        raise RuntimeError("Sina unavailable")
+
+    def tencent(*args):
+        calls.append("tencent")
+        return _bars("2026-12-14")
+
+    service = _service(
+        repository, eastmoney, (("sina", sina), ("tencent", tencent)),
+    )
+    rows = service.fetch_page("000001", limit=10)
+
+    assert len(rows) == 1
+    assert calls == ["eastmoney", "sina", "tencent"]
+    assert repository.merged[0][2].attrs["source_provider"] == "tencent"
