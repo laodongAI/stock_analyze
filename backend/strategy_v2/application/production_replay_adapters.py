@@ -191,17 +191,17 @@ class LegacyV1StrategySetReplayAdapter:
             (item for item in summary.get("sets", []) if item.get("strategy_id") == strategy_id),
             {},
         )
-        default_review = {
-            "trades": strategy_summary.get("trades", []),
-            "metrics": strategy_summary.get("metrics", {}),
-            "event_counts": strategy_summary.get("events", {}),
-        }
         review = (
             dict(self._review_builder({
-                "summary": summary, "records": matching, "fills": fills,
+                "trades": strategy_summary.get("trades", []),
+                "fills": fills,
                 "order_events": order_events,
+                "events": [record for kind, record in matching if kind == "event"],
+                "bars": replay_input["bars"],
+                "settings": replay_input["review_settings"],
+                "engine_summary": strategy_summary,
             }))
-            if self._review_builder else default_review
+            if self._review_builder else None
         )
         return {
             "input_fingerprint": _fingerprint(replay_input),
@@ -227,10 +227,12 @@ class V2BacktestReplayAdapter:
         runner: BacktestRunner,
         context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
         order_sizer: Callable[[Any], int | None] | None = None,
+        review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     ):
         self._runner = runner
         self._context_builder = context_builder
         self._order_sizer = order_sizer
+        self._review_builder = review_builder
 
     def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
         scope = replay_input["replay_scope"]
@@ -355,17 +357,24 @@ class V2BacktestReplayAdapter:
                 "net_asset_value": cash + market_value,
                 "total_pnl": cash + market_value - float(trade["starting_cash"]),
             })
+        review = (
+            dict(self._review_builder({
+                "trades": report.get("trade_reconstruction", {}),
+                "fills": fills,
+                "order_events": order_events,
+                "events": events,
+                "bars": replay_input["bars"],
+                "settings": replay_input["review_settings"],
+                "engine_report": report,
+            }))
+            if self._review_builder else None
+        )
         return {
             "input_fingerprint": _fingerprint(replay_input),
             "order_events": order_events,
             "fills": fills,
             "economic_ledger": economic_ledger,
-            "review": {
-                "trade_reconstruction": report.get("trade_reconstruction", {}),
-                "metrics": report.get("metrics", {}),
-                "blockers": report.get("blockers", []),
-                "status": report.get("status"),
-            },
+            "review": review,
             "engine_result": {
                 "report_id": report.get("report_id"),
                 "report_hash": report.get("report_hash"),
@@ -388,18 +397,20 @@ def create_production_same_input_replay_service(
     evidence_collector: FusionPaperReplayEvidenceCollector | None = None,
     v1_review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     v2_order_sizer: Callable[[Any], int | None] | None = None,
+    review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
 ) -> SameInputReplayService:
     """Wire the real V1/V2 engines behind the shared frozen-input application entry."""
     return SameInputReplayService(
         v1_runner=LegacyV1StrategySetReplayAdapter(
             data_builder=v1_data_builder,
             strategy_set_resolver=v1_strategy_set_resolver,
-            review_builder=v1_review_builder,
+            review_builder=review_builder or v1_review_builder,
         ),
         v2_runner=V2BacktestReplayAdapter(
             runner=v2_backtest_runner,
             context_builder=v2_context_builder,
             order_sizer=v2_order_sizer,
+            review_builder=review_builder,
         ),
         evidence_collector=evidence_collector,
     )
