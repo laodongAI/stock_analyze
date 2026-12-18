@@ -1,6 +1,6 @@
 # Mainline migration acceptance and database migration plan
 
-**Baseline:** `main` at `ba87c05435e27affd6dd0946e33864a653d330bb` (2026-12-18).
+**Baseline:** `main` at `ce94ae7f639f49e502b091fceb138bccdd0ee5ee` (2026-12-18).
 
 
 This document is an acceptance ledger, not a claim that migration is complete.
@@ -263,3 +263,42 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Current baseline is not release-accepted: local Windows startup, full pytest,
   frontend build, actual SQLite inventory/reconciliation and same-input V1/V2
   parity remain pending. Legacy package cleanup remains blocked.
+
+
+## 11. Read-only source migration and relationship completeness (2026-12-18)
+
+- A deeper transaction-boundary audit found that the normal V1
+  `store.connect()` is not a read-only connection: first connect configures
+  WAL, creates base tables and applies additive schema migrations. Historical
+  import, source inventory and some V1 strategy importers previously called
+  this path (including indirectly through `strategy_set_store.list_versions()`).
+  That could alter the source database schema during what was described as an
+  inventory/migration read.
+- Added `open_v1_source_readonly()`: it requires an existing source file,
+  opens SQLite with `mode=ro`, enables `query_only` and pins a single read
+  transaction. The V1 audit, saved StrategySet import, Fusion version import,
+  Paper preset matching and historical archive import now use this path.
+  Missing legacy tables are reported as absent/zero-row sources; migration code
+  no longer creates them in the V1 file.
+- Added regression tests for read-only DDL rejection, source schema preservation
+  during historical import and source schema preservation during inventory.
+  The migration-runner empty-source fixture now explicitly creates an empty
+  SQLite file; the migration reader itself must not create it.
+- Historical relationship audit now checks explicit `trade_id` references:
+  `rs_fill` and `rs_position` require a corresponding `rs_trade`; a
+  non-null `rs_order.trade_id` must also resolve. Missing/dangling targets are
+  surfaced in the history result and make historical-link acceptance false.
+  Valid trade edges remain idempotently archived. Added a dangling-fill
+  regression test.
+- Fusion Paper order creation now rolls back the order row if lifecycle-event
+  persistence fails; this complements the atomic exit-quantity reservation
+  transaction and its concurrency test.
+- These are source-level changes and regression tests only. GitHub Actions on
+  current main `ce94ae7f639f49e502b091fceb138bccdd0ee5ee` again failed before
+  execution: run `50197997587` (Ubuntu backend/frontend) and run
+  `50197997461` (Windows) report `runner_id=0`, empty runner names and
+  `steps=[]`. No tests have executed on those jobs.
+- The real Windows database files, their live WAL state, source row counts,
+  actual migration reconciliation, full backend/frontend regression and
+  same-input V1/V2 execution parity remain unverified. Do not clean legacy
+  implementation directories or declare migration acceptance.
