@@ -565,7 +565,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - V1 replay now accepts an exact `decision_timestamps` allow-list. The adapter retains pre-window rows for indicator warm-up but only executes on the exact frozen decision Bars; this prevents warm-up history from silently becoming additional trading sessions.
 - Added a concrete V2 context builder around the existing read-only `V1BacktestContextBuilder`. It checks every context timestamp and source OHLCV against the frozen bond bars, plus optional source-revision attestations. The production factory uses this builder by default.
 - The V2 adapter independently rejects contexts with a different Bar sequence, symbol, timeframe, run ID, snapshot ID, or non-backtest/unclosed/as-of-misaligned context. Future execution Bars must be closed and strictly later than their signal Bar.
-- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 38 test functions across four files; authored only, not executed.
+- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 39 test functions across four files; authored only, not executed.
 
 
 - Same-input parity now requires explicit bond, stock and index OHLCV snapshots plus source revisions. The V2 SQLite context builder verifies historical stock/index mappings and all three source revisions against that frozen package; it rejects missing auxiliary evidence rather than silently comparing different market contexts.
@@ -579,3 +579,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Full replay parity now compares the two engines' selected top-10 codes, candidate counts and market snapshot IDs at V1's configured selection cadence. V2's additional per-Bar selection evaluations are not mistaken for extra V1 selection sessions.
 - Missing or incomplete top-10 evidence yields `not_proven`; a different complete top-10 list yields `diverged`. Neither can be silently accepted as parity.
 - Important remaining limitation: the current V1 frozen OHLCV builder creates one execution symbol, so its V1 pool evidence will be incomplete (<10) and correctly remain unproven. The V2 BacktestRunner also currently rejects multi-symbol execution. Full portfolio replay acceptance still requires a true multi-symbol V1 candidate data package and a shared-cash multi-symbol V2 runner; this work has not been claimed complete.
+
+
+- Selection parity is part of the overall full-replay acceptance status. A missing V2 snapshot at a V1 selection Bar is classified as `insufficient_data/not_proven`; it is not mislabeled as a strategy divergence. A complete but different top-10 list is a real divergence.
+- Latest hosted CI/probe attempt for code commit `cc9d246bdef4afd66b2e1e0255f2dcbd0bc74c26`: Ubuntu backend, Ubuntu frontend, Windows backend and both minimal runner probes all terminated with empty step lists. No checkout, test, typecheck or build step ran. The runner allocation blocker remains unresolved.
