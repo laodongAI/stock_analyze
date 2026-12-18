@@ -92,6 +92,27 @@ def _walk_source_refs(value: Any, refs: list[tuple[str, str | None]]) -> None:
             _walk_source_refs(child, refs)
 
 
+def _source_version_keys(connection: sqlite3.Connection) -> tuple[set[tuple[str, str | None]] | None, dict[str, str]]:
+    tables = set(_table_names(connection))
+    if "fusion_strategy_version" not in tables:
+        return None, {}
+    columns = {
+        row["name"] for row in connection.execute('PRAGMA table_info("fusion_strategy_version")')
+    }
+    id_column = next((name for name in ("strategy_id", "source_id", "id") if name in columns), None)
+    version_column = next((name for name in ("version", "version_no", "strategy_version") if name in columns), None)
+    if id_column is None or version_column is None:
+        return None, {}
+    id_sql = '"' + id_column.replace('"', '""') + '"'
+    version_sql = '"' + version_column.replace('"', '""') + '"'
+    rows = connection.execute(
+        f'SELECT {id_sql},{version_sql} FROM "fusion_strategy_version"'
+    ).fetchall()
+    return {
+        (str(row[0]), None if row[1] is None else str(row[1])) for row in rows
+    }, {"id_column": id_column, "version_column": version_column}
+
+
 def _target_source_references(connection: sqlite3.Connection, tables: list[str]) -> dict[str, Any]:
     references: list[tuple[str, str | None]] = []
     scanned_rows = 0
@@ -160,14 +181,26 @@ def audit_strategy_migration_databases(
         target_counts = {name: v2_counts[name] for name in _TARGET_HISTORY_TABLES if name in v2_counts}
         migration_tables = [name for name in v2_tables if "migration" in name.lower() or "import_ledger" in name.lower()]
         migration_counts = {name: v2_counts[name] for name in migration_tables}
-        source_refs = _target_source_references(v2, v2_tables)
+        source_refs = _target_source_references(
+            v2, ["strategy_versions"] if "strategy_versions" in v2_tables else []
+        )
         source_version_count = source_counts.get("fusion_strategy_version")
-        has_source_refs = bool(source_refs["references"])
+        source_keys, source_key_columns = _source_version_keys(v1)
+        target_ref_keys = {
+            (item["source_id"], item["source_version"])
+            for item in source_refs["references"]
+        }
+        unmapped_source_keys = (
+            sorted(source_keys - target_ref_keys) if source_keys is not None else None
+        )
+        unknown_target_refs = (
+            sorted(target_ref_keys - source_keys) if source_keys is not None else None
+        )
         has_migration_ledger = bool(migration_tables) and sum(migration_counts.values()) > 0
-        source_reference_count = len(source_refs["references"])
         source_to_target_mapping_proven = (
-            source_version_count is not None
-            and source_reference_count == source_version_count
+            source_keys is not None
+            and not unmapped_source_keys
+            and not unknown_target_refs
             and has_migration_ledger
             and not source_refs["duplicate_source_references"]
         )
@@ -183,7 +216,12 @@ def audit_strategy_migration_databases(
             "source_history_counts": source_counts,
             "target_history_counts": target_counts,
             "migration_ledger_counts": migration_counts,
-            "source_reference_audit": source_refs,
+            "source_reference_audit": {
+                **source_refs,
+                "source_key_columns": source_key_columns,
+                "unmapped_source_versions": unmapped_source_keys,
+                "unknown_target_source_references": unknown_target_refs,
+            },
             "acceptance": {
                 "separate_database_files": True,
                 "v1_integrity_ok": v1_integrity["integrity_ok"],
