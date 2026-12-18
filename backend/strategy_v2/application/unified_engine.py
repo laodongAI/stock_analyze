@@ -247,10 +247,13 @@ class UnifiedExecutionEngine:
         if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
             raise ValueError("max_wait_bars must be a positive integer")
         mark = context.features.get("bond_price")
-        if not isinstance(mark, (int, float)) or isinstance(mark, bool) or mark <= 0:
+        if side is OrderSide.BUY and (
+            not isinstance(mark, (int, float)) or isinstance(mark, bool)
+            or not math.isfinite(float(mark)) or mark <= 0
+        ):
             return EngineResult(decision, None, None, ())
-        # Reserve against the signal-time mark only; never size an order using
-        # prices from future Bars that have not happened at signal time.
+        # Buy reservation uses the signal-time mark. A sell exit does not require
+        # a trusted signal-time mark; its executable price comes from the next Bar.
         slip = slippage_bps / 10000.0
         reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
         buy_binding = decision.strategy_bindings.get("buy", {})

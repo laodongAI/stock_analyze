@@ -436,3 +436,41 @@ def test_actionable_signal_requires_stable_bar_index_for_persistent_state(tmp_pa
     result = StrategyRuntime(strategies, suites).evaluate(context)
     assert result.signal is SignalType.BLOCKED
     assert result.reason_code == "BUY_BAR_STATE_UNAVAILABLE"
+
+
+def test_paper_engine_can_exit_position_without_trusted_account_snapshot_or_signal_mark(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    accounts = SQLitePaperAccountRepository(str(tmp_path / "paper-exit.db"))
+    account = accounts.create_account("paper exit", 10000)
+    signal_time = datetime(2026, 3, 4, 9, 55, tzinfo=timezone.utc)
+    buy = accounts.submit_order(
+        account_id=account["account_id"], run_id="seed-run", snapshot_id="seed-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="seed-buy", signal_timestamp=signal_time,
+        strategy_version="seed-buy@v1",
+    )
+    accounts.record_fill(
+        order_id=buy["order_id"], timestamp=signal_time + timedelta(minutes=1),
+        quantity=10, price=100, fee=0, idempotency_key="seed-fill",
+    )
+    context = _context(snapshot, macd_hist=-0.2, position=10)
+    features = dict(context.features)
+    features.pop("bond_price", None)
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "features": features, "account_id": None, "account_state_snapshot": None,
+    })
+    engine = UnifiedExecutionEngine(StrategyRuntime(strategies, suites), NextBarExecutionModel(), accounts)
+    next_time = context.bar_timestamp + timedelta(minutes=5)
+    outcome = engine.process_bar(
+        context, account_id=account["account_id"],
+        future_bars=[ExecutionBar(
+            next_time, 100, 101, 99, 100, 1000, volume_trusted=True,
+            status_trusted=True, limits_trusted=True, limit_up=120, limit_down=80,
+        )],
+        participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert outcome.decision.signal is SignalType.SELL
+    assert outcome.order is not None and outcome.order["status"] == "filled"
+    assert len(outcome.fills) == 1
+    assert accounts.get_account(account["account_id"])["positions"] == []
