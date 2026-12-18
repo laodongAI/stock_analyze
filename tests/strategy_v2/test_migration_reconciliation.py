@@ -78,6 +78,10 @@ def test_read_only_reconciliation_proves_exact_source_mapping_when_complete(tmp_
     assert report["acceptance"]["source_to_target_mapping_proven"] is True
     assert report["source_history_counts"]["fusion_strategy_version"] == 2
     assert report["source_reference_audit"]["duplicate_source_references"] == []
+    static_inventory = report["static_legacy_strategy_inventory"]
+    assert static_inventory["available"] is True
+    assert static_inventory["strategy_set_presets"]
+    assert static_inventory["strategy_lab"]
 
 
 def test_read_only_reconciliation_detects_duplicate_source_imports(tmp_path):
