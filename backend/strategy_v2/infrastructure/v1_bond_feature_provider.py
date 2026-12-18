@@ -110,7 +110,9 @@ class V1BondFeatureProvider:
             all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
                 effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
                 FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
-                AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%'
+                AND (LOWER(TRIM(event_type)) IN
+                     ('call','redemption','forced_redemption','redeem','put','resale','sellback')
+                     OR event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%'
                      OR event_type LIKE '%回售%' OR LOWER(event_type) LIKE '%resale%' OR LOWER(event_type) LIKE '%sellback%')
                 ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                 (str(code), as_of_local.date().isoformat())).fetchall()
@@ -159,11 +161,15 @@ class V1BondFeatureProvider:
             feature_validity["days_to_maturity_calendar"] = False
 
         redeem_rows = [row for row in event_rows
-                       if "赎" in str(row["event_type"] or "")
+                       if str(row["event_type"] or "").strip().casefold()
+                       in {"call", "redemption", "forced_redemption", "redeem"}
+                       or "赎" in str(row["event_type"] or "")
                        or "redem" in str(row["event_type"] or "").casefold()
                        or "redeem" in str(row["event_type"] or "").casefold()]
         resale_rows = [row for row in event_rows
-                       if "回售" in str(row["event_type"] or "")
+                       if str(row["event_type"] or "").strip().casefold()
+                       in {"put", "resale", "sellback"}
+                       or "回售" in str(row["event_type"] or "")
                        or "resale" in str(row["event_type"] or "").casefold()
                        or "sellback" in str(row["event_type"] or "").casefold()]
         latest_event = redeem_rows[0] if redeem_rows else None

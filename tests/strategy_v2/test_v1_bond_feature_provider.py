@@ -340,3 +340,53 @@ def test_provider_requires_calendar_version_before_emitting_trading_day_count(tm
     )
     assert versioned["redeem_days_to_last_trade_trading"] == 2
     assert versioned["__meta__"]["trading_calendar_version"] == "cn-exchange-2026.12"
+
+
+def test_provider_recognizes_canonical_call_and_put_event_types(tmp_path):
+    path = tmp_path / "canonical-event-types.db"
+    _database(path, include_event=False)
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO bond_profile_event_history VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (1, "123001", "call", "announced", "2026-03-30", "2026-04-02",
+                 "2026-04-03", "2026-04-10", "2026-04-01T09:31:00+08:00",
+                 "exchange", "{}"),
+                (2, "123001", "put", "sellback_active", "2026-03-31", "2026-04-01",
+                 "2026-04-05", None, "2026-04-01T09:32:00+08:00",
+                 "exchange", "{}"),
+            ],
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["is_redeem_risk"] is True
+    assert features["redeem_event_stage"] == "announced"
+    assert features["is_resale_active"] is True
+    assert features["resale_event_stage"] == "active"
+
+
+def test_provider_uses_latest_observed_event_revision_not_older_status(tmp_path):
+    path = tmp_path / "event-revisions.db"
+    _database(path, include_event=False)
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO bond_profile_event_history VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (1, "123001", "call", "announced", "2026-03-30", "2026-04-02",
+                 "2026-04-03", "2026-04-10", "2026-04-01T09:31:00+08:00",
+                 "exchange", "{}"),
+                (2, "123001", "call", "cancelled", "2026-03-30", None,
+                 None, None, "2026-04-01T09:50:00+08:00",
+                 "exchange", "{}"),
+            ],
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["is_redeem_risk"] is False
+    assert features["redeem_event_stage"] == "cancelled"

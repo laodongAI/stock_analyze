@@ -208,3 +208,29 @@ FeatureSpec 已声明输入资产范围、输入字段、请求周期、公式�
 本阶段已完成：强赎自然日倒计时、交易日倒计时安全注入契约、事件阶段，以及双低值 FeatureSpec/Provider 实现。新增测试代码但未运行。仍未读取用户本机数据库；未运行 pytest、前端构建、Actions、Runner 或 Windows 回归；未验证事件历史覆盖率、真实交易日历注入、premium 历史分布或双低异常值率。代码已提交不代表测试通过。
 
 下一步：扩展回售事件和转股价值的历史特征契约；随后实现 AccountStateSnapshot 与跨 Bar 连续确认/cooldown 状态机；最后完成特征质量、Golden Vector 和历史回放验证后再逐类开放策略构建器。
+
+
+## 6. 历史覆盖率核验入口（只读）
+
+源码口径已进一步核实：
+
+- premium 直接映射 EastMoney 比价字段 f237；fallback 计算为 (bond_price / convert_value - 1) * 100。因此统一单位为 percentage_point，不能把 5.0 当作 0.05。
+- convert_value 的 fallback 公式为 100 / convert_price * stock_price，单位 CNY_per_100_face。
+- bond_profile_event_history 的写入契约允许 call、redemption、put、resale 四种规范类型。V1 Provider 此前漏选 call 与 put，现已补充规范类型匹配。
+- bond_profile_event_history 不包含稳定的发行人事件 ID；相同 code/type 的多行只能作为多版本/多事件候选，不能直接断言是同一公告修订。
+
+新增只读覆盖率审计：
+
+```powershell
+python scripts/audit_bond_feature_coverage.py --database data_cache/store.db --start 2026-01-01 --end 2026-12-18
+```
+
+也可用多个 --code 123001 --code 123002 限定标的。报告包括：
+
+- market_tick 总行数、标的数、premium/convert_value/bid/ask 非空率；
+- premium 与 (price / convert_value - 1) * 100 的样本一致率，用于诊断 percentage-point/fraction 单位；
+- premium 分布、convert_value 非正值、交叉盘口数量；
+- 事件类型/状态、日期字段覆盖、观察时间范围和 code/type 多行候选；
+- 历史债券档案 expire_date 样本覆盖率。
+
+**没有在当前环境读取或运行用户本机 store.db，因此真实覆盖率仍未知。** 只有执行上述只读报告并审阅源数据样本后，才能确认历史事件覆盖、溢价异常值和转股价值覆盖率；报告通过前不开放相关策略节点。
