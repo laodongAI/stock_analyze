@@ -125,3 +125,23 @@ def test_market_data_sync_service_persists_provider_metadata_from_fetched_frame(
     )
 
     assert repository.merged[0][3] == metadata
+
+
+def test_market_data_sync_service_cools_down_empty_provider_windows():
+    repository = FakeMinuteRepository(trading=True)
+    service = _service(repository, "2026-12-14 10:00:00")
+    calls = []
+
+    def empty_window(beg, end):
+        calls.append((beg, end))
+        return pd.DataFrame(
+            columns=["datetime", "open", "high", "low", "close", "volume"]
+        )
+
+    first = service.accumulate_minute("bond", "123001", "5", empty_window)
+    second = service.accumulate_minute("bond", "123001", "5", empty_window)
+
+    assert first.empty and second.empty
+    assert calls == [("20261214", "20261214")]
+    assert repository.merged == []
+    assert service.gap_cooldown[("bond", "123001", "5")] == 100.0
