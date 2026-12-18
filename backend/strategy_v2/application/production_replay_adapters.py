@@ -544,6 +544,19 @@ class LegacyV1StrategySetReplayAdapter:
             (item for item in summary.get("sets", []) if item.get("strategy_id") == strategy_id),
             {},
         )
+        selection_events = []
+        for kind, record in matching:
+            if kind != "event" or record.get("event_type") != "pool":
+                continue
+            detail = record.get("detail") if isinstance(record.get("detail"), Mapping) else {}
+            selection_events.append({
+                "bar_timestamp": _aware_timestamp(
+                    record.get("occurred_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
+                ),
+                "snapshot_id": replay_input.get("market_snapshot_id"),
+                "candidate_count": detail.get("candidates"),
+                "selected_codes": list(detail.get("codes") or []),
+            })
         review = (
             dict(self._review_builder({
                 "trades": strategy_summary.get("trades", []),
@@ -561,6 +574,7 @@ class LegacyV1StrategySetReplayAdapter:
             "input_fingerprint": expected_fingerprint,
             "order_events": order_events,
             "fills": fills,
+            "selection_events": selection_events,
             "economic_ledger": economic_ledger,
             "review": review,
             "engine_result": strategy_summary,
@@ -772,6 +786,22 @@ class V2BacktestReplayAdapter:
                     "cancel_reason": payload.get("reason", "") if status == "cancelled" else "",
                 })
                 sequence += 1
+        selection_events = []
+        for decision in report.get("decisions", []):
+            evidence = decision.get("evidence") if isinstance(decision, Mapping) else None
+            native = evidence.get("native_decision") if isinstance(evidence, Mapping) else None
+            selection = native.get("selection") if isinstance(native, Mapping) else None
+            if not isinstance(selection, Mapping):
+                continue
+            selection_events.append({
+                "bar_timestamp": decision.get("bar_timestamp"),
+                "snapshot_id": selection.get("snapshot_id"),
+                "candidate_count": selection.get("candidate_count"),
+                "selected_codes": [
+                    str(item.get("symbol")) for item in selection.get("selected", [])
+                    if isinstance(item, Mapping)
+                ],
+            })
         fills = [{
             "event_key": canonical_order_keys[str(item["order_id"])], "order_id": str(item["order_id"]),
             "fill_id": item.get("fill_id"), "bar_timestamp": item.get("timestamp"),
@@ -825,6 +855,7 @@ class V2BacktestReplayAdapter:
             "input_fingerprint": expected_fingerprint,
             "order_events": order_events,
             "fills": fills,
+            "selection_events": selection_events,
             "economic_ledger": economic_ledger,
             "review": review,
             "engine_result": {
