@@ -13,7 +13,9 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from stock_analysis import store, strategy_lab, strategy_set_store
+from stock_analysis import strategy_lab
+from backend.strategy_v2.infrastructure.v1_source_database import open_v1_source_readonly
+from infrastructure.persistence.repositories import v1_strategy_set_store
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 from stock_analysis.paper_strategy_presets import PRESETS as PAPER_PRESETS
 from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
@@ -450,10 +452,22 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
 def audit_v1_strategy_inventory(*, limit: int = 20000,
                                target_database_path: str | None = None) -> dict[str, Any]:
     """Return exhaustive source records and a separate V2 destination inventory."""
-    conn = store.connect()
+    conn = open_v1_source_readonly()
     tables = _table_names(conn)
 
-    set_versions = strategy_set_store.list_versions()
+    # Do not call the legacy repository facade here: its normal connection
+    # bootstraps DDL and additive migrations. Inventory the existing table only.
+    if "rs_strategy_version" in tables:
+        rows = conn.execute(
+            v1_strategy_set_store._SELECT_VERSION + " ORDER BY strategy_id,version"
+        ).fetchall()
+        set_versions = [
+            item for item in (
+                v1_strategy_set_store._row_to_version(row) for row in rows
+            ) if item
+        ]
+    else:
+        set_versions = []
     set_inventory = []
     for row in set_versions:
         definition = row.get("definition") or {}
@@ -490,6 +504,8 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
             "strategy_combo_selection_change",
         )
     }
+
+    conn.close()
 
     from stock_analysis import strategy_repository as v2_repository
     target_versions = v2_repository.list_all_versions(limit=limit)
