@@ -312,10 +312,16 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     if fingerprint["bar_sequence_hash"].lower() != actual_bar_hash:
         raise ValueError("bar_sequence_hash does not match the ordered replay bar timestamps")
 
+    price_tolerance = case.get("price_tolerance", 1e-6)
+    fee_tolerance = case.get("fee_tolerance", 0.01)
+    for name, value in (("price_tolerance", price_tolerance), ("fee_tolerance", fee_tolerance)):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(float(value)) or value < 0):
+            raise ValueError(f"{name} must be a finite non-negative number")
     fills = _compare_fills(
         case.get("v1_fills") or [], case.get("v2_fills") or [],
-        price_tolerance=float(case.get("price_tolerance", 1e-6)),
-        fee_tolerance=float(case.get("fee_tolerance", 0.01)),
+        price_tolerance=float(price_tolerance),
+        fee_tolerance=float(fee_tolerance),
     )
     orders = _compare_order_lifecycle(
         case.get("v1_order_events") or [], case.get("v2_order_events") or [],
