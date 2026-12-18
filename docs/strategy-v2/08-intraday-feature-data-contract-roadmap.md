@@ -316,3 +316,16 @@ NodeSpec 至少包括：
 ### Golden Vector
 - Fixture 17 项预期值已用独立公式复算，全部匹配；MA10/MA20 差异仅约 1.4e-14 浮点舍入。
 - 独立复算不是 pytest 真实执行。Golden Vector 仍为 pending，直到新增定向测试在有日志的 CI 或本机真实运行通过。
+
+
+## 15. Cross-asset alignment implementation (2026-12-18)
+
+- Added `backend/strategy_v2/application/cross_asset_alignment.py`.
+- The service aligns source-backed bond/stock/index/sector snapshots for one timeframe and decision `as_of`.
+- Default policy requires exact bar-end timestamps, completed bars, same decision `as_of`, same price basis, same exchange session date, and bounded maximum age.
+- Explicit tolerance mode is available only when configured; it reports `within_tolerance` and the measured skew. No forward-fill, interpolation or nearest-bar substitution is performed.
+- Per-feature provenance timestamps are independently checked for timezone awareness, future leakage and staleness.
+- Alignment output contains member snapshots, per-asset bar timestamps, measured skew and a deterministic SHA-256 alignment ID.
+- `NativeMarketFeatureProvider.build_aligned()` now provides the integrated read-only provider entry point for one timeframe across required assets.
+- Tests cover exact alignment, explicit skew tolerance, stale/forming/future bars, missing assets, as-of mismatch, price-basis mismatch, duplicate members and deterministic fingerprints.
+- This is code implementation plus test authoring; actual pytest execution remains blocked by hosted Runner failures and has not been claimed.

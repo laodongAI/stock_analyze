@@ -7,6 +7,9 @@ import json
 from zoneinfo import ZoneInfo
 from typing import Mapping, Sequence
 
+from backend.strategy_v2.application.cross_asset_alignment import (
+    AlignedAssetSet, CrossAssetAlignmentPolicy, align_cross_asset_snapshots,
+)
 from backend.strategy_v2.application.multi_timeframe_features import (
     FeatureSnapshot,
     SUPPORTED_TIMEFRAMES,
@@ -155,3 +158,27 @@ class NativeMarketFeatureProvider:
                     feature_warmup_complete=warmup,
                 ))
         return tuple(snapshots)
+
+
+    def build_aligned(
+        self,
+        *,
+        symbols: Mapping[str, str],
+        as_of: datetime,
+        timeframe: str = "5m",
+        policy: CrossAssetAlignmentPolicy | None = None,
+        anchor_asset: str = "bond",
+    ) -> AlignedAssetSet:
+        """Build and strictly align one completed timeframe across required assets."""
+        if timeframe not in self.max_age:
+            raise ValueError(f"native_feature_timeframe_not_configured:{timeframe}")
+        snapshots = self.build(symbols=symbols, as_of=as_of, timeframes=(timeframe,))
+        effective_policy = policy or CrossAssetAlignmentPolicy(
+            timeframe=timeframe, max_age=self.max_age[timeframe],
+        )
+        if effective_policy.timeframe != timeframe:
+            raise ValueError("native_feature_alignment_timeframe_mismatch")
+        return align_cross_asset_snapshots(
+            snapshots, required_assets=symbols, as_of=as_of,
+            policy=effective_policy, anchor_asset=anchor_asset,
+        )

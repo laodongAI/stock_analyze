@@ -90,3 +90,32 @@ def test_provider_rejects_missing_symbol_and_invalid_timeframe():
         assert False, "expected unsupported timeframe failure"
     except ValueError as exc:
         assert "timeframes_invalid" in str(exc)
+
+
+
+def test_provider_builds_strict_cross_asset_alignment_for_one_timeframe():
+    provider = NativeMarketFeatureProvider(FakeMarketData())
+    aligned = provider.build_aligned(
+        symbols={"bond": "123001", "stock": "300001", "index": "399006"},
+        as_of=AS_OF, timeframe="5m",
+    )
+    assert aligned.alignment_status == "exact"
+    assert set(aligned.members) == {"bond", "stock", "index"}
+    assert aligned.anchor_symbol == "123001"
+    assert aligned.alignment_id
+
+
+def test_provider_alignment_blocks_stale_cross_asset_snapshots():
+    provider = NativeMarketFeatureProvider(
+        FakeMarketData(delay_minutes=2),
+        max_age={"5m": timedelta(minutes=1), "15m": timedelta(minutes=20),
+                 "30m": timedelta(minutes=40), "1d": timedelta(days=4)},
+    )
+    try:
+        provider.build_aligned(
+            symbols={"bond": "123001", "stock": "300001"},
+            as_of=AS_OF, timeframe="5m",
+        )
+        assert False, "expected stale cross-asset snapshot to be blocked"
+    except ValueError as exc:
+        assert "cross_asset_bar_stale" in str(exc)
