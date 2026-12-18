@@ -23,6 +23,10 @@ def _inputs():
         "review_settings": {"mfe_mae": True},
         "binding": {"snapshot_id": "approved-suite-snapshot"},
         "market_snapshot_id": "market-snapshot-1",
+        "bar_components": [
+            {"selection": {"suite_snapshot_id": "approved-suite-snapshot", "bar": i}}
+            for i in range(2)
+        ],
         "replay_scope": {
             "code": "123001", "timeframe": "5m",
             "start": start.isoformat(),
@@ -86,6 +90,7 @@ def test_same_input_replay_runs_both_engines_with_identical_frozen_input(monkeyp
             key: inputs[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
                 "trade_inputs", "event_inputs", "review_settings", "binding",
+                "bar_components", "replay_scope",
             )
         })["bar_sequence_hash"]
     )
