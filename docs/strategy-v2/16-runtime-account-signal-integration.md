@@ -39,7 +39,7 @@ BacktestRunner 每个已完成 Bar：
 
 StrategyRuntime 默认将 SQLiteBarSignalStateRepository 指向策略仓储使用的 V2 数据库。每个信号状态按：
 
-strategy asset_id + 精确 version + symbol + timeframe + signal kind
+execution_mode + account_id + run_id + strategy asset_id + 精确 version + symbol + timeframe + signal kind
 
 隔离。策略版本 metadata 可声明：
 
@@ -52,7 +52,7 @@ strategy asset_id + 精确 version + symbol + timeframe + signal kind
 }
 ```
 
-未声明时默认 confirm_bars=1、cooldown_bars=0，保持单 Bar 信号语义。运行时按已完成 Bar 的稳定 bar_index 推进状态；FALSE/UNKNOWN 打断连续确认，缺失序号重置连续计数，重复/乱序 Bar 不推进。状态通过 SQLite BEGIN IMMEDIATE + expected_revision CAS 持久化；并发 revision 冲突时阻断新增仓位。
+未声明时默认 confirm_bars=1、cooldown_bars=0，保持单 Bar 信号语义。运行时按已完成 Bar 的稳定 bar_index 推进状态；FALSE/UNKNOWN 打断连续确认，缺失序号重置连续计数，重复/乱序 Bar 不推进。状态写入新表 strategy_bar_signal_state_v2，通过 SQLite BEGIN IMMEDIATE + expected_revision CAS 持久化；旧无运行作用域表保留但不参与新状态读取。并发 revision 冲突时阻断新增仓位。
 
 表达式策略每个 Bar 都推进 buy/sell 三值状态。原生策略根据统一原生决策 action 推进对应状态；HOLD/其他动作重置候选确认。紧急止损退出绕过 cooldown/确认门槛。
 

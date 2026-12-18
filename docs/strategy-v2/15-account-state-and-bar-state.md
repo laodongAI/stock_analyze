@@ -26,7 +26,7 @@
 
 新增 domain/bar_signal_state.py：
 
-- 状态身份由 strategy_id + strategy_version + symbol + timeframe + signal_key 隔离；
+- 状态身份由 execution_mode + account_id + run_id 构成 scope_id，再与 strategy_id + strategy_version + symbol + timeframe + signal_key 隔离；
 - 只处理已完成 Bar，调用方提供稳定递增 bar_index；
 - TRUE 连续达到 confirm_bars 才触发；
 - FALSE 或 UNKNOWN 会打断连续确认；
@@ -41,7 +41,7 @@
 
 新增 infrastructure/bar_signal_state_repository.py，写入 V2 strategy_v2.db 的 strategy_bar_signal_state：
 
-- 主键隔离策略精确版本、标的、周期和信号；
+- 新表 strategy_bar_signal_state_v2 的主键隔离 scope_id、策略精确版本、标的、周期和信号；旧 strategy_bar_signal_state 表保留，不删除、不混入新运行作用域；
 - JSON 状态保留连续计数、cooldown、最后 Bar 时间戳/index 和上次三值结果；
 - save 使用 BEGIN IMMEDIATE + expected_revision CAS，防止多 worker 并发覆盖；
 - 不写 V1 store.db，不与 paper account ledger 合表。
