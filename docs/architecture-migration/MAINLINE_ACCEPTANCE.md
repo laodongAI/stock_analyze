@@ -487,3 +487,20 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Still not complete: a default production feature/context builder that can reconstruct both engines' native inputs from the two live SQLite databases has not been wired. The two engines are now adapted, but the end-to-end run must be invoked with the same validated market/feature input builders. No local Windows DB or execution environment is available in this session.
 - Manual Paper lifecycle rows written after the new schema are append-only. Legacy manual orders without event history remain explicitly unproven; no fabricated history is generated.
 - Runner allocation remains blocked. A retry of the minimal probe again completed with empty step lists on both Ubuntu and Windows; no pytest/build steps ran. All newly added tests remain authored but unexecuted.
+
+
+## 2026-12-18 — Replay lifecycle hardening and production wiring
+
+- Added `create_production_same_input_replay_service()`, which wires:
+  - the real V1 strategy-set `replay()` through `LegacyV1StrategySetReplayAdapter`;
+  - the real V2 `BacktestRunner.run()` through `V2BacktestReplayAdapter`;
+  - optional persisted Fusion Paper/manual-paper evidence capture.
+- Both engine adapters independently attest to the same canonical fingerprint. The fingerprint now includes the immutable suite binding, every Bar's shared five-domain decision inputs, and the exact replay scope (instrument, timeframe, time window and strategy/run identity), in addition to market, strategy, execution, trade, event and review inputs.
+- The V1 adapter captures order snapshots in sink order and associates later order-state snapshots with the fill Bar that preceded them. The V2 adapter reconstructs order lifecycle from immutable account events and orders events by their Bar timestamps rather than SQLite wall-clock insertion times. Terminal cancel/expiry events now persist the last processed Bar timestamp.
+- A shared `review_builder` contract is required to produce comparable V1/V2 ReviewReport payloads. If no builder is supplied, adapters return `review=None`; the full comparator must report review evidence as not proven rather than silently comparing incompatible summary shapes. The builder must preserve V1 weighted-average accounting and V2 FIFO lot semantics while comparing economic outcomes.
+- Historical capture now excludes fills and lifecycle events after the requested replay end. Fill totals are reconciled to the latest persisted lifecycle event within the replay window, not to the current order row's cumulative fill count. Current order/account/position rows are explicitly labelled as current-state snapshots, not point-in-time history.
+- Manual Paper's new append-only order event table records creation, partial/full fills, cancellation and expiry transactionally; lifecycle validation checks requested/filled/remaining quantities, monotonic progression and fill-total reconciliation. Legacy rows without event history remain not proven.
+- Lifecycle timestamps are compared as timezone-aware instants, including when V1 Asia/Shanghai wall-time records and V2 offset-aware timestamps coexist.
+- Added 21 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture and fail-closed evidence gaps. They are authored but unexecuted.
+- Runner recovery has not been observed: the minimal Ubuntu/Windows probe retry again completed with empty step lists. No Python test, frontend build or Windows startup step has run. Do not infer a pass/fail result for application code from these pre-run failures.
+- Remaining work before same-data acceptance: implement and validate the production V1/V2 feature/context builders against the two real SQLite databases, supply the shared complete ReviewReport builder, then run targeted tests and the full backend/frontend/Windows suite when a real runner is allocated. Keep the two SQLite databases separate and retain legacy directories.
