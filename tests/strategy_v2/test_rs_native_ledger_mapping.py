@@ -56,8 +56,8 @@ def test_rs_native_mapping_plan_reports_real_schema_gaps_without_writing(tmp_pat
     assert result["writes_performed"] is False
     assert result["native_mapping_ready"] is False
     fill = next(item for item in result["mappings"] if item["source_table"] == "rs_fill")
-    assert fill["status"] == "blocked_schema_mismatch"
-    assert "order_id" in fill["missing_source_columns"]
+    assert fill["status"] == "blocked_fill_order_link_unproven"
+    assert result["fill_order_link_coverage"]["missing_order_reference"] == 1
     assert result["fifo_lot_storage"]["status"] == "not_available"
     assert source.read_bytes() == before_source
     assert target.read_bytes() == before_target
