@@ -24,6 +24,7 @@ def _inputs():
         "bars": [
             {"timestamp": start.isoformat()},
             {"timestamp": (start + timedelta(minutes=5)).isoformat()},
+            {"timestamp": (start + timedelta(minutes=10)).isoformat()},
         ],
         "execution_parameters": {
             "fee_rate": 0.0005, "slippage_bps": 5, "participation_rate": 0.05,
@@ -82,6 +83,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
         assert kwargs["decision_timestamps"] == [
             datetime(2026, 12, 15, 10, 0),
             datetime(2026, 12, 15, 10, 5),
+            datetime(2026, 12, 15, 10, 10),
         ]
         sink("order", {
             "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
