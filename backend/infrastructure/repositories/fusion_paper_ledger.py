@@ -1070,6 +1070,11 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         return {"order_id": order_id, "status": status,
                 "requested_quantity": int(requested_quantity),
                 "filled_quantity": int(filled_quantity), "idempotent_reuse": True}
+    except Exception:
+        # The order row and its lifecycle event are one logical write. Do not
+        # leave a failed event append inside the thread-local V1 transaction.
+        conn.rollback()
+        raise
     return {"order_id": order_id, "status": "pending",
             "requested_quantity": quantity, "filled_quantity": 0,
             "idempotent_reuse": not created}
