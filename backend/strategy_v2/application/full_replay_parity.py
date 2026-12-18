@@ -26,6 +26,7 @@ _REQUIRED_FINGERPRINTS = (
     "event_input_hash",
     "review_settings_hash",
     "suite_binding_hash",
+    "bar_component_input_hash",
 )
 _ECONOMIC_LEDGER_FIELDS = (
     "cash",
