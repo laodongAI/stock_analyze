@@ -1,6 +1,7 @@
 """Read-only reconciliation audit for the separate V1 and V2 SQLite databases."""
 from __future__ import annotations
 
+import ast
 import json
 import sqlite3
 from contextlib import closing
@@ -184,6 +185,45 @@ def _target_source_references(connection: sqlite3.Connection, tables: list[str])
     }
 
 
+def _static_legacy_strategy_inventory() -> dict[str, Any]:
+    repository_root = Path(__file__).resolve().parents[3]
+    presets_path = repository_root / "backend" / "stock_analysis" / "strategy_set_presets.py"
+    lab_path = repository_root / "backend" / "stock_analysis" / "strategy_lab.py"
+    inventory: dict[str, Any] = {"strategy_set_presets": [], "strategy_lab": []}
+    try:
+        presets_tree = ast.parse(presets_path.read_text(encoding="utf-8"))
+        for node in ast.walk(presets_tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(target, ast.Name) and target.id == "PRESETS" for target in targets):
+                    value = node.value
+                    if isinstance(value, (ast.Tuple, ast.List)):
+                        for item in value.elts:
+                            if (isinstance(item, ast.Call) and item.args
+                                    and isinstance(item.args[0], ast.Constant)
+                                    and isinstance(item.args[0].value, str)):
+                                inventory["strategy_set_presets"].append(item.args[0].value)
+        lab_tree = ast.parse(lab_path.read_text(encoding="utf-8"))
+        for node in ast.walk(lab_tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(target, ast.Name) and target.id == "STRATEGIES" for target in targets):
+                    if isinstance(node.value, ast.Dict):
+                        inventory["strategy_lab"] = [
+                            key.value for key in node.value.keys
+                            if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                        ]
+        inventory["available"] = True
+    except (OSError, SyntaxError, UnicodeError):
+        inventory["available"] = False
+    inventory["strategy_set_presets"] = sorted(set(inventory["strategy_set_presets"]))
+    inventory["strategy_lab"] = sorted(set(inventory["strategy_lab"]))
+    inventory["total_static_source_ids"] = (
+        len(inventory["strategy_set_presets"]) + len(inventory["strategy_lab"])
+    )
+    return inventory
+
+
 def audit_strategy_migration_databases(
     v1_database: str | Path,
     v2_database: str | Path,
@@ -217,6 +257,12 @@ def audit_strategy_migration_databases(
             (item["source_id"], item["source_version"])
             for item in source_refs["references"]
         }
+        static_inventory = _static_legacy_strategy_inventory()
+        target_source_ids = {item["source_id"] for item in source_refs["references"]}
+        static_source_ids = set(static_inventory["strategy_set_presets"]) | set(static_inventory["strategy_lab"])
+        static_unmapped_ids = (
+            sorted(static_source_ids - target_source_ids) if static_inventory["available"] else None
+        )
         unmapped_source_keys = (
             sorted(source_keys - target_ref_keys, key=lambda item: (item[0], item[1] or ""))
             if source_keys is not None else None
@@ -248,6 +294,10 @@ def audit_strategy_migration_databases(
             "source_history_counts": source_counts,
             "target_history_counts": target_counts,
             "migration_ledger_counts": migration_counts,
+            "static_legacy_strategy_inventory": {
+                **static_inventory,
+                "unmapped_source_ids": static_unmapped_ids,
+            },
             "source_reference_audit": {
                 **source_refs,
                 "source_key_columns": source_key_columns,
@@ -267,6 +317,9 @@ def audit_strategy_migration_databases(
                 "migration_ledger_present": has_migration_ledger,
                 "source_version_rows_identified": source_version_count is not None,
                 "source_to_target_mapping_proven": source_to_target_mapping_proven,
+                "static_source_ids_mapped": (
+                    static_inventory["available"] and not static_unmapped_ids
+                ),
                 "duplicate_source_references_absent": not source_refs["duplicate_source_references"],
                 "historical_references_proven": False,
             },
@@ -274,7 +327,7 @@ def audit_strategy_migration_databases(
                 "This audit is read-only and never merges the V1 and V2 databases.",
                 "Source/target row-count equality is not proof of semantic migration.",
                 "Historical combo, snapshot, order, fill and review linkage requires explicit source IDs and a complete migration ledger.",
-                "Static PRESETS and strategy_lab definitions are code assets and are not counted as database rows.",
+                "Static PRESETS and strategy_lab definitions are inventoried from source code; they are not counted as database rows.",
                 "Current order/account/position rows do not reconstruct historical point-in-time state without append-only events.",
             ],
         }
