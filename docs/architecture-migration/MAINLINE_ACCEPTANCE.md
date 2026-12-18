@@ -202,3 +202,25 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   legacy peer-root imports, in addition to `backend.strategy_v2.*`. The
   regression fixture covers both `stock_analysis.*` and
   `strategy_v2.*` imports. These new audit tests also await an actual runner.
+
+
+## 9. Historical strategy-reference fail-closed audit (2026-12-18)
+
+- Historical migration now reports malformed top-level strategy versions and
+  malformed nested JSON strategy references (including missing, non-integral,
+  zero or negative versions) separately from genuinely unbound archive rows.
+  Such rows remain preserved in the immutable raw archive, but they prevent
+  `all_historical_links_resolved` from becoming true.
+- The batch reconciliation additionally requires the number of history
+  manifest records and emitted history result records to equal the source
+  table row-count total. This closes a false-green path where an incomplete
+  extraction could otherwise be counted as fully accounted.
+- Regression coverage was added for malformed top-level versions, malformed
+  iteration versions, nested JSON references without versions, and the
+  reconciliation fail-closed behavior. These tests have not yet executed on a
+  real runner.
+- Latest workflows for commit `f81a3dfb89b20ce0f23d2548806fd7acc3948ed6`
+  (`50195307315` CI and `50195307425` Windows compatibility) again ended
+  before any step ran: all jobs reported `runner_id=0`, empty runner names
+  and `steps=[]`. This remains an Actions runner allocation/configuration
+  blocker, not a passing or failing code-test result.
