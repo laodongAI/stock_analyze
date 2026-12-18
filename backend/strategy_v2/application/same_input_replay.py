@@ -481,19 +481,22 @@ class SameInputReplayService:
                 raise ValueError(f"{label} runner did not attest to the exact shared input fingerprint")
         captured_evidence: dict[str, Any] = {}
         if self._evidence_collector is not None:
-            start, end = frozen.get("start"), frozen.get("end")
+            scope = frozen["replay_scope"]
+            start_value, end_value = scope.get("start"), scope.get("end")
+            start = datetime.fromisoformat(start_value.replace("Z", "+00:00")) if isinstance(start_value, str) else start_value
+            end = datetime.fromisoformat(end_value.replace("Z", "+00:00")) if isinstance(end_value, str) else end_value
             if not isinstance(start, datetime) or not isinstance(end, datetime):
-                raise ValueError("persisted Fusion Paper capture requires timezone-aware start/end datetimes")
-            if start.tzinfo is None or end.tzinfo is None:
-                raise ValueError("persisted Fusion Paper capture requires timezone-aware start/end datetimes")
+                raise ValueError("persisted Fusion Paper capture requires replay_scope start/end datetimes")
+            if start.tzinfo is None or end.tzinfo is None or start >= end:
+                raise ValueError("persisted Fusion Paper capture requires a valid timezone-aware replay window")
             captured_evidence["fusion_paper"] = self._evidence_collector.collect(
                 start=start, end=end,
-                strategy_id=frozen.get("strategy_id"),
-                strategy_version=frozen.get("strategy_version"),
+                strategy_id=scope.get("strategy_id"),
+                strategy_version=scope.get("strategy_version"),
             )
-            if frozen.get("account_id") is not None:
+            if scope.get("account_id") is not None:
                 captured_evidence["manual_paper"] = self._evidence_collector.collect_manual(
-                    start=start, end=end, account_id=str(frozen["account_id"]),
+                    start=start, end=end, account_id=str(scope["account_id"]),
                 )
             # Persisted V1 evidence is the fallback only when the V1 runner does
             # not provide its own immutable execution stream.
