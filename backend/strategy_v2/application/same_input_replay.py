@@ -446,7 +446,7 @@ class SameInputReplayService:
         required = (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
-            "market_snapshot_id",
+            "market_snapshot_id", "bar_components",
         )
         missing = [key for key in required if key not in replay_input]
         if missing:
@@ -454,7 +454,7 @@ class SameInputReplayService:
         fingerprint = build_replay_fingerprint(**{
             key: replay_input[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-                "trade_inputs", "event_inputs", "review_settings",
+                "trade_inputs", "event_inputs", "review_settings", "binding", "bar_components",
             )
         })
         frozen = deepcopy(dict(replay_input))
