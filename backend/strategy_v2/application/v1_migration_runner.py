@@ -207,9 +207,33 @@ def run_v1_migration_batch(
             history_manifest_count += 1
     history_missing = len(history_missing_records)
     history_link_reconciliation = _reconcile_historical_links(history)
+    target_history = after["v2_target_inventory"]["native_strategy_v2"]
+    target_history_integrity = {
+        "record_count": int(target_history.get("history_record_count", 0)),
+        "link_count": int(target_history.get("history_link_count", 0)),
+        "edge_count": int(target_history.get("history_edge_count", 0)),
+        "digest_mismatch_count": int(
+            target_history.get("history_record_digest_mismatch_count", 0)
+        ),
+        "orphan_link_count": int(target_history.get("orphan_history_link_count", 0)),
+        "orphan_edge_count": int(target_history.get("orphan_history_edge_count", 0)),
+        "invalid_json_field_count": int(
+            target_history.get("invalid_history_json_field_count", 0)
+        ),
+    }
+    history_archive_verified = (
+        target_history_integrity["record_count"] == history_expected
+        and target_history_integrity["digest_mismatch_count"] == 0
+        and target_history_integrity["orphan_link_count"] == 0
+        and target_history_integrity["orphan_edge_count"] == 0
+        and target_history_integrity["invalid_json_field_count"] == 0
+    )
     all_historical_links_resolved = (
         history_link_reconciliation["all_explicit_references_linked"]
         and history_link_reconciliation["all_historical_relationships_resolved"]
+        and int(target_history.get("unresolved_history_link_count", 0)) == 0
+        and target_history_integrity["orphan_link_count"] == 0
+        and target_history_integrity["orphan_edge_count"] == 0
     )
     excluded = sum(
         item["status"].startswith("excluded_") for item in manifest_statuses
@@ -253,7 +277,10 @@ def run_v1_migration_batch(
             "history_count_reconciled": (
                 history_manifest_count == history_expected
                 and len(history["results"]) == history_expected
+                and target_history_integrity["record_count"] == history_expected
             ),
+            "history_archive_integrity": target_history_integrity,
+            "history_archive_verified": history_archive_verified,
             "imported_blocked": imported,
             "deduplicated_alias": aliases,
             "excluded": excluded,

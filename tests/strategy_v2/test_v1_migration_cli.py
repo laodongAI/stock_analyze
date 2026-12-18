@@ -82,12 +82,16 @@ def test_migration_data_acceptance_requires_every_historical_link_to_resolve():
     reconciliation = {
         "all_sources_accounted": True,
         "history_count_reconciled": True,
+        "history_archive_verified": True,
         "all_historical_links_resolved": True,
     }
     assert _migration_data_acceptance(reconciliation, integrity_ok=True) is True
 
     unresolved = {**reconciliation, "all_historical_links_resolved": False}
     assert _migration_data_acceptance(unresolved, integrity_ok=True) is False
+
+    corrupt_archive = {**reconciliation, "history_archive_verified": False}
+    assert _migration_data_acceptance(corrupt_archive, integrity_ok=True) is False
 
     missing_history = {**reconciliation, "history_count_reconciled": False}
     assert _migration_data_acceptance(missing_history, integrity_ok=True) is False

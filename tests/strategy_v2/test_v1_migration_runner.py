@@ -24,6 +24,10 @@ def test_ordered_migration_runner_accounts_for_all_builtin_source_families(tmp_p
     assert reconciliation["all_sources_accounted"] is True
     assert reconciliation["missing_strategy_sources"] == []
     assert reconciliation["missing_history_records"] == 0
+    assert reconciliation["history_archive_verified"] is True
+    assert reconciliation["history_archive_integrity"]["digest_mismatch_count"] == 0
+    assert reconciliation["history_archive_integrity"]["orphan_link_count"] == 0
+    assert reconciliation["history_archive_integrity"]["orphan_edge_count"] == 0
     assert reconciliation["expected_strategy_sources"] == 18
     assert reconciliation["manifested_strategy_sources"] == 18
     assert result["execution_enabled"] is False
