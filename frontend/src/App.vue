@@ -21,10 +21,9 @@ const primaryTabs = [
   { path: "/trade", label: "交易工作台" },
   { path: "/positions", label: "资金持仓" },
 ];
-const combinationTab = { path: "/strategy-combinations", label: "策略组合中心" };
+const combinationTab = { path: "/strategy-combinations", label: "套餐审批与运行（兼容）" };
 const assetTabs = [
-  { path: "/strategy-v2", label: "策略构建器与节点库" },
-  { path: "/strategy-center", label: "策略资产与版本" },
+  { path: "/strategy-assets", label: "策略资产管理（三层）" },
 ];
 const researchTabs = [
   { path: "/backtest", label: "回测与交易复盘" },

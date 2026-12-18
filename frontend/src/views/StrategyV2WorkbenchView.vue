@@ -18,7 +18,7 @@ import type { StrategyKind } from "@/modules/strategy-v2/types";
 import type { BacktestDataPreflight, BacktestJobRecord, BacktestRunStartResponse, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
-const activeTab = ref<WorkspaceTab>("nodes");
+const activeTab = ref<WorkspaceTab>("runs");
 const route = useRoute();
 watch(() => route.query.tab, (value) => { if (value === "reviews") activeTab.value = "reviews"; }, { immediate: true });
 const activeKind = ref<StrategyKind>("buy");
@@ -86,10 +86,7 @@ const backtestRunEvents = ref<Array<Record<string, unknown>>>([]);
 const reviewRunId = ref("");
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
-  { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
-  { key: "strategies", label: "策略构建", description: "使用节点和逻辑表达式组装选债、买入、卖出及风控策略。" },
-  { key: "suites", label: "策略套装", description: "将四类策略的精确版本绑定为不可变套装。" },
-  { key: "runs", label: "回测与模拟", description: "使用同一策略运行时执行历史回测和实时模拟。" },
+  { key: "runs", label: "回测与模拟", description: "使用已冻结的策略套餐执行历史回测和模拟运行。" },
   { key: "reviews", label: "策略复盘", description: "自动复盘、人工复盘、问题归因和版本回归。" },
 ];
 

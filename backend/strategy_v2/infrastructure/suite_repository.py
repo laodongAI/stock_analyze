@@ -125,7 +125,7 @@ class SQLiteSuiteRepository:
             if not isinstance(version, int) or isinstance(version, bool) or version < 1:
                 raise ValueError(f"{strategy_type}.version 必须是正整数")
             row = db.execute("""
-                SELECT a.strategy_type, v.content_hash, v.dependency_json, v.expression_json, v.metadata_json
+                SELECT a.strategy_type, a.status, v.content_hash, v.dependency_json, v.expression_json, v.metadata_json
                 FROM strategy_assets a JOIN strategy_versions v ON v.asset_id=a.asset_id
                 WHERE a.asset_id=? AND v.version=?
             """, (asset_id, version)).fetchone()
@@ -133,6 +133,8 @@ class SQLiteSuiteRepository:
                 raise StrategyNotFoundError(f"{asset_id}@v{version}")
             if row["strategy_type"] != strategy_type:
                 raise ValueError(f"{strategy_type} 绑定了错误类型资产: {row['strategy_type']}")
+            if row["status"] != "active":
+                raise ValueError(f"{strategy_type} 绑定的策略已停用/废弃，不能加入新套餐")
             if not isinstance(expected_hash, str) or expected_hash != row["content_hash"]:
                 raise ValueError(f"{strategy_type} 内容哈希不匹配")
             dependencies[strategy_type] = {

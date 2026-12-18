@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle } from "@/modules/strategy-v2/api";
+import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
+import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord } from "@/modules/strategy-v2/api";
+
+type Layer = "elements" | "strategies" | "suites";
+const layer = ref<Layer>("elements");
+const query = ref("");
+const kind = ref<StrategyKind>("selection");
+const loading = ref(false);
+const nodes = ref<StrategyNodeSummary[]>([]);
+const features = ref<Array<{key:string;valueType:string}>>([]);
+const assets = ref<StrategyAssetSummary[]>([]);
+const suites = ref<StrategySuiteRecord[]>([]);
+const selectedNode = ref<StrategyNodeSummary | null>(null);
+const nodeDialogVisible = ref(false);
+const selectedAsset = ref<StrategyAssetSummary | null>(null);
+const assetVersions = ref<StrategyVersionRecord[]>([]);
+const editorVisible = ref(false);
+const suiteEditorVisible = ref(false);
+const editorMode = ref<"create" | "version">("create");
+const assetName = ref("");
+const assetDescription = ref("");
+const expression = ref<StrategyExpression | null>(null);
+const editingVersion = ref<number | null>(null);
+const saving = ref(false);
+const suiteName = ref("");
+const suiteId = ref("");
+const suiteBindings = ref<Record<StrategyKind, {asset_id:string;version:number;content_hash:string}>>({
+ selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},
+ sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""},
+});
+const options = ref<Record<StrategyKind, StrategyAssetSummary[]>>({selection:[],buy:[],sell:[],risk:[]});
+const versionsByKind = ref<Record<StrategyKind, StrategyVersionRecord[]>>({selection:[],buy:[],sell:[],risk:[]});
+const layerItems: Array<{key:Layer;label:string;desc:string}> = [{key:"elements",label:"01 基础元素",desc:"节点与特征契约"},{key:"strategies",label:"02 策略",desc:"四类策略资产"},{key:"suites",label:"03 策略套餐",desc:"绑定四类策略版本"}];
+const kinds: Array<{value:StrategyKind;label:string}> = [
+ {value:"selection",label:"选债策略"},{value:"buy",label:"买入策略"},
+ {value:"sell",label:"卖出策略"},{value:"risk",label:"风控策略"},
+];
+const visibleAssets = computed(()=>assets.value.filter(x=>!query.value || [x.name,x.asset_id,x.description].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
+const visibleNodes = computed(()=>nodes.value.filter(x=>!query.value || [x.title,x.nodeId,x.description,...(x.tags||[])].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
+const visibleSuites = computed(()=>suites.value.filter(x=>!query.value || [x.name,x.suite_id,x.status].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
+async function load():Promise<void>{
+ loading.value=true;
+ try{
+  if(layer.value==="elements") nodes.value=await fetchStrategyNodes({status:undefined,q:query.value||undefined});
+  else if(layer.value==="strategies") { const [assetRows,nodeRows,featureRows]=await Promise.all([fetchStrategyAssets(kind.value),fetchStrategyNodes(),fetchStrategyFeatures()]); assets.value=assetRows; nodes.value=nodeRows; features.value=featureRows; }
+  else suites.value=await fetchStrategySuites();
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"策略资产加载失败");}
+ finally{loading.value=false;}
+}
+watch([layer,kind],()=>{query.value="";void load();});
+onMounted(()=>void load());
+function openCreateStrategy():void{
+ editorMode.value="create";selectedAsset.value=null;assetVersions.value=[];assetName.value="";assetDescription.value="";expression.value=null;editingVersion.value=null;editorVisible.value=true;
+}
+async function openNewVersion(asset:StrategyAssetSummary):Promise<void>{
+ try{
+  selectedAsset.value=asset;assetName.value=asset.name;assetDescription.value=asset.description||"";
+  assetVersions.value=await fetchStrategyVersions(asset.asset_id);
+  const latest=assetVersions.value.find(v=>v.version===asset.latest_version)??assetVersions.value[0];
+  if(!latest) throw new Error("策略版本不存在");
+  editorMode.value="version";editingVersion.value=latest.version;expression.value=latest.expression;editorVisible.value=true;
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"策略版本加载失败");}
+}
+async function saveStrategy():Promise<void>{
+ if(!assetName.value.trim()||!expression.value){ElMessage.warning("请填写策略名称并构建有效表达式");return;}
+ saving.value=true;
+ try{
+  if(editorMode.value==="create"){
+   const created=await createStrategyAsset({name:assetName.value.trim(),description:assetDescription.value,strategy_type:kind.value,expression:expression.value});
+   selectedAsset.value=created.asset;ElMessage.success("策略及首个不可变版本已创建");
+  }else if(selectedAsset.value){
+   await createStrategyVersion(selectedAsset.value.asset_id,{expression:expression.value,metadata:{change_reason:"通过策略管理器创建的新版本",editor_parent_version:editingVersion.value}});
+   ElMessage.success("新策略版本已创建，历史版本保留");
+  }
+  editorVisible.value=false;await load();
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"策略保存失败");}
+ finally{saving.value=false;}
+}
+async function changeAssetStatus(asset:StrategyAssetSummary,status:"deprecated"|"archived"):Promise<void>{
+ try{
+  await ElMessageBox.confirm("状态变更后不允许追加新版本或加入新套餐；历史引用和回测记录保留。","确认策略资产状态变更",{type:"warning"});
+  await setStrategyAssetLifecycle(asset.asset_id,status,status==="archived"?"从策略资产管理中归档":"停止继续使用该策略版本");
+  ElMessage.success("策略资产状态已更新");await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"状态更新失败");}
+}
+async function inspectAsset(asset:StrategyAssetSummary):Promise<void>{
+ selectedAsset.value=asset;
+ try{assetVersions.value=await fetchStrategyVersions(asset.asset_id);}catch(e){ElMessage.error(e instanceof Error?e.message:"版本历史加载失败");}
+}
+async function openSuiteEditor(suite?:StrategySuiteRecord):Promise<void>{
+ suiteName.value=suite?.name||"";suiteId.value=suite?.suite_id||"";
+ suiteBindings.value={selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""}};
+ try{
+  const kindsList:StrategyKind[]=["selection","buy","sell","risk"];
+  const pairs=await Promise.all(kindsList.map(async k=>[k,await fetchStrategyAssets(k)] as const));
+  options.value=Object.fromEntries(pairs) as Record<StrategyKind,StrategyAssetSummary[]>;
+  if(suite?.suite_id && suite.latest_version){
+   const version=await fetchSuiteVersion(suite.suite_id,suite.latest_version);
+   for(const k of kindsList){
+    const ref=version.bindings?.[k];if(!ref)continue;
+    const history=await fetchStrategyVersions(ref.asset_id);versionsByKind.value[k]=history;
+    suiteBindings.value[k]={asset_id:ref.asset_id,version:ref.version,content_hash:ref.content_hash};
+   }
+  }else versionsByKind.value={selection:[],buy:[],sell:[],risk:[]};
+  suiteEditorVisible.value=true;
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"套餐策略列表加载失败");}
+}
+async function fetchSuiteVersion(id:string,version:number):Promise<StrategySuiteRecord>{
+ const {apiGet}=await import("@/api/http");
+ const r=await apiGet<{ok:boolean;suite:StrategySuiteRecord}>(`/api/v2/strategy/suites/${encodeURIComponent(id)}/versions/${version}`);
+ if(!r.ok)throw new Error("套餐版本加载失败");return r.suite;
+}
+async function chooseAsset(k:StrategyKind,id:string):Promise<void>{
+ suiteBindings.value[k]={asset_id:id,version:0,content_hash:""};versionsByKind.value[k]=[];
+ if(!id)return;
+ const rows=await fetchStrategyVersions(id);versionsByKind.value[k]=rows;
+ const latest=rows[0];if(latest)suiteBindings.value[k]={asset_id:id,version:latest.version,content_hash:latest.content_hash};
+}
+function chooseVersion(k:StrategyKind,version:number):void{
+ const row=versionsByKind.value[k].find(v=>v.version===version);
+ suiteBindings.value[k]={...suiteBindings.value[k],version,content_hash:row?.content_hash||""};
+}
+async function saveSuite():Promise<void>{
+ const kindsList:StrategyKind[]=["selection","buy","sell","risk"];
+ if(!suiteName.value.trim()){ElMessage.warning("请填写套餐名称");return;}
+ for(const k of kindsList){const b=suiteBindings.value[k];if(!b.asset_id||!b.version||!b.content_hash){ElMessage.warning("四类策略必须分别选择准确的策略和版本");return;}}
+ saving.value=true;
+ try{
+  if(suiteId.value) await createStrategySuiteVersion(suiteId.value,{bindings:suiteBindings.value});
+  else await createStrategySuite({name:suiteName.value.trim(),bindings:suiteBindings.value});
+  ElMessage.success(suiteId.value?"新套餐版本已创建":"策略套餐已创建");suiteEditorVisible.value=false;await load();
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"套餐保存失败");}
+ finally{saving.value=false;}
+}
+function setLayer(value:Layer):void{layer.value=value;}
+function layerTitle():string{return layer.value==="elements"?"基础元素":layer.value==="strategies"?"策略资产":"策略套餐";}
+</script>
+
+<template>
+ <main class="asset-manager">
+  <header class="page-head"><div><div class="eyebrow">STRATEGY ASSET CENTER</div><h1>策略资产管理</h1><p>基础元素 → 四类策略 → 策略套餐。三层资产独立管理，版本固定引用。</p></div>
+   <el-tag type="success" effect="plain">V2 统一入口</el-tag>
+  </header>
+  <nav class="layer-nav">
+   <button v-for="item in layerItems" :key="item.key" :class="{active:layer===item.key}" @click="setLayer(item.key)">
+    <b>{{item.label}}</b><small>{{item.desc}}</small>
+   </button>
+  </nav>
+  <section class="list-panel">
+   <div class="list-head"><div><h2>{{layerTitle()}}列表</h2><p v-if="layer==='elements'">基础节点是后端受信任的版本化执行定义；本页只管理可用目录和状态查看，不提供在线修改执行代码。</p><p v-else-if="layer==='strategies'">按策略类别管理资产；编辑会追加不可变版本，不覆盖已使用版本。</p><p v-else>管理套餐及其四类策略的版本绑定。</p></div>
+    <div class="actions"><el-input v-model="query" clearable placeholder="搜索名称、标识或说明" @keyup.enter="load" style="width:260px"/><el-button @click="load" :loading="loading">查询</el-button>
+     <el-button v-if="layer==='strategies'" type="primary" @click="openCreateStrategy">新增策略</el-button>
+     <el-button v-if="layer==='suites'" type="primary" @click="openSuiteEditor()">新增套餐</el-button>
+    </div>
+   </div>
+   <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
+   <el-table v-if="layer==='elements'" :data="visibleNodes" v-loading="loading" stripe @row-click="selectedNode=$event;nodeDialogVisible=true">
+    <el-table-column prop="title" label="元素名称" min-width="180"/><el-table-column prop="nodeId" label="标识" min-width="220"/><el-table-column prop="category" label="分类" width="130"/><el-table-column prop="version" label="版本" width="80"/><el-table-column prop="outputType" label="输出类型" width="100"/><el-table-column prop="outputUnit" label="单位" width="110"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="testStatus" label="验证状态" width="100"/>
+    <el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" @click.stop="selectedNode=row;nodeDialogVisible=true">查看</el-button></template></el-table-column>
+   </el-table>
+   <el-table v-else-if="layer==='strategies'" :data="visibleAssets" v-loading="loading" stripe @row-click="inspectAsset">
+    <el-table-column prop="name" label="策略名称" min-width="180"/><el-table-column prop="asset_id" label="策略ID" min-width="230"/><el-table-column label="类别" width="110"><template #default>{{kinds.find(k=>k.value===kind)?.label}}</template></el-table-column><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
+    <el-table-column label="操作" width="190"><template #default="{row}"><el-button link type="primary" @click.stop="inspectAsset(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status !== 'active'" @click.stop="openNewVersion(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'deprecated')">废弃</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'archived')">归档</el-button></template></el-table-column>
+   </el-table>
+   <el-table v-else :data="visibleSuites" v-loading="loading" stripe>
+    <el-table-column prop="name" label="套餐名称" min-width="180"/><el-table-column prop="suite_id" label="套餐ID" min-width="230"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="110"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
+    <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" @click="openSuiteEditor(row)">查看/编辑并发布新版本</el-button></template></el-table-column>
+   </el-table>
+   <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
+  </section>
+
+  <el-dialog v-model="nodeDialogVisible" title="基础元素详情" width="min(760px,94vw)" destroy-on-close>
+   <template v-if="selectedNode"><el-descriptions :column="2" border><el-descriptions-item label="名称">{{selectedNode.title}}</el-descriptions-item><el-descriptions-item label="版本">{{selectedNode.version}}</el-descriptions-item><el-descriptions-item label="节点标识">{{selectedNode.nodeId}}</el-descriptions-item><el-descriptions-item label="分类">{{selectedNode.category}}</el-descriptions-item><el-descriptions-item label="输出类型">{{selectedNode.outputType}}</el-descriptions-item><el-descriptions-item label="输出单位">{{selectedNode.outputUnit}}</el-descriptions-item><el-descriptions-item label="公式" :span="2">{{selectedNode.formula}}</el-descriptions-item><el-descriptions-item label="说明" :span="2">{{selectedNode.description}}</el-descriptions-item><el-descriptions-item label="所需周期">{{selectedNode.requiredTimeframes.join(' / ')}}</el-descriptions-item><el-descriptions-item label="预热Bar">{{selectedNode.warmupBars}}</el-descriptions-item></el-descriptions><el-alert class="mt" type="info" :closable="false" title="节点执行器属于后端受信任代码。在线修改/删除会改变历史策略语义，因此通过新增代码版本发布、旧版本废弃的治理流程管理；不允许从前端编辑执行器公式。"/></template>
+  </el-dialog>
+
+  <el-dialog v-model="editorVisible" :title="editorMode==='create'?'独立策略构建':'基于历史版本构建新策略版本'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
+   <el-form label-position="top"><div class="meta-grid"><el-form-item label="策略名称"><el-input v-model="assetName" maxlength="80" :disabled="editorMode==='version'"/></el-form-item><el-form-item label="策略类别"><el-select v-model="kind" :disabled="editorMode==='version'"><el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value"/></el-select></el-form-item></div><el-form-item label="策略说明"><el-input v-model="assetDescription" type="textarea" :rows="2"/></el-form-item></el-form>
+   <el-alert v-if="editorMode==='version'" type="warning" :closable="false" :title="'正在以 v'+editingVersion+' 为基准追加版本；原版本不会被修改。请确认表达式内容后保存。'"/>
+   <ExpressionBuilder :nodes="nodes" :features="features" :initial-expression="expression" @update:expression="expression=$event"/>
+   <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveStrategy">校验并保存不可变版本</el-button></template>
+  </el-dialog>
+
+  <el-dialog v-model="suiteEditorVisible" :title="suiteId?'编辑套餐并生成新版本':'新增策略套餐'" width="min(920px,94vw)" top="4vh" destroy-on-close>
+   <el-form label-position="top"><el-form-item label="套餐名称"><el-input v-model="suiteName" maxlength="80" :disabled="!!suiteId"/></el-form-item>
+    <div v-for="k in kinds" :key="k.value" class="binding-row"><div><b>{{k.label}}</b><small>仅显示该类别策略，服务端保存时会再次核验类别、版本和内容哈希。</small></div>
+     <el-select :model-value="suiteBindings[k.value].asset_id" filterable clearable placeholder="选择策略资产" @change="chooseAsset(k.value,$event)"><el-option v-for="a in options[k.value]" :key="a.asset_id" :label="a.name+' · v'+a.latest_version" :value="a.asset_id"/></el-select>
+     <el-select :model-value="suiteBindings[k.value].version||undefined" :disabled="!suiteBindings[k.value].asset_id" placeholder="选择精确版本" @change="chooseVersion(k.value,$event)"><el-option v-for="v in versionsByKind[k.value]" :key="v.version" :label="'v'+v.version+' · '+v.content_hash.slice(0,10)" :value="v.version"/></el-select>
+    </div>
+   </el-form>
+   <el-alert type="info" :closable="false" title="套餐保存会生成新的不可变版本。已有套餐和历史运行快照不会被覆盖。"/>
+   <template #footer><el-button @click="suiteEditorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveSuite">校验四类策略并保存</el-button></template>
+  </el-dialog>
+ </main>
+</template>
+
+<style scoped>
+.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mt{margin-top:14px}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr}.meta-grid{grid-template-columns:1fr}}
+</style>

@@ -107,8 +107,11 @@ class SQLiteStrategyRepository:
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone() is None:
+            asset = db.execute("SELECT status FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone()
+            if asset is None:
                 raise StrategyNotFoundError(asset_id)
+            if asset["status"] != "active":
+                raise StrategyConflictError("已停用或废弃的策略资产不能追加新版本")
             duplicate=db.execute("SELECT version FROM strategy_versions WHERE asset_id=? AND content_hash=?",
                                  (asset_id,digest)).fetchone()
             if duplicate: raise StrategyConflictError(f"内容未变化，已存在版本 v{duplicate['version']}")
@@ -146,6 +149,20 @@ class SQLiteStrategyRepository:
             if row is None: raise StrategyNotFoundError(asset_id)
             latest=db.execute("SELECT MAX(version) AS v FROM strategy_versions WHERE asset_id=?",(asset_id,)).fetchone()["v"]
         return {**dict(row),"latest_version":latest}
+
+    def set_asset_status(self, asset_id: str, status: str, reason: str = "") -> dict[str, Any]:
+        if status not in {"active", "deprecated", "archived"}:
+            raise ValueError("资产状态必须是 active/deprecated/archived")
+        now = self._now()
+        with closing(self._connect()) as connection, connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM strategy_assets WHERE asset_id=?", (asset_id,)).fetchone()
+            if row is None:
+                raise StrategyNotFoundError(asset_id)
+            db.execute("UPDATE strategy_assets SET status=?,updated_at=? WHERE asset_id=?",
+                       (status, now, asset_id))
+            db.execute("COMMIT")
+        return {**self.get_asset(asset_id), "lifecycle_reason": reason.strip()}
 
     def get_version(self, asset_id: str, version: int) -> dict[str,Any]:
         with closing(self._connect()) as connection, connection as db:

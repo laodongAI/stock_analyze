@@ -148,6 +148,16 @@ def get_strategy_asset(asset_id: str) -> dict[str, Any]:
         raise HTTPException(404, str(exc)) from exc
 
 
+@bp.post("/assets/{asset_id}/lifecycle")
+def set_strategy_asset_lifecycle(asset_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().set_asset_status(asset_id, payload)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @bp.get("/assets/{asset_id}/versions")
 def list_strategy_versions(asset_id: str) -> dict[str, Any]:
     try:

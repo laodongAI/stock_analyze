@@ -24,7 +24,7 @@ interface ConditionRow {
   negate: boolean;
 }
 
-const props = defineProps<{ nodes: StrategyNodeSummary[]; features: StrategyFeatureSummary[] }>();
+const props = defineProps<{ nodes: StrategyNodeSummary[]; features: StrategyFeatureSummary[]; initialExpression?: StrategyExpression | null }>();
 const emit = defineEmits<{ "update:expression": [value: StrategyExpression] }>();
 let nextId = 3;
 const rootOperator = ref<"AND" | "OR">("AND");
@@ -43,6 +43,29 @@ const comparableFeatures = computed(() => props.features.filter((feature) =>
 const availableNodes = computed(() => props.nodes.filter(
   (node) => node.outputType === "boolean" && node.status === "published",
 ));
+function hydrateExpression(value: StrategyExpression): void {
+  let root: StrategyExpression = value;
+  if (root.type === "operator" && (root.op === "AND" || root.op === "OR")) rootOperator.value = root.op;
+  else root = { type: "operator", op: "AND", args: [root] };
+  const args = root.type === "operator" ? root.args : [root];
+  const hydrated: ConditionRow[] = args.map((item, index) => {
+    let current = item; let negate = false;
+    if (current.type === "operator" && current.op === "NOT" && current.args.length === 1) { negate = true; current = current.args[0]; }
+    const base: ConditionRow = { id: index + 1, kind: "compare", nodeId: "", version: 1, params: {}, featureKey: props.features[0]?.key ?? "macd_hist", operator: "GT", value: "0", upperValue: "20", negate };
+    if (current.type === "node") return { ...base, kind: "node", nodeId: current.node_id, version: current.version, params: { ...current.params } };
+    if (current.type === "operator" && current.args[0]?.type === "feature") {
+      const key = current.args[0].key;
+      if ((current.op === "IN" || current.op === "NOT_IN") && current.args[1]?.type === "literal") return { ...base, kind: "in", featureKey: key, operator: current.op, value: Array.isArray(current.args[1].value) ? current.args[1].value.join(",") : String(current.args[1].value ?? "") };
+      if (current.op === "BETWEEN" && current.args.length === 3 && current.args[1]?.type === "literal" && current.args[2]?.type === "literal") return { ...base, kind: "between", featureKey: key, operator: "BETWEEN", value: String(current.args[1].value ?? ""), upperValue: String(current.args[2].value ?? "") };
+      if (current.args[1]?.type === "literal") return { ...base, kind: "compare", featureKey: key, operator: current.op, value: String(current.args[1].value ?? "") };
+    }
+    return base;
+  });
+  rows.value = hydrated.length ? hydrated : rows.value;
+  nextId = rows.value.length + 1;
+}
+watch(() => props.initialExpression, (value) => { if (value) hydrateExpression(value); }, { immediate: true, deep: true });
+
 const expression = computed<StrategyExpression>(() => {
   const args: StrategyExpression[] = rows.value.map((row) => {
     let result: StrategyExpression;

@@ -147,7 +147,7 @@ export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]>
     "/api/v2/strategy/features",
   );
   if (!response.ok) throw new Error("策略特征目录加载失败");
-  return response.features;
+  return response.features.map((feature) => ({ key: feature.key, valueType: feature.value_type as StrategyFeatureSummary["valueType"] }));
 }
 
 export interface StrategySuiteRecord {
@@ -538,4 +538,22 @@ export async function fetchStrategyBacktestJobEvents(jobId: string): Promise<Arr
   );
   if (!response.ok) throw new Error("回测任务事件读取失败");
   return response.events;
+}
+
+
+export async function createStrategySuiteVersion(suiteId: string, input: {
+  bindings: Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+}): Promise<StrategySuiteRecord> {
+  const response = await apiPost<{ ok: boolean; suite: StrategySuiteRecord }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions`, input,
+  );
+  if (!response.ok) throw new Error("策略套餐版本创建失败");
+  return response.suite;
+}
+
+
+export async function setStrategyAssetLifecycle(assetId: string, status: "active" | "deprecated" | "archived", reason: string): Promise<StrategyAssetSummary> {
+  const response = await apiPost<{ ok: boolean; asset: StrategyAssetSummary }>(`/api/v2/strategy/assets/${encodeURIComponent(assetId)}/lifecycle`, { status, reason });
+  if (!response.ok) throw new Error("策略资产状态更新失败");
+  return response.asset;
 }

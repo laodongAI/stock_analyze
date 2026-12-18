@@ -120,6 +120,15 @@ class StrategyCatalogService:
     def get_asset(self, asset_id: str) -> dict[str, Any]:
         return {"ok": True, "asset": self._repository.get_asset(asset_id)}
 
+    def set_asset_status(self, asset_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        status = payload.get("status")
+        reason = payload.get("reason", "")
+        if status not in {"active", "deprecated", "archived"}:
+            raise ValueError("status 必须是 active/deprecated/archived")
+        if not isinstance(reason, str) or len(reason) > 240:
+            raise ValueError("reason 必须是240字符以内的说明")
+        return {"ok": True, "asset": self._repository.set_asset_status(asset_id, status, reason)}
+
     def list_versions(self, asset_id: str) -> dict[str, Any]:
         return {"ok": True, "versions": self._repository.list_versions(asset_id)}
 
