@@ -16,6 +16,7 @@ def _fingerprint():
             "market_snapshot_hash", "strategy_parameters_hash",
             "bar_sequence_hash", "execution_parameters_hash",
             "trade_input_hash", "event_input_hash", "review_settings_hash",
+            "suite_binding_hash",
         )
     }
 
