@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 import backend.strategy_v2.application.production_replay_adapters as adapters
-from backend.strategy_v2.application.same_input_replay import build_replay_fingerprint
+from backend.strategy_v2.application.same_input_replay import SameInputReplayService, build_replay_fingerprint
 
 
 def _inputs():
@@ -155,3 +155,17 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert result["fills"][0]["event_key"] == "v2-order"
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["trade_reconstruction"]["open_lots"] == []
+
+
+
+def test_production_factory_wires_both_engine_adapters_into_one_same_input_service():
+    service = adapters.create_production_same_input_replay_service(
+        v1_data_builder=lambda _: {},
+        v1_strategy_set_resolver=lambda _: [],
+        v2_backtest_runner=SimpleNamespace(),
+        v2_context_builder=lambda _: ([], {}),
+    )
+
+    assert isinstance(service, SameInputReplayService)
+    assert isinstance(service._v1_runner, adapters.LegacyV1StrategySetReplayAdapter)
+    assert isinstance(service._v2_runner, adapters.V2BacktestReplayAdapter)
