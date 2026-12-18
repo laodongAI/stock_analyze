@@ -622,6 +622,8 @@ class SameInputReplayService:
             "v2_order_events": v2_result.get("order_events", []),
             "v1_fills": v1_result.get("fills", []),
             "v2_fills": v2_result.get("fills", []),
+            "v1_selection_events": v1_result.get("selection_events", []),
+            "v2_selection_events": v2_result.get("selection_events", []),
             "v1_economic_ledger": v1_result.get("economic_ledger", {}),
             "v2_economic_ledger": v2_result.get("economic_ledger", {}),
             "v1_review": v1_result.get("review"),
