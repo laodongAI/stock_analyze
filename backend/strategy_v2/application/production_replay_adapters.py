@@ -65,6 +65,8 @@ class LegacyV1StrategySetReplayAdapter:
 
     def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
         scope = replay_input["replay_scope"]
+        if self._review_builder is not None and not replay_input["review_settings"].get("review_builder_id"):
+            raise ValueError("shared review_builder requires a fingerprinted review_settings.review_builder_id")
         strategy_id = scope.get("strategy_id")
         version = scope.get("strategy_version")
         if not isinstance(strategy_id, str) or not strategy_id:
@@ -235,6 +237,8 @@ class V2BacktestReplayAdapter:
         self._review_builder = review_builder
 
     def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
+        if self._review_builder is not None and not replay_input["review_settings"].get("review_builder_id"):
+            raise ValueError("shared review_builder requires a fingerprinted review_settings.review_builder_id")
         scope = replay_input["replay_scope"]
         snapshot_id = replay_input["binding"].get("snapshot_id")
         run_id = scope.get("run_id")
