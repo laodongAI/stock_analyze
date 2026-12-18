@@ -267,6 +267,22 @@ class FusionPaperReplayEvidenceCollector:
                     == events_by_order[order["order_id"]][-1]["filled_quantity"]
                 for order in order_rows
             )
+            canonical_keys: dict[str, str] = {}
+            key_owners: dict[str, str] = {}
+            for order in order_rows:
+                order_id = str(order["order_id"])
+                stable_key = canonical_order_key(order["code"], order["side"], order["signal_at"])
+                if stable_key in key_owners and key_owners[stable_key] != order_id:
+                    raise ValueError("Fusion Paper evidence has ambiguous duplicate orders for the same instrument/side/Bar")
+                canonical_keys[order_id] = stable_key
+                key_owners[stable_key] = order_id
+                order["canonical_order_key"] = stable_key
+            for event in events:
+                raw_order_id = str(event["order_key"])
+                event["order_id"] = raw_order_id
+                event["order_key"] = canonical_keys[raw_order_id]
+            for fill in fills:
+                fill["event_key"] = canonical_keys[str(fill["order_id"])]
             return {
                 "orders": order_rows, "order_events": events, "fills": fills,
                 "no_fills": no_fills, "decision_events": decision_events, "positions": positions,
