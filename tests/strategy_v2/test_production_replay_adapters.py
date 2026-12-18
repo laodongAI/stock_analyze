@@ -176,6 +176,13 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
                         "quantity": 100, "price": 100, "fee": 5, "symbol": "123001", "side": "BUY",
                     }],
                     "trade_reconstruction": {"closed_trades": [], "open_lots": []},
+                    "decisions": [{
+                        "bar_timestamp": signal_at,
+                        "evidence": {"native_decision": {"selection": {
+                            "snapshot_id": "market-snapshot-1", "candidate_count": 318,
+                            "selected": [{"symbol": f"{123001 + index:06d}"} for index in range(10)],
+                        }}},
+                    }],
                     "metrics": {"fill_count": 1, "fees": 5},
                     "blockers": [],
                     "status": "blocked",
