@@ -166,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         "started_at": started.isoformat(),
         "status": "running",
     }
-    output = Path(args.output)
+    output = _validate_report_path(args.output, args.v1_db, args.v2_db)
     try:
         v1_path, v2_path = _resolved_distinct_paths(args.v1_db, args.v2_db)
         report["databases"] = {"v1_source": str(v1_path), "v2_target": str(v2_path)}
