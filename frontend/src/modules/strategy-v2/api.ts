@@ -194,6 +194,20 @@ export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]>
   return response.features.map((feature) => ({ key: feature.key, valueType: feature.value_type as StrategyFeatureSummary["valueType"] }));
 }
 
+export interface V1FusionMigrationSummary {
+  source_count: number;
+  migrated_count: number;
+  excluded_count: number;
+  execution_enabled: false;
+  parity_status: "not_proven";
+  acceptance: false;
+}
+export async function importV1FusionVersions():Promise<V1FusionMigrationSummary>{
+  const response=await apiPost<{ok:boolean;migration:V1FusionMigrationSummary}>("/api/v2/strategy/migrations/v1-fusion/import-native",{});
+  if(!response.ok)throw new Error("旧组合版本迁移失败");
+  return response.migration;
+}
+
 export interface StrategySuiteRecord {
   suite_id: string;
   name?: string;

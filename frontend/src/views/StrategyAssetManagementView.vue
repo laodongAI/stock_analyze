@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, importV1FusionVersions, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
 import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord } from "@/modules/strategy-v2/api";
 
@@ -38,6 +38,8 @@ const editingVersion = ref<number | null>(null);
 const saving = ref(false);
 const suiteName = ref("");
 const suiteId = ref("");
+const migrationBusy = ref(false);
+const migrationSummary = ref("");
 const suiteBindings = ref<Record<StrategyKind, {asset_id:string;version:number;content_hash:string}>>({
  selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},
  sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""},
@@ -191,6 +193,16 @@ async function saveSuite():Promise<void>{
  }catch(e){ElMessage.error(e instanceof Error?e.message:"套餐保存失败");}
  finally{saving.value=false;}
 }
+async function migrateLegacyCombinations():Promise<void>{
+ try{
+  await ElMessageBox.confirm("将从只读 V1 数据库导入全部 fusion_strategy_version 历史版本，生成 V2 四类策略资产和研究快照。导入结果保持 blocked，不授予审批或运行权限；原始 V1 数据不修改。","确认迁移旧组合版本",{type:"warning",confirmButtonText:"开始只读迁移"});
+  migrationBusy.value=true;
+  const result=await importV1FusionVersions();
+  migrationSummary.value=`源版本 ${result.source_count} · 已导入 ${result.migrated_count} · 无效源记录 ${result.excluded_count}；执行权限关闭，逐笔等价尚未证明。`;
+  ElMessage.success("旧组合历史版本已导入 V2 研究资产目录");await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"旧组合迁移失败");}
+ finally{migrationBusy.value=false;}
+}
 async function changeNodeStatus(node:StrategyNodeSummary):Promise<void>{
  const status=node.status==="deprecated"?"published":"deprecated";
  try{
@@ -218,9 +230,11 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
     <div class="actions"><el-input v-model="query" clearable placeholder="搜索名称、标识或说明" @keyup.enter="load" style="width:260px"/><el-button @click="load" :loading="loading">查询</el-button>
      <el-button v-if="layer==='elements'" type="primary" @click="openCreateElement">新增复合元素</el-button>
      <el-button v-if="layer==='strategies'" type="primary" @click="openCreateStrategy">新增策略</el-button>
+     <el-button v-if="layer==='suites'" plain :loading="migrationBusy" @click="migrateLegacyCombinations">迁移旧组合历史版本</el-button>
      <el-button v-if="layer==='suites'" type="primary" @click="openSuiteEditor()">新增套餐</el-button>
     </div>
    </div>
+   <el-alert v-if="layer==='suites' && migrationSummary" :title="migrationSummary" type="warning" :closable="false" show-icon />
    <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
    <el-table v-if="layer==='elements'" :data="visibleElements" v-loading="loading" stripe>
     <el-table-column prop="name" label="自定义元素" min-width="180"/><el-table-column prop="element_id" label="元素ID" min-width="220"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>

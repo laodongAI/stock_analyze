@@ -28,6 +28,7 @@ from backend.strategy_v2.application.catalog_service import StrategyExpressionVa
 from backend.strategy_v2.application.backtest_submission import BacktestSubmissionError
 from backend.strategy_v2.application.backtest_run_replay_kline import ReplayKlineError
 from backend.strategy_v2.application.v1_native_migration import import_v1_presets_native
+from backend.strategy_v2.application.v1_fusion_migration import import_v1_fusion_versions_native, V1FusionMigrationError
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
 from backend.strategy_v2.application.native_review import (
     NativeReviewUnavailable,
@@ -107,6 +108,8 @@ def create_strategy_element(payload: dict[str, Any] = Body(...)) -> dict[str, An
         return strategy_catalog_service().create_element(payload)
     except StrategyExpressionValidationError as exc:
         raise HTTPException(422, detail={"code": "EXPRESSION_INVALID", "validation": exc.validation}) from exc
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -174,6 +177,8 @@ def create_strategy_asset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
         raise HTTPException(422, detail={
             "code": "EXPRESSION_INVALID", "validation": exc.validation,
         }) from exc
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -888,6 +893,16 @@ def audit_v1_migration_sources() -> dict[str, Any]:
     try:
         return {"ok": True, "audit": audit_v1_strategy_inventory()}
     except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.post("/migrations/v1-fusion/import-native")
+def import_v1_fusion_versions_into_native_v2() -> dict[str, Any]:
+    """Import every immutable V1 fusion-combination version as blocked V2 assets/suites."""
+    try:
+        result = import_v1_fusion_versions_native(_repository(), _suite_repository())
+        return {"ok": True, "migration": result}
+    except (V1FusionMigrationError, ValueError, RuntimeError, StrategyConflictError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
