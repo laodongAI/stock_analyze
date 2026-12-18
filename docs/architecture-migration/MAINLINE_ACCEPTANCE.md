@@ -545,3 +545,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - The two-database inventory also reports V1 Fusion Paper and manual-paper account/order/event/fill/no-fill/stop tables, and V2 paper account/position/order/fill/ledger tables. This makes ledger-history row counts visible alongside the strategy-version and backtest/snapshot counts.
+
+
+- The V1 Fusion Paper `fusion_paper_order_event` stream now also has SQLite UPDATE/DELETE guards, matching the new manual-paper event immutability policy.
