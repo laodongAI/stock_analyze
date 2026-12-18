@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+
+import pytest
+
+import backend.strategy_v2.application.full_replay_parity as module
+
+
+def _fingerprint():
+    return {
+        key: hashlib.sha256(key.encode()).hexdigest()
+        for key in (
+            "market_snapshot_hash", "strategy_parameters_hash",
+            "bar_sequence_hash", "execution_parameters_hash",
+            "trade_input_hash", "event_input_hash", "review_settings_hash",
+        )
+    }
+
+
+def _case():
+    start = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+    bars = [
+        {
+            "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
+            "components": {"bar_index": index},
+        }
+        for index in range(2)
+    ]
+    fills_v1 = [
+        {"event_key": "entry-1", "quantity": 40, "effective_price": 100.1, "fee": 2.002},
+        {"event_key": "entry-1", "quantity": 60, "effective_price": 100.1, "fee": 3.003},
+        {"event_key": "exit-1", "quantity": 100, "effective_price": 101.0, "fee": 5.05},
+    ]
+    fills_v2 = [
+        {"event_key": "entry-1", "quantity": 100, "price": 100.1, "fee": 5.005},
+        {"event_key": "exit-1", "quantity": 100, "price": 101.0, "fee": 5.05},
+    ]
+    order_events = [
+        {"order_key": "entry-order", "event_sequence": 0, "side": "BUY",
+         "event": "created", "filled_quantity": 0, "remaining_quantity": 100},
+        {"order_key": "entry-order", "event_sequence": 1, "side": "BUY",
+         "event": "filled", "filled_quantity": 100, "remaining_quantity": 0},
+        {"order_key": "exit-order", "event_sequence": 0, "side": "SELL",
+         "event": "created", "filled_quantity": 0, "remaining_quantity": 100},
+        {"order_key": "exit-order", "event_sequence": 1, "side": "SELL",
+         "event": "filled", "filled_quantity": 100, "remaining_quantity": 0},
+    ]
+    ledger = {
+        "cash": 10000.0, "position_quantity": 0, "market_value": 0.0,
+        "total_fees": 10.055, "net_asset_value": 10000.0, "total_pnl": 0.0,
+    }
+    return {
+        "binding": {"snapshot_id": "suite-snapshot-1"},
+        "market_snapshot_id": "market-snapshot-1",
+        "input_fingerprint": _fingerprint(),
+        "bars": bars,
+        "v1_fills": fills_v1,
+        "v2_fills": fills_v2,
+        "v1_order_events": order_events,
+        "v2_order_events": order_events,
+        "v1_economic_ledger": ledger,
+        "v2_economic_ledger": ledger,
+        "v1_review": {"losses": [], "missed_buys": [], "missed_sells": []},
+        "v2_review": {"losses": [], "missed_buys": [], "missed_sells": []},
+    }
+
+
+def _patch_combo(monkeypatch):
+    def run(payload):
+        index = payload["components"]["bar_index"]
+        return {
+            "status": "parity",
+            "input_fingerprint": f"bar-{index}",
+            "summary": {"parity": 5, "diverged": 0, "execution_error": 0, "not_proven": 0},
+            "components": {
+                name: {"status": "parity"}
+                for name in ("selection", "buy", "sell", "risk", "execution")
+            },
+        }
+    monkeypatch.setattr(module, "run_combo_execution_parity", run)
+
+
+def test_full_replay_parity_compares_all_bars_orders_partial_fills_ledger_and_review(monkeypatch):
+    _patch_combo(monkeypatch)
+    result = module.run_full_replay_parity(_case())
+
+    assert result["status"] == "parity"
+    assert result["accepted"] is True
+    assert result["bar_count"] == 2
+    assert result["fills"]["v1_partial_fill_count"] == 3
+    assert result["fills"]["v2_partial_fill_count"] == 2
+    assert result["orders"]["difference_count"] == 0
+    assert result["economic_ledger"]["status"] == "parity"
+    assert result["accounting_semantics"]["v1"] == "weighted_average"
+    assert result["accounting_semantics"]["v2"] == "fifo"
+    assert result["accounting_semantics"]["lot_cost_method_equivalent"] is False
+
+
+def test_full_replay_parity_detects_partial_fill_quantity_divergence(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_fills"][0]["quantity"] = 99
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "diverged"
+    assert result["fills"]["status"] == "diverged"
+
+
+def test_full_replay_parity_is_not_proven_when_lifecycle_or_fill_evidence_is_missing(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v1_fills"] = []
+    case["v2_fills"] = []
+    case["v1_order_events"] = []
+    case["v2_order_events"] = []
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "not_proven"
+    assert result["fills"]["status"] == "insufficient_data"
+    assert result["orders"]["status"] == "insufficient_data"
+
+
+def test_full_replay_parity_rejects_duplicate_or_out_of_order_bars(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["bars"][1]["timestamp"] = case["bars"][0]["timestamp"]
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        module.run_full_replay_parity(case)
+
+
+def test_full_replay_parity_requires_every_shared_input_fingerprint(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["input_fingerprint"].pop("market_snapshot_hash")
+
+    with pytest.raises(ValueError, match="fingerprint missing"):
+        module.run_full_replay_parity(case)
