@@ -69,6 +69,7 @@ def _compare_order_lifecycle(
 ) -> dict[str, Any]:
     def project(rows: Sequence[Mapping[str, Any]], side: str) -> list[dict[str, Any]]:
         projected = []
+        seen_sequences = set()
         for row in rows:
             if not isinstance(row, Mapping):
                 raise ValueError(f"{side} order lifecycle evidence must contain objects")
@@ -78,13 +79,26 @@ def _compare_order_lifecycle(
             sequence = row.get("event_sequence", 0)
             if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
                 raise ValueError(f"{side} order event_sequence must be a non-negative integer")
+            identity = (key, sequence)
+            if identity in seen_sequences:
+                raise ValueError(f"{side} order lifecycle has duplicate order_key/event_sequence")
+            seen_sequences.add(identity)
+            side_value = str(row.get("side") or "").upper()
+            event_value = str(row.get("event") or row.get("status") or "").lower()
+            filled = row.get("filled_quantity", 0)
+            remaining = row.get("remaining_quantity", 0)
+            if side_value not in {"BUY", "SELL"} or not event_value:
+                raise ValueError(f"{side} order lifecycle requires a valid side and event/status")
+            if (not isinstance(filled, int) or isinstance(filled, bool) or filled < 0
+                    or not isinstance(remaining, int) or isinstance(remaining, bool) or remaining < 0):
+                raise ValueError(f"{side} order quantities must be non-negative integers")
             projected.append({
                 "order_key": key,
                 "event_sequence": sequence,
-                "side": str(row.get("side") or "").upper(),
-                "event": str(row.get("event") or row.get("status") or "").lower(),
-                "filled_quantity": int(row.get("filled_quantity") or 0),
-                "remaining_quantity": int(row.get("remaining_quantity") or 0),
+                "side": side_value,
+                "event": event_value,
+                "filled_quantity": filled,
+                "remaining_quantity": remaining,
                 "cancel_reason": row.get("cancel_reason"),
             })
         return sorted(projected, key=lambda item: (item["order_key"], item["event_sequence"]))
@@ -250,6 +264,14 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     missing = [key for key in _REQUIRED_FINGERPRINTS if not fingerprint.get(key)]
     if missing:
         raise ValueError(f"full replay parity fingerprint missing: {missing}")
+    invalid_hashes = [
+        key for key in _REQUIRED_FINGERPRINTS
+        if not isinstance(fingerprint.get(key), str)
+        or len(fingerprint[key]) != 64
+        or any(char not in "0123456789abcdef" for char in fingerprint[key].lower())
+    ]
+    if invalid_hashes:
+        raise ValueError(f"full replay parity fingerprints must be SHA-256 hex: {invalid_hashes}")
     bars = case.get("bars")
     if not isinstance(bars, list) or not bars:
         raise ValueError("full replay parity requires a non-empty ordered bars list")
@@ -286,6 +308,10 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "components": result["components"],
         })
 
+    actual_bar_hash = _sha256([stamp.isoformat() for stamp in timestamps])
+    if fingerprint["bar_sequence_hash"].lower() != actual_bar_hash:
+        raise ValueError("bar_sequence_hash does not match the ordered replay bar timestamps")
+
     fills = _compare_fills(
         case.get("v1_fills") or [], case.get("v2_fills") or [],
         price_tolerance=float(case.get("price_tolerance", 1e-6)),
@@ -301,7 +327,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(v1_review, Mapping) or not isinstance(v2_review, Mapping):
         review = {"status": "insufficient_data", "comparable": False}
     else:
-        differences = v1_review != v2_review
+        differences = _canonical(v1_review) != _canonical(v2_review)
         review = {
             "status": "diverged" if differences else "parity",
             "comparable": True,
