@@ -308,3 +308,89 @@ def test_frozen_market_snapshot_v1_builder_rejects_missing_frozen_bar():
         assert "every exact timestamp" in str(exc)
     else:
         raise AssertionError("missing frozen V1 decision Bar was accepted")
+
+
+
+def test_v1_sqlite_context_builder_attests_each_bar_against_frozen_ohlcv():
+    start = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=5)
+    payload = _inputs()
+    payload["bars"] = [{"timestamp": start.isoformat()}, {"timestamp": end.isoformat()}]
+    payload["market_snapshot"] = {
+        "code": "123001",
+        "bond_source_revision": "bond-rev-1",
+        "bond_bars": [
+            {"datetime": start.isoformat(), "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1000},
+            {"datetime": end.isoformat(), "open": 100.5, "high": 102, "low": 100, "close": 101, "volume": 1200},
+        ],
+    }
+    payload["replay_scope"].update({"code": "123001", "timeframe": "5m"})
+    contexts = []
+    for stamp, row in zip((start, end), payload["market_snapshot"]["bond_bars"]):
+        contexts.append(SimpleNamespace(
+            bar_timestamp=stamp,
+            features={
+                "__market_bar__": {
+                    "timestamp": stamp.isoformat(), "source_revision": "bond-rev-1",
+                    **{key: row[key] for key in ("open", "high", "low", "close", "volume")},
+                },
+                "__meta__": {"asset_source_revisions": {"bond": "bond-rev-1"}},
+            },
+        ))
+
+    class ContextBuilder:
+        def build(self, **kwargs):
+            assert kwargs["bond_code"] == "123001"
+            assert kwargs["timeframe"] == "5m"
+            return SimpleNamespace(contexts=tuple(contexts), future_bars_by_timestamp={})
+
+    builder = adapters.V1SQLiteFrozenReplayContextBuilder(ContextBuilder())
+    built_contexts, future, fingerprint = builder(payload)
+
+    assert built_contexts == tuple(contexts)
+    assert future == {}
+    assert fingerprint == _fingerprint(payload)
+
+
+def test_v1_sqlite_context_builder_rejects_ohlcv_mismatch():
+    start = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+    payload = _inputs()
+    payload["bars"] = [{"timestamp": start.isoformat()}]
+    payload["market_snapshot"] = {
+        "code": "123001",
+        "bond_bars": [{
+            "datetime": start.isoformat(), "open": 100, "high": 101,
+            "low": 99, "close": 100.5, "volume": 1000,
+        }],
+    }
+    payload["replay_scope"].update({"code": "123001", "timeframe": "5m"})
+    context = SimpleNamespace(
+        bar_timestamp=start,
+        features={"__market_bar__": {
+            "timestamp": start.isoformat(), "open": 100, "high": 101,
+            "low": 99, "close": 100.6, "volume": 1000,
+        }},
+    )
+
+    class ContextBuilder:
+        def build(self, **kwargs):
+            return SimpleNamespace(contexts=(context,), future_bars_by_timestamp={})
+
+    try:
+        adapters.V1SQLiteFrozenReplayContextBuilder(ContextBuilder())(payload)
+    except ValueError as exc:
+        assert "differs from frozen" in str(exc)
+    else:
+        raise AssertionError("V2 context with different close was accepted")
+
+
+def test_production_factory_uses_sqlite_context_builder_by_default():
+    service = adapters.create_production_same_input_replay_service(
+        v1_strategy_set_resolver=lambda _: [],
+        v2_backtest_runner=SimpleNamespace(),
+    )
+
+    assert isinstance(
+        service._v2_runner._context_builder,
+        adapters.V1SQLiteFrozenReplayContextBuilder,
+    )
