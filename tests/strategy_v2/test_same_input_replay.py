@@ -377,6 +377,15 @@ def test_same_input_service_attaches_persisted_fusion_and_manual_evidence(monkey
         result = _runner_result(inputs)
         result["order_events"] = []
         result["fills"] = []
+        result["fifo_reconstruction"] = {
+            "method": "FIFO", "run_id": "replay-run",
+            "snapshot_id": "approved-suite-snapshot", "timeframe": "5m",
+            "closed_trade_lots": [], "open_lots": [],
+            "summary": {
+                "buy_quantity": 0, "sell_quantity": 0, "closed_quantity": 0,
+                "open_quantity": 0, "closed_trade_lots": 0, "open_lots": 0,
+            },
+        }
         return result
 
     inputs = _inputs()
@@ -391,6 +400,7 @@ def test_same_input_service_attaches_persisted_fusion_and_manual_evidence(monkey
     assert result["captured_evidence"]["manual_paper"]["lifecycle_events"][0]["order_key"] == "manual-order"
     assert captured[0]["v1_order_events"][0]["order_key"] == "persisted-order"
     assert captured[0]["v1_fills"][0]["event_key"] == "persisted-order"
+    assert captured[0]["v2_fifo_reconstruction"]["method"] == "FIFO"
 
 
 
