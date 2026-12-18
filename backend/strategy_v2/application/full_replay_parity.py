@@ -99,8 +99,8 @@ def _compare_order_lifecycle(
                 parsed_stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
                 if not isinstance(parsed_stamp, datetime) or parsed_stamp.tzinfo is None:
                     raise ValueError(f"{side} order bar_timestamp must be timezone-aware")
-                stamp_dt = parsed_stamp
-                stamp = parsed_stamp.isoformat()
+                stamp_dt = parsed_stamp.astimezone(timezone.utc)
+                stamp = stamp_dt.isoformat()
             if side_value not in {"BUY", "SELL"} or not event_value:
                 raise ValueError(f"{side} order lifecycle requires a valid side and event/status")
             if (not isinstance(filled, int) or isinstance(filled, bool) or filled < 0
