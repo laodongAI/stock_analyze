@@ -14,7 +14,8 @@ from backend.strategy_v2.domain.strategy_contracts import validate_native_contra
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository, content_hash
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS, StrategySet
-from stock_analysis import strategy_set_store
+from backend.strategy_v2.infrastructure.v1_source_database import open_v1_source_readonly
+from infrastructure.persistence.repositories import v1_strategy_set_store
 from backend.strategy_v2.application.v1_fusion_migration import MigrationManifest
 
 MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
@@ -197,7 +198,31 @@ def import_v1_presets_native(
     # has not yet been materialized by ensure_presets().
     source_versions: dict[tuple[str, int], StrategySet] = {}
     source_snapshots: dict[tuple[str, int], dict[str, Any]] = {}
-    saved_records = strategy_set_store.list_versions() if include_saved_versions else []
+    if include_saved_versions:
+        source_conn = open_v1_source_readonly()
+        try:
+            source_tables = {
+                str(row[0]) for row in source_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "rs_strategy_version" in source_tables:
+                source_rows = source_conn.execute(
+                    v1_strategy_set_store._SELECT_VERSION
+                    + " ORDER BY strategy_id,version"
+                ).fetchall()
+                saved_records = [
+                    item for item in (
+                        v1_strategy_set_store._row_to_version(row)
+                        for row in source_rows
+                    ) if item
+                ]
+            else:
+                saved_records = []
+        finally:
+            source_conn.close()
+    else:
+        saved_records = []
     for record in saved_records:
         definition = record.get("definition")
         if not isinstance(definition, Mapping):
