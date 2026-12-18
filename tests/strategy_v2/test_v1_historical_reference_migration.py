@@ -283,3 +283,34 @@ def test_dangling_trade_id_is_reported_and_blocks_historical_relationship_accept
     if connection is not None:
         connection.close()
         delattr(store._local, "conn")
+
+
+
+def test_rs_history_never_binds_to_a_different_family_on_strategy_id_collision():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _resolve_strategy_targets,
+    )
+
+    class Manifest:
+        entries = {
+            "strategy_set_store": {
+                "targets": {"suite_id": "rs-suite", "suite_version": 1},
+                "status": "imported_blocked",
+                "source_digest": "rs-digest",
+            },
+            "fusion_strategy_version": {
+                "targets": {"suite_id": "fusion-suite", "suite_version": 7},
+                "status": "imported_blocked",
+                "source_digest": "fusion-digest",
+            },
+        }
+
+        def get(self, family, strategy_id, version):
+            return self.entries.get(family)
+
+    targets, family, digest = _resolve_strategy_targets(
+        Manifest(), "same-id", 1, "rs_event",
+    )
+    assert family == "strategy_set_store"
+    assert digest == "rs-digest"
+    assert targets["suite_id"] == "rs-suite"

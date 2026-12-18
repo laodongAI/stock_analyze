@@ -160,10 +160,17 @@ def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
             return entry["targets"], "legacy_typed_strategy", entry["source_digest"]
         return None, "legacy_typed_strategy", None
-    for family in (
-        "strategy_set_store", "strategy_set_presets",
-        "fusion_strategy_version", "paper_strategy_presets", "strategy_lab",
-    ):
+    # RS ledgers and selection snapshots are produced by the StrategySet
+    # workflow. Do not fall through to a different strategy family when IDs
+    # collide: a matching fusion/paper ID is not evidence of RS provenance.
+    if source_table and (source_table.startswith("rs_") or source_table == "selection_snapshot"):
+        candidate_families = ("strategy_set_store", "strategy_set_presets")
+    else:
+        candidate_families = (
+            "strategy_set_store", "strategy_set_presets",
+            "fusion_strategy_version", "paper_strategy_presets", "strategy_lab",
+        )
+    for family in candidate_families:
         entry = ledger.get(family, strategy_id, version)
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
             return entry["targets"], family, entry["source_digest"]
