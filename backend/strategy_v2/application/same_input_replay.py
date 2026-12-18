@@ -101,7 +101,7 @@ class FusionPaperReplayEvidenceCollector:
     ) -> dict[str, Any]:
         if start.tzinfo is None or end.tzinfo is None or start >= end:
             raise ValueError("Fusion Paper evidence range must be timezone-aware and non-empty")
-        clauses = ["o.signal_at < ?", "o.expires_at >= ?"]
+        clauses = ["datetime(o.signal_at) < datetime(?)", "datetime(o.expires_at) >= datetime(?)"]
         args: list[Any] = [end.isoformat(), start.isoformat()]
         if strategy_id is not None:
             clauses.append("o.strategy_id = ?")
@@ -127,7 +127,7 @@ class FusionPaperReplayEvidenceCollector:
             )
             order_rows = [dict(zip(order_fields, row)) for row in orders]
             order_ids = [row["order_id"] for row in order_rows]
-            decision_clauses = ["occurred_at >= ?", "occurred_at < ?"]
+            decision_clauses = ["datetime(occurred_at) >= datetime(?)", "datetime(occurred_at) < datetime(?)"]
             decision_args: list[Any] = [start.isoformat(), end.isoformat()]
             if strategy_id is not None:
                 decision_clauses.append("strategy_id = ?")
@@ -169,7 +169,7 @@ class FusionPaperReplayEvidenceCollector:
                            e.reason,e.payload_json,o.side
                     FROM fusion_paper_order_event e
                     JOIN fusion_paper_order o ON o.order_id=e.order_id
-                    WHERE e.order_id IN ({marks}) AND e.occurred_at < ?
+                    WHERE e.order_id IN ({marks}) AND datetime(e.occurred_at) < datetime(?)
                     ORDER BY e.occurred_at,e.event_id""",
                 [*order_ids, end.isoformat()],
             ).fetchall()
@@ -193,7 +193,7 @@ class FusionPaperReplayEvidenceCollector:
                            f.slippage,o.side,o.code
                     FROM fusion_paper_fill f
                     JOIN fusion_paper_order o ON o.order_id=f.order_id
-                    WHERE f.order_id IN ({marks}) AND f.bar_at < ?
+                    WHERE f.order_id IN ({marks}) AND datetime(f.bar_at) < datetime(?)
                     ORDER BY f.bar_at,f.fill_id""",
                 [*order_ids, end.isoformat()],
             ).fetchall()
@@ -205,7 +205,7 @@ class FusionPaperReplayEvidenceCollector:
             } for row in fill_rows]
             no_fill_rows = conn.execute(
                 f"""SELECT no_fill_id,order_id,bar_at,reason
-                    FROM fusion_paper_no_fill WHERE order_id IN ({marks}) AND bar_at < ?
+                    FROM fusion_paper_no_fill WHERE order_id IN ({marks}) AND datetime(bar_at) < datetime(?)
                     ORDER BY bar_at,no_fill_id""",
                 [*order_ids, end.isoformat()],
             ).fetchall()
@@ -260,7 +260,7 @@ class FusionPaperReplayEvidenceCollector:
         """Export manual-account orders/fills; do not invent missing historical transitions."""
         if start.tzinfo is None or end.tzinfo is None or start >= end:
             raise ValueError("manual-paper evidence range must be timezone-aware and non-empty")
-        clauses = ["o.signal_at < ?", "o.expires_at >= ?"]
+        clauses = ["datetime(o.signal_at) < datetime(?)", "datetime(o.expires_at) >= datetime(?)"]
         args: list[Any] = [end.isoformat(), start.isoformat()]
         if account_id is not None:
             clauses.append("o.account_id = ?")
@@ -319,7 +319,7 @@ class FusionPaperReplayEvidenceCollector:
                                e.requested_quantity,e.filled_quantity,e.remaining_quantity,e.reason,o.side
                         FROM fusion_manual_order_event e
                         JOIN fusion_manual_order o ON o.order_id=e.order_id
-                        WHERE e.order_id IN ({marks}) AND e.occurred_at < ?
+                        WHERE e.order_id IN ({marks}) AND datetime(e.occurred_at) < datetime(?)
                         ORDER BY e.occurred_at,e.event_id""",
                     [*order_ids, end.isoformat()],
                 ).fetchall()
@@ -349,7 +349,7 @@ class FusionPaperReplayEvidenceCollector:
                            sf.fee,sf.slippage,s.account_id,s.code
                     FROM fusion_manual_stop_fill sf
                     JOIN fusion_manual_stop s ON s.stop_id=sf.stop_id
-                    WHERE s.parent_order_id IN ({marks}) AND sf.bar_at < ?
+                    WHERE s.parent_order_id IN ({marks}) AND datetime(sf.bar_at) < datetime(?)
                     ORDER BY sf.bar_at,sf.fill_id""",
                 [*order_ids, end.isoformat()],
             ).fetchall()
@@ -396,7 +396,7 @@ class FusionPaperReplayEvidenceCollector:
                     smarks = ",".join("?" for _ in stop_ids)
                     stop_event_rows = conn.execute(
                         f"""SELECT event_id,stop_id,event_type,occurred_at,payload_json
-                            FROM fusion_manual_stop_event WHERE stop_id IN ({smarks}) AND occurred_at < ?
+                            FROM fusion_manual_stop_event WHERE stop_id IN ({smarks}) AND datetime(occurred_at) < datetime(?)
                             ORDER BY occurred_at,event_id""",
                         [*stop_ids, end.isoformat()],
                     ).fetchall()
