@@ -184,7 +184,7 @@ def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
     assert result["coverage"]["order_count"] == 1
     assert result["coverage"]["event_count"] == 3
     assert result["coverage"]["fill_count"] == 2
-    assert result["coverage"]["all_order_fill_totals_match"] is True
+    assert result["coverage"]["all_order_fill_totals_match_as_of_end"] is True
     assert len(result["decision_events"]) == 1
     assert result["decision_events"][0]["payload"] == {}
     assert [item["quantity"] for item in result["fills"]] == [40, 60]
@@ -243,7 +243,7 @@ def test_manual_paper_capture_marks_missing_historical_lifecycle_as_unproven():
 
     assert result["coverage"]["order_count"] == 1
     assert result["coverage"]["fill_count"] == 1
-    assert result["coverage"]["all_order_fill_totals_match"] is True
+    assert result["coverage"]["all_order_fill_totals_match_as_of_end"] is True
     assert result["coverage"]["historical_lifecycle_complete"] is False
     assert result["lifecycle_events"] == []
 
