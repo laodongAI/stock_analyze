@@ -199,3 +199,23 @@ def test_index_daily_history_cooldown_is_independent_per_index_code():
     service.fetch_page("399006", limit=10)
 
     assert calls == ["000001", "399006"]
+
+
+def test_index_daily_history_rejects_stale_eastmoney_window_before_sina_fallback():
+    repository = FakeIndexDailyRepository()
+    calls = []
+
+    def eastmoney(*args):
+        calls.append("eastmoney")
+        return _bars("2026-12-11")
+
+    def sina(*args):
+        calls.append("sina")
+        return _bars("2026-12-14")
+
+    service = _service(repository, eastmoney, (("sina", sina),))
+    rows = service.fetch_page("000001", limit=10)
+
+    assert rows["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-12-14"]
+    assert calls == ["eastmoney", "sina"]
+    assert repository.merged[0][2].attrs["source_provider"] == "sina"
