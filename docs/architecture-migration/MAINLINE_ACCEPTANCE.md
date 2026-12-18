@@ -551,3 +551,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - Added a database-level regression test proving V1 Fusion Paper order lifecycle rows reject UPDATE and DELETE, not merely application-level mutation.
+
+
+- Persisted evidence capture now provides `read_only_sqlite_connection_factory(path)`, which opens a dedicated read-only connection for each capture. Do not pass the V1 thread-local `store.connect()` function to the collector; closing that shared connection could disrupt the running service.
