@@ -15,8 +15,8 @@ SUPPORTED_TIMEFRAMES = ("1m", "5m", "15m", "30m", "60m", "1d", "daily")
 # key, title, category, unit, default threshold, warmup
 _NUMERIC_FEATURES = (
     ("macd_dif", "MACD DIF", "momentum", "price", 0.0, 26),
-    ("macd_dea", "MACD DEA", "momentum", "price", 0.0, 34),
-    ("macd_hist", "MACD柱体", "momentum", "price", 0.0, 34),
+    ("macd_dea", "MACD DEA", "momentum", "price", 0.0, 35),
+    ("macd_hist", "MACD柱体", "momentum", "price", 0.0, 35),
     ("kdj_k", "KDJ-K", "momentum", "index", 50.0, 9),
     ("kdj_d", "KDJ-D", "momentum", "index", 50.0, 9),
     ("kdj_j", "KDJ-J", "momentum", "index", 20.0, 9),
@@ -262,7 +262,7 @@ def build_builtin_registry() -> NodeRegistry:
                 ))
 
     slope_specs = (
-        ("macd_hist", "MACD柱体", "momentum", "price", 34),
+        ("macd_hist", "MACD柱体", "momentum", "price", 35),
         ("kdj_j", "KDJ-J", "momentum", "index", 9),
         ("rsi", "RSI", "momentum", "index", 15),
         ("volume_ratio", "成交量比", "volume", "ratio", 20),
