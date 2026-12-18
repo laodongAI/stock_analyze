@@ -207,3 +207,26 @@ def test_full_replay_parity_rejects_events_after_terminal_order_state(monkeypatc
 
     with pytest.raises(ValueError, match="after terminal state"):
         module.run_full_replay_parity(case)
+
+
+
+def test_full_replay_parity_rejects_changed_suite_binding_and_replay_scope(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["binding"] = {"snapshot_id": "different-suite-snapshot"}
+    with pytest.raises(ValueError, match="suite_binding_hash"):
+        module.run_full_replay_parity(case)
+
+    case = _case()
+    case["replay_scope"]["timeframe"] = "15m"
+    with pytest.raises(ValueError, match="replay_scope_hash"):
+        module.run_full_replay_parity(case)
+
+
+def test_full_replay_parity_rejects_changed_shared_bar_component_inputs(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["bars"][0]["components"]["bar_index"] = 99
+
+    with pytest.raises(ValueError, match="bar_component_input_hash"):
+        module.run_full_replay_parity(case)
