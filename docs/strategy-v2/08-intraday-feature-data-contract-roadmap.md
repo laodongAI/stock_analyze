@@ -276,3 +276,14 @@ NodeSpec 至少包括：
 - Golden Vector 当前明确标记为 pending，未将尚未建立的固定向量冒充已验证。下一步补齐每个 FeatureSpec 的独立 golden vectors 和公式回归。
 
 当前阶段判定：**FeatureSpec 基础目录已建立，公式/单位/窗口语义已登记；Golden Vector 与旧节点映射尚未验收，不能宣称 FeatureSpec 阶段全部完成。**
+
+
+### 首批 Golden Vector 资产记录
+
+- 固定输入与预期输出：`tests/fixtures/strategy_v2/indicator_core_ohlcv_v1.json`。
+- 覆盖首批 17 个输出：MACD DIF/DEA/HIST、KDJ K/D/J、RSI、ATR、成交量均值/比率、单Bar收益、MA5/10/20、EMA12/26、正股-转债相对强弱。
+- 对应回归：`tests/strategy_v2/test_indicator_feature_specs.py::test_indicator_core_golden_vector_matches_all_feature_outputs`。
+- FeatureSpec 统一引用 `indicator-core-ohlcv-v1`，状态仍为 pending；只有在真实执行测试并确认预期值后才能标记 verified。
+- GitHub Actions 在提交 `60afb2c663192d1960ac48cc7e46ee689c2f8304` 上，Ubuntu/Windows测试工作流和最小Runner探测均失败；重跑后仍失败。当前GitHub接口没有提供job steps/logs，无法判定测试是否启动或失败原因。不能将其当作测试通过，也不能据此断言FeatureSpec测试本身失败。
+
+下一步先恢复可用CI runner或在用户本机执行上述定向测试；在获得真实通过结果前，不进入时间对齐阶段的验收。
