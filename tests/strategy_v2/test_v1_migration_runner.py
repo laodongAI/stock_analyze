@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 from stock_analysis import store, strategy_repository
 from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
 from backend.strategy_v2.application.v1_migration_runner import run_v1_migration_batch
@@ -10,7 +12,10 @@ def test_ordered_migration_runner_accounts_for_all_builtin_source_families(tmp_p
     if old is not None:
         old.close()
         delattr(store._local, "conn")
-    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "legacy.db"))
+    source_path = str(tmp_path / "legacy.db")
+    monkeypatch.setattr(store, "DB_PATH", source_path)
+    # Migration readers must never create the source file or bootstrap its schema.
+    sqlite3.connect(source_path).close()
     target = str(tmp_path / "strategy-v2.db")
     monkeypatch.setenv("STRATEGY_V2_DB_PATH", target)
 
