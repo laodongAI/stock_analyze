@@ -202,3 +202,22 @@ def test_historical_import_recovers_after_interruption_between_archive_and_link(
         if connection is not None:
             connection.close()
             delattr(store._local, "conn")
+
+
+def test_explicit_but_malformed_strategy_versions_are_not_treated_as_unbound():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _invalid_strategy_reference_fields,
+        _source_refs,
+    )
+
+    assert _source_refs("rs_event", {"strategy_id": "s1", "version": "bad"}) == []
+    assert _invalid_strategy_reference_fields(
+        "rs_event", {"strategy_id": "s1", "version": "bad"}
+    ) == ["version"]
+    assert _invalid_strategy_reference_fields(
+        "rs_event", {"strategy_id": "s1", "version": None}
+    ) == ["version"]
+    assert _invalid_strategy_reference_fields(
+        "rs_iteration",
+        {"strategy_id": "s1", "from_version": "bad", "to_version": 2},
+    ) == ["from_version"]

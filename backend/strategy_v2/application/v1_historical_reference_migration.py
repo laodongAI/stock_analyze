@@ -194,6 +194,7 @@ def import_v1_historical_records(
                 "source_digest": digest, "primary_key": key_payload,
                 "strategy_links": links,
                 "invalid_json_reference_fields": invalid_json_fields,
+                "invalid_strategy_reference_fields": invalid_strategy_reference_fields,
             })
 
     # Preserve relational edges that are explicit in V1's ledger schema.
@@ -232,6 +233,17 @@ def import_v1_historical_records(
         "invalid_json_reference_field_count": sum(
             len(row.get("invalid_json_reference_fields", [])) for row in results
         ),
+        "invalid_strategy_reference_field_count": sum(
+            len(row.get("invalid_strategy_reference_fields", [])) for row in results
+        ),
+        "invalid_strategy_reference_fields": [
+            {
+                "source_table": row["source_table"],
+                "source_key": row["source_key"],
+                "columns": row["invalid_strategy_reference_fields"],
+            }
+            for row in results if row.get("invalid_strategy_reference_fields")
+        ],
         "invalid_json_reference_fields": [
             {
                 "source_table": row["source_table"],
