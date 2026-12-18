@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
 import json
 import sqlite3
 from typing import Any
@@ -20,6 +21,8 @@ class SQLiteBarSignalStateRepository:
 
     def __init__(self, database_path: str | None = None) -> None:
         self._target = SQLiteDatabaseTarget(strategy_v2_database_path(database_path))
+        if not self._target.is_memory:
+            Path(self._target.database).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:

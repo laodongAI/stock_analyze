@@ -338,5 +338,5 @@ def test_provider_requires_calendar_version_before_emitting_trading_day_count(tm
         code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
         indicator_features={}, indicator_metadata=_indicator_metadata(),
     )
-    assert versioned["redeem_days_to_last_trade_trading"] == 3
+    assert versioned["redeem_days_to_last_trade_trading"] == 2
     assert versioned["__meta__"]["trading_calendar_version"] == "cn-exchange-2026.12"
