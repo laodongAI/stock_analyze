@@ -64,11 +64,11 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
         sink("order", {
             "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
             "code": "123001", "side": "BUY", "quantity": 100, "filled": 0,
-            "status": "pending", "signal_at": "2026-12-15 09:30:00", "reason": "entry",
+            "status": "pending", "signal_at": "2026-12-15 10:00:00", "reason": "entry",
         })
         for index, (qty, filled, bar_end) in enumerate([
-            (40, 40, "2026-12-15 09:35:00"),
-            (60, 100, "2026-12-15 09:40:00"),
+            (40, 40, "2026-12-15 10:05:00"),
+            (60, 100, "2026-12-15 10:10:00"),
         ]):
             sink("fill", {
                 "strategy_id": "strategy-a", "version": 2, "side": "BUY",
@@ -80,7 +80,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
                 "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
                 "code": "123001", "side": "BUY", "quantity": 100, "filled": filled,
                 "status": "filled" if filled == 100 else "pending",
-                "signal_at": "2026-12-15 09:30:00", "reason": "entry",
+                "signal_at": "2026-12-15 10:00:00", "reason": "entry",
             })
         sink("account", {"strategy_id": "strategy-a", "version": 2, "cash": 8995})
         sink("position", {
@@ -106,6 +106,10 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
 
     assert result["input_fingerprint"] == _fingerprint(inputs)
     assert [item["filled_quantity"] for item in result["order_events"]] == [0, 40, 100]
+    assert result["order_events"][0]["order_key"] == adapters._canonical_order_key(
+        "123001", "BUY", "2026-12-15T02:00:00+00:00"
+    )
+    assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
     assert [item["quantity"] for item in result["fills"]] == [40, 60]
     assert result["economic_ledger"]["position_quantity"] == 100
     assert result["economic_ledger"]["market_value"] == 10100
@@ -171,7 +175,10 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert result["input_fingerprint"] == _fingerprint(inputs)
     assert runner.kwargs["run_id"] == "replay-run-v2"
     assert [item["status"] for item in result["order_events"]] == ["open", "filled"]
-    assert result["fills"][0]["event_key"] == "v2-order"
+    assert result["order_events"][0]["order_key"] == adapters._canonical_order_key(
+        "123001", "BUY", "2026-12-15T02:00:00+00:00"
+    )
+    assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["fill_count"] == 1
 
