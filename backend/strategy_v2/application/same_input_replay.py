@@ -231,20 +231,31 @@ class FusionPaperReplayEvidenceCollector:
                     "status", "exit_at", "exit_price", "exit_fee", "realized_pnl", "exit_quantity",
                 )
                 positions = [dict(zip(fields, row)) for row in position_rows]
+            events_by_order: dict[str, list[dict[str, Any]]] = {}
+            for event in events:
+                events_by_order.setdefault(event["order_key"], []).append(event)
+            all_orders_have_created_events = all(
+                events_by_order.get(order["order_id"])
+                and events_by_order[order["order_id"]][0]["event"] == "created"
+                for order in order_rows
+            )
+            all_order_fill_totals_match = all(
+                events_by_order.get(order["order_id"])
+                and sum(fill["quantity"] for fill in fills if fill["order_id"] == order["order_id"])
+                    == events_by_order[order["order_id"]][-1]["filled_quantity"]
+                for order in order_rows
+            )
             return {
                 "orders": order_rows, "order_events": events, "fills": fills,
                 "no_fills": no_fills, "decision_events": decision_events, "positions": positions,
+                "order_snapshot_scope": "current_persisted_state_not_point_in_time",
                 "position_snapshot_scope": "current_persisted_state_not_point_in_time",
                 "coverage": {
                     "order_count": len(order_rows), "event_count": len(events),
                     "fill_count": len(fills), "no_fill_count": len(no_fills),
                     "position_count": len(positions),
-                    "all_orders_have_events": all(any(e["order_key"] == o["order_id"] for e in events)
-                                                   for o in order_rows),
-                    "all_order_fill_totals_match": all(
-                        sum(f["quantity"] for f in fills if f["order_id"] == o["order_id"])
-                        == int(o["filled_quantity"]) for o in order_rows
-                    ),
+                    "all_orders_have_created_events": all_orders_have_created_events,
+                    "all_order_fill_totals_match_as_of_end": all_order_fill_totals_match,
                 },
             }
         finally:
@@ -343,7 +354,10 @@ class FusionPaperReplayEvidenceCollector:
             lifecycle_complete = bool(lifecycle_table) and all(
                 lifecycle_by_order.get(order["order_id"])
                 and lifecycle_by_order[order["order_id"]][0]["event"] == "created"
-                and lifecycle_by_order[order["order_id"]][-1]["status"] == order["status"]
+                and lifecycle_by_order[order["order_id"]][-1]["requested_quantity"]
+                    == int(order["requested_quantity"])
+                and lifecycle_by_order[order["order_id"]][-1]["filled_quantity"]
+                    == sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
                 for order in orders
             )
             stop_rows = conn.execute(
@@ -415,9 +429,10 @@ class FusionPaperReplayEvidenceCollector:
                     "order_count": len(orders), "fill_count": len(fills),
                     "stop_fill_count": len(stop_fills), "account_count": len(accounts),
                     "position_count": len(positions),
-                    "all_order_fill_totals_match": all(
-                        sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
-                        == int(order["filled_quantity"])
+                    "all_order_fill_totals_match_as_of_end": all(
+                        lifecycle_by_order.get(order["order_id"])
+                        and sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
+                            == lifecycle_by_order[order["order_id"]][-1]["filled_quantity"]
                         for order in orders
                     ),
                     "historical_lifecycle_complete": lifecycle_complete,
