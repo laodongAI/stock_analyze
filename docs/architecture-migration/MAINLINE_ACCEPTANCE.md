@@ -583,3 +583,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 - Selection parity is part of the overall full-replay acceptance status. A missing V2 snapshot at a V1 selection Bar is classified as `insufficient_data/not_proven`; it is not mislabeled as a strategy divergence. A complete but different top-10 list is a real divergence.
 - Latest hosted CI/probe attempt for code commit `cc9d246bdef4afd66b2e1e0255f2dcbd0bc74c26`: Ubuntu backend, Ubuntu frontend, Windows backend and both minimal runner probes all terminated with empty step lists. No checkout, test, typecheck or build step ran. The runner allocation blocker remains unresolved.
+
+
+- Adapter regression fixtures now exercise both production selection-capture paths: V1 Session `pool` sink events and V2 native selection evidence from BacktestRunner decisions. Selection snapshot timestamps are normalized to UTC before cross-engine matching, so equivalent Shanghai and UTC representations are not treated as different Bars.
+- Latest CI attempt after this code update: runs `50220210229` (Ubuntu backend/frontend) and `50220210260` (Windows backend) all ended before the first step; the job step lists are empty. This is runner provisioning failure evidence, not a pytest or frontend build result.
