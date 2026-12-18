@@ -7,7 +7,7 @@
 
 tests/strategy_v2/fixtures/bond_point_in_time_golden_vectors.json
 
-单一向量包含历史 profile、market_tick、call/put 事件、版本化合成交易日历和八项数值输出。每个 FeatureSpec 的 golden_vector_id 与 fixture 对应。
+单一向量包含历史 profile、market_tick、call/put 事件、版本化合成交易日历、八项数值输出，以及回售状态和两种事件阶段输出。每个 FeatureSpec 的 golden_vector_id 与 fixture 对应。
 
 | Feature | 合成预期 | 单位 |
 |---|---:|---|
@@ -18,7 +18,7 @@ tests/strategy_v2/fixtures/bond_point_in_time_golden_vectors.json
 | redeem_days_to_last_trade_calendar | 5 | calendar_day |
 | redeem_days_to_redemption_calendar | 7 | calendar_day |
 | redeem_days_to_last_trade_trading | 3 | trading_day |
-| redeem_days_to_redemption_trading | 5 | trading_day |
+| redeem_days_to_redemption_trading | 5 | trading_day |\n| is_resale_active | true | boolean |\n| redeem_event_stage | announced | event_stage |\n| resale_event_stage | active | event_stage |
 
 合成交易日历明确列出 2026-04-02、04-03、04-06、04-07、04-08；它不代表真实交易所节假日安排。
 

@@ -245,6 +245,6 @@ python scripts/audit_bond_feature_coverage.py --database data_cache/store.db --s
 - 强赎最后交易日/赎回日自然日与交易日倒计时；
 - 规范 call/put 事件及阶段。
 
-八项数值 FeatureSpec 已关联独立 golden_vector_id。当前向量使用明确的合成输入和合成交易日历，只验证公式、单位、点时选择和 UNKNOWN 边界；不是交易所历史数据证据。
+八项数值 FeatureSpec，以及 is_resale_active、redeem_event_stage、resale_event_stage 三项布尔/枚举 FeatureSpec，均已关联独立 golden_vector_id。当前向量使用明确的合成输入和合成交易日历，只验证公式、单位、点时选择和 UNKNOWN 边界；不是交易所历史数据证据。
 
 因此 FeatureSpec.golden_vector_status 仍全部为 pending，DEFAULT_FEATURE_TYPES 仍关闭这些新特征。必须先运行 Golden Vector、真实历史覆盖审计和历史回放对照，才能逐项将状态提升为 verified。

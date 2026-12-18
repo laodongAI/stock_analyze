@@ -200,10 +200,13 @@ class V1BondFeatureProvider:
             feature_units[key] = "calendar_day" if key.endswith("_calendar") else "trading_day"
         features["redeem_event_stage"] = event_features["stage"]
         feature_validity["redeem_event_stage"] = event_features["stage_valid"]
+        feature_units["redeem_event_stage"] = "event_stage"
         resale_status = (
             str(latest_resale_event["event_status"] or "").strip().casefold()
             if latest_resale_event is not None else ""
         )
+        feature_units["is_resale_active"] = "boolean"
+        feature_units["resale_event_stage"] = "event_stage"
         if latest_resale_event is not None and resale_status in {
             "sellback_active", "resale_active", "回售中", "实施回售"
         }:

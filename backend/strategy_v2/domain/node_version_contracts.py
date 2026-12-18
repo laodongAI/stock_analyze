@@ -81,9 +81,10 @@ class NodeFeatureBinding:
     requires_completed_bar: bool | None
     required_metadata: tuple[str, ...]
     output_type: str | None
+    allowed_values: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "input_key": self.input_key, "feature_id": self.feature_id,
             "asset_scope": self.asset_scope, "series_offset": self.series_offset,
             "binding_status": self.binding_status,
@@ -99,6 +100,10 @@ class NodeFeatureBinding:
             "required_metadata": self.required_metadata,
             "output_type": self.output_type,
         }
+        # Preserve legacy contract hashes for numeric/boolean features.
+        if self.allowed_values:
+            payload["allowed_values"] = list(self.allowed_values)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +143,7 @@ def _build_feature_binding(
         return NodeFeatureBinding(
             input_key, None, asset_scope, offset, "not_in_feature_spec",
             None, None, None, expected_unit, None, None, None, None,
-            None, None, (), (), (), None, (), expected_type,
+            None, None, (), (), (), None, (), expected_type, (),
         )
     status = "bound"
     if asset_scope is not None and asset_scope not in spec.asset_scope:
@@ -163,6 +168,7 @@ def _build_feature_binding(
         requires_completed_bar=spec.requires_completed_bar,
         required_metadata=spec.required_metadata,
         output_type=spec.output_type,
+        allowed_values=spec.allowed_values,
     )
 
 

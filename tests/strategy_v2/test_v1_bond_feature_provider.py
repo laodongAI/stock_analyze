@@ -431,7 +431,11 @@ def test_point_in_time_bond_features_match_synthetic_golden_vector(tmp_path):
         indicator_metadata=_indicator_metadata(),
     )
     for feature_id, spec in vector["feature_vectors"].items():
-        assert features[feature_id] == pytest.approx(spec["expected"])
+        expected = spec["expected"]
+        if isinstance(expected, (bool, str)):
+            assert features[feature_id] == expected
+        else:
+            assert features[feature_id] == pytest.approx(expected)
         assert features["__meta__"]["feature_units"][feature_id] == spec["unit"]
         assert features["__meta__"]["feature_validity"][feature_id] is True
     assert features["premium_rate"] == pytest.approx(25.5)

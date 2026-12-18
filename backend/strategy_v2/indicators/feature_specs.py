@@ -25,6 +25,7 @@ class FeatureSpec:
     golden_vector_id: str | None = None
     golden_vector_status: str = "pending"
     unit_semantics: str = ""
+    allowed_values: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.feature_id.strip() or not self.semantic_version.strip():
@@ -37,8 +38,14 @@ class FeatureSpec:
             raise ValueError(f"formula and window semantics are required: {self.feature_id}")
         if self.warmup_bars < 1:
             raise ValueError(f"warmup_bars must be positive: {self.feature_id}")
-        if self.output_type != "number":
+        if self.output_type not in {"number", "boolean", "string"}:
             raise ValueError(f"unsupported output type: {self.feature_id}")
+        if self.output_type != "number" and self.value_range is not None:
+            raise ValueError(f"value_range only applies to numeric features: {self.feature_id}")
+        if self.output_type == "string" and not self.allowed_values:
+            raise ValueError(f"string features require allowed_values: {self.feature_id}")
+        if self.output_type != "string" and self.allowed_values:
+            raise ValueError(f"allowed_values only applies to string features: {self.feature_id}")
         if self.value_range is not None and self.value_range[0] > self.value_range[1]:
             raise ValueError(f"invalid value range: {self.feature_id}")
         if self.golden_vector_status not in {"pending", "verified"}:
@@ -213,6 +220,49 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "unknown", requires_completed_bar=False,
             required_metadata=("trading_calendar_version",),
             golden_vector_id="bond-redeem-date-trading-synthetic-v1",
+        ),
+        FeatureSpec(
+            "is_resale_active", "1.0.0", ("bond",),
+            ("bond_profile_event_history.event_type", "bond_profile_event_history.event_status",
+             "bond_profile_event_history.observed_at", "decision.as_of"),
+            periods,
+            "event_type in (put,resale,sellback) and event_status in "
+            "(sellback_active,resale_active,回售中,实施回售)",
+            (), "boolean", 1,
+            "Boolean state from the latest point-in-time observed put/resale event; UNKNOWN when no trusted event state exists.",
+            "unknown", requires_completed_bar=False, output_type="boolean",
+            unit_semantics="three-valued boolean: true/false when a trusted latest event exists, otherwise UNKNOWN.",
+            golden_vector_id="bond-resale-active-synthetic-v1",
+        ),
+        FeatureSpec(
+            "redeem_event_stage", "1.0.0", ("bond",),
+            ("bond_profile_event_history.event_type", "bond_profile_event_history.event_status",
+             "bond_profile_event_history.announced_date", "bond_profile_event_history.effective_date",
+             "bond_profile_event_history.last_trade_date", "bond_profile_event_history.redemption_date",
+             "bond_profile_event_history.observed_at", "decision.as_of"),
+            periods,
+            "point_in_time_redemption_event_stage(event_status,event_dates,as_of)",
+            (), "event_stage", 1,
+            "Lifecycle phase of the latest as-of-observed redemption event.",
+            "unknown", requires_completed_bar=False, output_type="string",
+            unit_semantics="categorical event phase; not a numeric score.",
+            allowed_values=("unknown", "not_triggered", "announced", "processing",
+                            "triggered", "execution_window", "last_trade_passed",
+                            "completed", "cancelled"),
+            golden_vector_id="bond-redeem-event-stage-synthetic-v1",
+        ),
+        FeatureSpec(
+            "resale_event_stage", "1.0.0", ("bond",),
+            ("bond_profile_event_history.event_type", "bond_profile_event_history.event_status",
+             "bond_profile_event_history.observed_at", "decision.as_of"),
+            periods,
+            "point_in_time_resale_event_stage(event_type,event_status,as_of)",
+            (), "event_stage", 1,
+            "Lifecycle phase of the latest as-of-observed put/resale event.",
+            "unknown", requires_completed_bar=False, output_type="string",
+            unit_semantics="categorical resale phase; not a numeric score.",
+            allowed_values=("unknown", "active"),
+            golden_vector_id="bond-resale-event-stage-synthetic-v1",
         ),
     )
 

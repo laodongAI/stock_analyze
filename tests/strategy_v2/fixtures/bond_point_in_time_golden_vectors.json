@@ -82,6 +82,21 @@
       "golden_vector_id": "bond-redeem-date-trading-synthetic-v1",
       "expected": 5,
       "unit": "trading_day"
+    },
+    "is_resale_active": {
+      "golden_vector_id": "bond-resale-active-synthetic-v1",
+      "expected": true,
+      "unit": "boolean"
+    },
+    "redeem_event_stage": {
+      "golden_vector_id": "bond-redeem-event-stage-synthetic-v1",
+      "expected": "announced",
+      "unit": "event_stage"
+    },
+    "resale_event_stage": {
+      "golden_vector_id": "bond-resale-event-stage-synthetic-v1",
+      "expected": "active",
+      "unit": "event_stage"
     }
   }
 }
