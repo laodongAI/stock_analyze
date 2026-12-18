@@ -322,7 +322,8 @@ def test_full_replay_parity_normalizes_lifecycle_timestamps_across_timezones(mon
     result = module.run_full_replay_parity(case)
 
     assert result["orders"]["status"] == "parity"
-    assert result["status"] == "parity"
+    assert result["status"] == "not_proven"
+    assert result["fifo_accounting"]["status"] == "insufficient_data"
 
 
 
