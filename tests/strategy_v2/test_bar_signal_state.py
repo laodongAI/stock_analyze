@@ -53,3 +53,28 @@ def test_duplicate_bar_is_idempotent_and_does_not_retrigger():
     assert duplicate.triggered is False
     assert duplicate.reason == "duplicate_bar"
     assert duplicate.state == first.state
+
+
+def test_same_completed_bar_history_replays_to_identical_state():
+    start = datetime(2026, 12, 18, 9, 35, tzinfo=timezone.utc)
+    observations = [
+        (True, 1), (True, 2), (True, 3), (False, 4),
+        (True, 5), (True, 6), (True, 7),
+    ]
+
+    def replay():
+        current = _state()
+        transitions = []
+        for offset, (truth, bar_index) in enumerate(observations):
+            transition = advance_bar_signal_state(
+                current, bar_timestamp=start + timedelta(minutes=5 * offset),
+                bar_index=bar_index, truth=truth, confirm_bars=2, cooldown_bars=2,
+            )
+            current = transition.state
+            transitions.append((transition.triggered, transition.reason))
+        return current, transitions
+
+    first_state, first_transitions = replay()
+    second_state, second_transitions = replay()
+    assert first_state == second_state
+    assert first_transitions == second_transitions
