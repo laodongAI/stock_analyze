@@ -54,7 +54,7 @@ execution_mode + account_id + run_id + strategy asset_id + 精确 version + symb
 
 未声明时默认 confirm_bars=1、cooldown_bars=0，保持单 Bar 信号语义。运行时按已完成 Bar 的稳定 bar_index 推进状态；FALSE/UNKNOWN 打断连续确认，缺失序号重置连续计数，重复/乱序 Bar 不推进。状态写入新表 strategy_bar_signal_state_v2，通过 SQLite BEGIN IMMEDIATE + expected_revision CAS 持久化；旧无运行作用域表保留但不参与新状态读取。并发 revision 冲突时阻断新增仓位。
 
-表达式策略每个 Bar 都推进 buy/sell 三值状态。原生策略根据统一原生决策 action 推进对应状态；HOLD/其他动作重置候选确认。紧急止损退出绕过 cooldown/确认门槛。
+表达式策略每个 Bar 都推进 buy/sell 三值状态。原生策略根据统一原生决策 action 推进对应状态；HOLD/其他动作重置候选确认。紧急止损退出绕过 cooldown/确认门槛。若 Bar 状态存储不可用或 revision 冲突，BUY fail-closed；SELL 采用 exit-bypass，避免状态仓储故障阻断退出。卖出委托不要求信号 Bar 的 bond_price，成交价格仍由后续可执行 Bar 决定。
 
 ## 4. 尚未完成与限制
 
