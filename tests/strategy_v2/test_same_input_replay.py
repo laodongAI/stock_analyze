@@ -40,6 +40,7 @@ def _runner_result(inputs):
         key: inputs[key] for key in (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
+            "bar_components", "replay_scope",
         )
     })
     return {

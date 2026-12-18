@@ -6,6 +6,7 @@ the exact provenance needed by the V2 native ledger.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sqlite3
 from typing import Any

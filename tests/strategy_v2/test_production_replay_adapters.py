@@ -40,7 +40,7 @@ def _inputs():
             {name: {"suite_snapshot_id": "suite-snapshot-v2",
                     "snapshot_id": "market-snapshot-1", "bar_index": index}
              for name in ("selection", "buy", "sell", "risk", "execution")}
-            for index in range(2)
+            for index in range(3)
         ],
         "replay_scope": scope,
     }

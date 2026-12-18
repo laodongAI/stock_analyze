@@ -522,9 +522,8 @@ class FusionPaperReplayEvidenceCollector:
                     "stop_fill_count": len(stop_fills), "account_count": len(accounts),
                     "position_count": len(positions),
                     "all_order_fill_totals_match_as_of_end": all(
-                        lifecycle_by_order.get(order["order_id"])
-                        and sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
-                            == lifecycle_by_order[order["order_id"]][-1]["filled_quantity"]
+                        sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
+                        == int(order["filled_quantity"])
                         for order in orders
                     ),
                     "historical_lifecycle_complete": lifecycle_complete,
