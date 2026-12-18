@@ -762,8 +762,12 @@ class ManualPaperLedgerRepository:
                             (uuid.uuid4().hex,order_id,order["account_id"],order["code"],
                              float(stop_price[0]),qty,bar_at,now,now),
                         )
-                reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)                reserve_qty_left = int(order["reserved_quantity"] or 0)
-            else:                cash_proceeds = float(plan["cash_proceeds"])
+                # 买入成交：扣除本次成交占用的冻结资金，并保留订单的冻结数量口径。
+                reserve_left = max(0.0, float(order["reserved_cash"] or 0) - reserve_part)
+                reserve_qty_left = int(order["reserved_quantity"] or 0)
+            else:
+                # 卖出成交：从成交计划取得实际回款，随后更新持仓与可用资金。
+                cash_proceeds = float(plan["cash_proceeds"])
                 if not math.isfinite(cash_proceeds) or cash_proceeds < 0:
                     raise ValueError("Application SELL fill plan cash proceeds must be finite and non-negative")
                 conn.execute(

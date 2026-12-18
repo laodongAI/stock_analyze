@@ -285,7 +285,8 @@ async function inspectBacktestData(): Promise<void> {
 }
 
 onMounted(() => { void loadSuites(); });
-watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
+// 已删除遗留的 activeKind/selectedAssetId 监听：策略资产构建已迁至资产管理页，
+// 这些状态在本组件中不存在，保留会导致 vue-tsc 类型检查失败。
 watch(selectedSuiteId, () => {
   suiteRiskReport.value = null;
   suiteApproval.value = null;

@@ -187,10 +187,13 @@ export interface StrategyFeatureSummary {
 }
 
 export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]> {
-  const response = await apiGet<{ ok: boolean; features: StrategyFeatureSummary[] }>(
+  // 后端特征目录按蛇形字段（value_type）返回原始 JSON，
+  // 因此响应泛型先声明为原始结构，再映射为前端驼峰的 StrategyFeatureSummary。
+  const response = await apiGet<{ ok: boolean; features: Array<{ key: string; value_type: string }> }>(
     "/api/v2/strategy/features",
   );
   if (!response.ok) throw new Error("策略特征目录加载失败");
+  // 逐条转换字段命名，并把字符串值域收窄为联合类型（后端目录来源受控，可安全断言）。
   return response.features.map((feature) => ({ key: feature.key, valueType: feature.value_type as StrategyFeatureSummary["valueType"] }));
 }
 

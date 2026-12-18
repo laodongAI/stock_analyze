@@ -30,7 +30,15 @@ class IndexDailyHistoryService:
         self.now = now or pd.Timestamp.now
         self._retry_after: dict[str, float] = {}
 
-    def _fetch_window(\n        self, code: str, beg: str, end: str,\n        minimum_latest_date: pd.Timestamp | None = None,\n    ) -> pd.DataFrame | None:
+    def _fetch_window(
+        self,
+        code: str,
+        beg: str,
+        end: str,
+        minimum_latest_date: pd.Timestamp | None = None,
+    ) -> pd.DataFrame | None:
+        """按配置顺序尝试数据源，返回首个通过日期校验的规范化日线窗口。"""
+        # 主数据源与备用源共同组成有序故障转移链。
         providers = (("eastmoney", self.fetch_eastmoney), *self.fetch_fallbacks)
         errors = []
         start_date = pd.to_datetime(beg, format="%Y%m%d")
