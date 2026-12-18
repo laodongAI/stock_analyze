@@ -16,7 +16,7 @@ from backend.strategy_v2.infrastructure.strategy_repository import (
     SQLiteStrategyRepository, content_hash,
 )
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
-from stock_analysis import store
+from backend.strategy_v2.infrastructure.v1_source_database import open_v1_source_readonly
 from backend.strategy_v2.application.ports.migration_repositories import MigrationManifestPort
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     MigrationManifest,
@@ -218,16 +218,16 @@ def import_v1_fusion_versions_native(
     if not validation.valid:
         raise V1FusionMigrationError("reserved migration feature is unavailable")
 
-    conn = store.connect()
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master "
-        "WHERE type='table' AND name='fusion_strategy_version'"
-    ).fetchone()
-    if not exists:
-        return {"source_count": 0, "migrated_count": 0, "status": "source_table_absent",
-                "execution_enabled": False}
-    rows = conn.execute("""SELECT strategy_id,version,name,description,config_json,execution_json,created_at
-        FROM fusion_strategy_version ORDER BY strategy_id,version""").fetchall()
+    with open_v1_source_readonly() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='table' AND name='fusion_strategy_version'"
+        ).fetchone()
+        if not exists:
+            return {"source_count": 0, "migrated_count": 0, "status": "source_table_absent",
+                    "execution_enabled": False}
+        rows = conn.execute("""SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+            FROM fusion_strategy_version ORDER BY strategy_id,version""").fetchall()
     results = []
     for row in rows:
         raw = {"strategy_id": str(row[0]), "version": int(row[1]),
