@@ -30,7 +30,7 @@ class IndexDailyHistoryService:
         self.now = now or pd.Timestamp.now
         self._retry_after: dict[str, float] = {}
 
-    def _fetch_window(self, code: str, beg: str, end: str) -> pd.DataFrame | None:
+    def _fetch_window(\n        self, code: str, beg: str, end: str,\n        minimum_latest_date: pd.Timestamp | None = None,\n    ) -> pd.DataFrame | None:
         providers = (("eastmoney", self.fetch_eastmoney), *self.fetch_fallbacks)
         errors = []
         start_date = pd.to_datetime(beg, format="%Y%m%d")
@@ -47,6 +47,8 @@ class IndexDailyHistoryService:
                 daily = daily.loc[(dates >= start_date) & (dates <= end_date)].copy()
                 if daily.empty:
                     raise ValueError("provider returned no bars inside the requested date window")
+                if minimum_latest_date is not None and pd.Timestamp(daily["date"].max()).date() < minimum_latest_date.date():
+                    raise ValueError("provider daily window does not reach the latest expected trading date")
                 daily.attrs.update(getattr(raw, "attrs", {}))
                 daily.attrs["source_provider"] = provider_name
                 return daily
@@ -76,6 +78,7 @@ class IndexDailyHistoryService:
                 )
                 daily = self._fetch_window(
                     code, beg, now.strftime("%Y%m%d"),
+                    minimum_latest_date=target,
                 )
                 if daily is not None and not daily.empty:
                     self.repository.merge_daily("index", code, daily)
