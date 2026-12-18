@@ -104,6 +104,11 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
                 "status": "filled" if filled == 100 else "pending",
                 "signal_at": "2026-12-15 10:00:00", "reason": "entry",
             })
+        sink("event", {
+            "strategy_id": "strategy-a", "version": 2, "event_type": "pool",
+            "occurred_at": "2026-12-15 10:00:00",
+            "detail": {"codes": [f"{123001 + index:06d}" for index in range(10)], "candidates": 318},
+        })
         sink("account", {"strategy_id": "strategy-a", "version": 2, "cash": 8995})
         sink("position", {
             "strategy_id": "strategy-a", "version": 2, "position_id": "p1",
@@ -136,6 +141,8 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
     assert result["economic_ledger"]["position_quantity"] == 100
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["fill_count"] == 2
+    assert result["selection_events"][0]["candidate_count"] == 318
+    assert len(result["selection_events"][0]["selected_codes"]) == 10
 
 
 def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
@@ -213,6 +220,8 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["fill_count"] == 1
+    assert result["selection_events"][0]["candidate_count"] == 318
+    assert len(result["selection_events"][0]["selected_codes"]) == 10
 
 
 
