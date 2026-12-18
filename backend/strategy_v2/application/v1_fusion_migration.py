@@ -7,6 +7,7 @@ an explicit unsupported placeholder, never a fabricated equivalent.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from typing import Any, Mapping
 
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -218,7 +219,7 @@ def import_v1_fusion_versions_native(
     if not validation.valid:
         raise V1FusionMigrationError("reserved migration feature is unavailable")
 
-    with open_v1_source_readonly() as conn:
+    with closing(open_v1_source_readonly()) as conn:
         exists = conn.execute(
             "SELECT 1 FROM sqlite_master "
             "WHERE type='table' AND name='fusion_strategy_version'"
