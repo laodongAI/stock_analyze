@@ -229,9 +229,9 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "event_type in (put,resale,sellback) and event_status in "
             "(sellback_active,resale_active,回售中,实施回售)",
             (), "boolean", 1,
-            "Boolean state from the latest point-in-time observed put/resale event; UNKNOWN when no trusted event state exists.",
+            "TRUE only for explicit active put/resale statuses; UNKNOWN for absent or unrecognized statuses until the source status taxonomy is verified.",
             "unknown", requires_completed_bar=False, output_type="boolean",
-            unit_semantics="three-valued boolean: true/false when a trusted latest event exists, otherwise UNKNOWN.",
+            unit_semantics="three-valued boolean: TRUE for explicit active statuses; otherwise UNKNOWN until inactive status semantics are standardized.",
             golden_vector_id="bond-resale-active-synthetic-v1",
         ),
         FeatureSpec(

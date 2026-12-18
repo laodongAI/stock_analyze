@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 
+from backend.strategy_v2.domain.node_version_contracts import _build_feature_binding
 from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES
 from backend.strategy_v2.indicators.feature_specs import (
     build_all_feature_specs, build_point_in_time_bond_feature_specs,
