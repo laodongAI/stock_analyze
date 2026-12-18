@@ -52,10 +52,18 @@ def _case():
         "cash": 10000.0, "position_quantity": 0, "market_value": 0.0,
         "total_fees": 10.055, "net_asset_value": 10000.0, "total_pnl": 0.0,
     }
+    fingerprint = _fingerprint()
+    canonical_timestamps = json.dumps(
+        [item["timestamp"] for item in bars],
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    )
+    fingerprint["bar_sequence_hash"] = hashlib.sha256(
+        canonical_timestamps.encode()
+    ).hexdigest()
     return {
         "binding": {"snapshot_id": "suite-snapshot-1"},
         "market_snapshot_id": "market-snapshot-1",
-        "input_fingerprint": _fingerprint(),
+        "input_fingerprint": fingerprint,
         "bars": bars,
         "v1_fills": fills_v1,
         "v2_fills": fills_v2,
@@ -140,4 +148,14 @@ def test_full_replay_parity_requires_every_shared_input_fingerprint(monkeypatch)
     case["input_fingerprint"].pop("market_snapshot_hash")
 
     with pytest.raises(ValueError, match="fingerprint missing"):
+        module.run_full_replay_parity(case)
+
+
+
+def test_full_replay_parity_rejects_forged_bar_sequence_fingerprint(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["input_fingerprint"]["bar_sequence_hash"] = "0" * 64
+
+    with pytest.raises(ValueError, match="does not match"):
         module.run_full_replay_parity(case)
