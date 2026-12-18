@@ -241,3 +241,67 @@ def test_manual_paper_capture_marks_missing_historical_lifecycle_as_unproven():
     assert result["coverage"]["all_order_fill_totals_match"] is True
     assert result["coverage"]["historical_lifecycle_complete"] is False
     assert result["lifecycle_events"] == []
+
+
+
+def test_manual_paper_capture_exports_append_only_order_events():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+        CREATE TABLE fusion_manual_order (
+            order_id TEXT,account_id TEXT,code TEXT,side TEXT,order_type TEXT,limit_price REAL,
+            requested_quantity INTEGER,filled_quantity INTEGER,reserved_cash REAL,reserved_quantity INTEGER,
+            stop_price REAL,risk_amount REAL,risk_pct REAL,status TEXT,signal_at TEXT,expires_at TEXT,reason TEXT
+        );
+        CREATE TABLE fusion_manual_fill (
+            fill_id TEXT,order_id TEXT,bar_at TEXT,price REAL,quantity INTEGER,fee REAL,slippage REAL,created_at TEXT
+        );
+        CREATE TABLE fusion_manual_stop (
+            stop_id TEXT,parent_order_id TEXT,account_id TEXT,code TEXT
+        );
+        CREATE TABLE fusion_manual_stop_fill (
+            fill_id TEXT,stop_id TEXT,bar_at TEXT,price REAL,quantity INTEGER,fee REAL,slippage REAL,created_at TEXT
+        );
+        CREATE TABLE fusion_manual_account (
+            account_id TEXT,initial_cash REAL,available_cash REAL,frozen_cash REAL,realized_pnl REAL,status TEXT
+        );
+        CREATE TABLE fusion_manual_position (
+            position_id TEXT,account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL,entry_fee REAL,
+            last_price REAL,realized_pnl REAL,opened_at TEXT,updated_at TEXT
+        );
+        CREATE TABLE fusion_manual_order_event (
+            event_id TEXT,order_id TEXT,event_type TEXT,occurred_at TEXT,status TEXT,
+            requested_quantity INTEGER,filled_quantity INTEGER,remaining_quantity INTEGER,reason TEXT,payload_json TEXT
+        );
+        CREATE TABLE fusion_manual_stop_event (
+            event_id TEXT,stop_id TEXT,event_type TEXT,occurred_at TEXT,payload_json TEXT
+        );
+    """)
+    start = "2026-12-15T01:30:00+00:00"
+    end = "2026-12-15T03:00:00+00:00"
+    conn.execute(
+        "INSERT INTO fusion_manual_order VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("m2", "a2", "123001", "BUY", "LIMIT", 100, 10, 10, 0, 0,
+         98, 20, 0.02, "filled", start, end, "manual buy"),
+    )
+    conn.execute(
+        "INSERT INTO fusion_manual_fill VALUES (?,?,?,?,?,?,?,?)",
+        ("mf2", "m2", "2026-12-15T01:35:00+00:00", 100, 10, 0.5, 0.1, start),
+    )
+    conn.executemany(
+        "INSERT INTO fusion_manual_order_event VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            ("me1", "m2", "created", start, "pending", 10, 0, 10, "", "{}"),
+            ("me2", "m2", "fill", "2026-12-15T01:35:00+00:00", "filled", 10, 10, 0, "", "{}"),
+        ],
+    )
+    conn.execute(
+        "INSERT INTO fusion_manual_account VALUES (?,?,?,?,?,?)",
+        ("a2", 100000, 99000, 0, 0, "active"),
+    )
+    result = module.FusionPaperReplayEvidenceCollector(lambda: conn).collect_manual(
+        start=datetime.fromisoformat(start), end=datetime.fromisoformat(end), account_id="a2",
+    )
+
+    assert result["coverage"]["historical_lifecycle_complete"] is True
+    assert [event["event"] for event in result["lifecycle_events"]] == ["created", "fill"]
+    assert result["lifecycle_events"][-1]["remaining_quantity"] == 0
