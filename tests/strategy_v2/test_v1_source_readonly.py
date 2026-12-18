@@ -72,5 +72,6 @@ def test_strategy_inventory_does_not_bootstrap_legacy_source_schema(
 
     result = audit_v1_strategy_inventory(target_database_path=target)
 
-    assert result["source_inventory"]["history_and_references"]["table_counts"] == {}
+    counts = result["source_inventory"]["history_and_references"]["table_counts"]
+    assert counts and all(value == 0 for value in counts.values())
     assert before == _tables(path) == {"sentinel"}
