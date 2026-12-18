@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 import pandas as pd
@@ -27,6 +28,7 @@ class IndexDailyHistoryService:
         self.normalizer = normalizer
         self.logger = logger or logging.getLogger(__name__)
         self.now = now or pd.Timestamp.now
+        self._retry_after: dict[str, float] = {}
 
     def _fetch_window(self, code: str, beg: str, end: str) -> pd.DataFrame | None:
         providers = (("eastmoney", self.fetch_eastmoney), *self.fetch_fallbacks)
@@ -66,16 +68,21 @@ class IndexDailyHistoryService:
         last_date = latest["date"].max() if not latest.empty else None
         target = pd.Timestamp(self.repository.last_trading_day())
         if last_date is None or last_date.date() < target.date():
-            beg = (
-                (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d")
-                if last_date is not None
-                else (now - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
-            )
-            daily = self._fetch_window(
-                code, beg, now.strftime("%Y%m%d"),
-            )
-            if daily is not None and not daily.empty:
-                self.repository.merge_daily("index", code, daily)
+            if time.monotonic() >= self._retry_after.get(str(code), 0.0):
+                beg = (
+                    (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d")
+                    if last_date is not None
+                    else (now - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
+                )
+                daily = self._fetch_window(
+                    code, beg, now.strftime("%Y%m%d"),
+                )
+                if daily is not None and not daily.empty:
+                    self.repository.merge_daily("index", code, daily)
+                    self._retry_after.pop(str(code), None)
+                else:
+                    # Avoid turning a provider outage into a request-rate storm.
+                    self._retry_after[str(code)] = time.monotonic() + 60.0
         before_text = (
             pd.Timestamp(before).strftime("%Y-%m-%d")
             if before is not None else None
