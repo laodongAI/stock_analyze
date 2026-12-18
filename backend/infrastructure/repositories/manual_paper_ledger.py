@@ -59,6 +59,14 @@ class ManualPaperLedgerRepository:
         return FusionPaperLedgerRepository._finite(value, label, minimum)
 
     @staticmethod
+    def _utc_event_timestamp(value: str) -> str:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            from zoneinfo import ZoneInfo
+            parsed = parsed.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+        return parsed.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
     def _record_order_event(
         conn, order_id: str, event_type: str, occurred_at: str, status: str,
         requested_quantity: int, filled_quantity: int, reason: str = "",
@@ -245,10 +253,10 @@ class ManualPaperLedgerRepository:
                 ),
             )
             self._record_order_event(
-                conn, order_id, "created", signal_ts.isoformat(), "pending",
+                conn, order_id, "created", signal_ts.tz_convert("UTC").isoformat(), "pending",
                 qty, 0, str(reason or "")[:240],
-                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},            )
-            conn.commit()
+                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},
+            )            conn.commit()
         except Exception:
             conn.rollback()
             raise
@@ -497,8 +505,7 @@ class ManualPaperLedgerRepository:
             if not row or row[0] not in ("active","triggered"):
                 conn.rollback()
                 return False
-            if row[1] and str(row[1]) >= str(bar_at):                conn.rollback()
-                return False
+            if row[1] and str(row[1]) >= str(bar_at):                conn.rollback()                return False
             conn.execute(
                 "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
                 (bar_at,now,stop_id),
@@ -747,8 +754,7 @@ class ManualPaperLedgerRepository:
                              float(stop_price[0]),qty,bar_at,now,now),
                         )
                 reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)                reserve_qty_left = int(order["reserved_quantity"] or 0)
-            else:
-                cash_proceeds = float(plan["cash_proceeds"])
+            else:                cash_proceeds = float(plan["cash_proceeds"])
                 if not math.isfinite(cash_proceeds) or cash_proceeds < 0:
                     raise ValueError("Application SELL fill plan cash proceeds must be finite and non-negative")
                 conn.execute(
@@ -782,7 +788,7 @@ class ManualPaperLedgerRepository:
                 (new_filled,reserve_left,reserve_qty_left,status,now,order_id),
             )
             self._record_order_event(
-                conn, order_id, "fill", bar_at, status,
+                conn, order_id, "fill", self._utc_event_timestamp(bar_at), status,
                 int(order["requested_quantity"]), new_filled, "",
                 {"fill_id": fill_id, "price": price, "quantity": qty,
                  "fee": fee, "slippage": slippage},
@@ -937,7 +943,7 @@ class ManualPaperLedgerRepository:
                 """INSERT OR IGNORE INTO fusion_manual_stop_event
                    (event_id,stop_id,event_type,occurred_at,payload_json,created_at)
                    VALUES (?,?,?,?,?,?)""",
-                (uuid.uuid4().hex, stop_id, "fill", bar_at,
+                (uuid.uuid4().hex, stop_id, "fill", self._utc_event_timestamp(bar_at),
                  json.dumps({"fill_id": fill_id, "quantity": qty, "price": price,
                              "fee": fee, "status": status},
                             ensure_ascii=False, sort_keys=True, separators=(",", ":")),
