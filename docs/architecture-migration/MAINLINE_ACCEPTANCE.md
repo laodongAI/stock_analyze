@@ -451,3 +451,19 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   `50200360989`. All jobs again have `runner_id=0`, empty runner names and
   no steps. Re-running the minimal probe on the preceding main commit did not
   change that outcome.
+
+
+## 2026-12-18 — Same-input replay and paper-ledger lifecycle capture
+
+- Added `backend/strategy_v2/application/same_input_replay.py`.
+  - Canonical SHA-256 fingerprints are now derived from the actual market snapshot, strategy parameters, ordered Bar sequence, execution parameters, trade inputs, event inputs and review settings.
+  - `SameInputReplayService` is the application execution entry: it gives independent copies of the same frozen input to injected V1/V2 runners, requires both runners to attest to the exact fingerprint, requires one matching five-domain component case per Bar, and forwards the resulting order/fill/ledger/review evidence to the full replay comparator.
+  - This is an executable runner contract, but concrete production V1/V2 runner factories are not yet wired. Do not describe the complete historical replay as end-to-end runnable until those factories are connected to the real V1/V2 execution engines.
+- `FusionPaperReplayEvidenceCollector.collect()` now captures Fusion Paper orders, append-only order events, partial fills, no-fill records, decision events and linked positions. It checks persisted order fill totals and reports evidence coverage. Current persisted positions are explicitly labelled as current-state snapshots, not point-in-time historical positions.
+- `FusionPaperReplayEvidenceCollector.collect_manual()` captures manual-paper orders, fills, stop fills, account/position snapshots and stop-protection events. It never invents lifecycle transitions when old rows lack persisted evidence.
+- Manual Paper now creates `fusion_manual_order_event` and appends order creation, partial/full fill, cancel and expiry transitions inside the same SQLite transaction as each order mutation. The event carries requested, filled and remaining quantities. Manual stop fills append to the existing stop-event stream.
+- Existing manual-paper history predating this schema remains unproven unless its event stream can be reconstructed from immutable source records. The collector deliberately reports this gap rather than fabricating a complete lifecycle.
+- The multi-Bar comparator now validates monotonically increasing per-order event sequence, timestamps, cumulative fills, remaining quantity, requested-quantity reconciliation and terminal-state transitions. A lifecycle that regresses across Bars or changes after a terminal state is rejected.
+- Added targeted tests for fingerprint agreement, missing runner evidence, Fusion Paper decision/order/fill capture, manual-paper lifecycle coverage, append-only event quantity consistency and cross-Bar order-state regressions.
+- These tests have been authored but have not executed: the last confirmed CI attempt associated with commit `340ad61d80189d1a07eba4e5b7d86836b082ad19` returned zero workflow steps for Ubuntu, Windows and the minimal runner probe. Later commits have not yet produced an inspectable workflow run through the connected GitHub API. No test pass is claimed.
+- The V1/V2 historical SQLite row-count, referential-integrity and duplicate-import reconciliation remains blocked on access to the user's two live database files. Keep both databases separate and retain all legacy directories until the parity and migration gates pass.
