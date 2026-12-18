@@ -433,3 +433,10 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   Latest source commit is `ca623af2fbf9db3f26c417b63bed56ff82bd5c34`;
   its Ubuntu, Windows and minimal runner-probe workflows again show
   `runner_id=0` and empty steps. The source changes remain unexecuted.
+
+
+- The documentation-only baseline update itself triggered fresh runs on
+  `1699d60223d0b1b3dce6a22f37ac8a75b4435498`: probe `50200097664`,
+  Ubuntu CI `50200097590`, and Windows `50200097548`. The minimal probe
+  again completed with both hosted jobs at `runner_id=0`, empty runner names,
+  and no steps; the CI jobs likewise did not execute.
