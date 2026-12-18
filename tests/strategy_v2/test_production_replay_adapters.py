@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 import pandas as pd
@@ -63,6 +64,10 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
 
     def fake_replay(data_by_code, sets, **kwargs):
         sink = kwargs["sink"]
+        assert kwargs["decision_timestamps"] == [
+            datetime(2026, 12, 15, 10, 0),
+            datetime(2026, 12, 15, 10, 5),
+        ]
         sink("order", {
             "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
             "code": "123001", "side": "BUY", "quantity": 100, "filled": 0,
@@ -161,7 +166,15 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
             )
 
     runner = Runner()
-    contexts = [SimpleNamespace(symbol="123001", features={"bond_price": 101.0})]
+    contexts = [
+        SimpleNamespace(
+            symbol="123001", timeframe="5m", run_id="replay-run-v2",
+            snapshot_id="suite-snapshot-v2", bar_timestamp=datetime.fromisoformat(item["timestamp"]),
+            as_of=datetime.fromisoformat(item["timestamp"]), closed_bar=True,
+            execution_mode="backtest", features={"bond_price": 101.0},
+        )
+        for item in inputs["bars"]
+    ]
     common_review = lambda payload: {
         "fill_count": len(payload["fills"]),
         "bar_count": len(payload["bars"]),
@@ -169,7 +182,9 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     }
     adapter = adapters.V2BacktestReplayAdapter(
         runner=runner,
-        context_builder=lambda payload: (contexts, {}, _fingerprint(payload)),
+        context_builder=lambda payload: (
+            contexts, {item.bar_timestamp: [] for item in contexts}, _fingerprint(payload),
+        ),
         review_builder=common_review,
     )
     result = adapter(inputs)
@@ -226,3 +241,70 @@ def test_v2_adapter_rejects_context_builder_fingerprint_mismatch():
         assert "V2 context builder must return" in str(exc)
     else:
         raise AssertionError("V2 context builder fingerprint mismatch was accepted")
+
+
+
+def test_frozen_market_snapshot_v1_builder_preserves_warmup_but_bounds_future_data():
+    from backend.strategy_v2.application.production_replay_adapters import FrozenMarketSnapshotV1DataBuilder
+
+    stamps = [
+        *[datetime(2026, 12, 15, 9, 35, tzinfo=ZoneInfo("Asia/Shanghai")) + timedelta(minutes=5 * i)
+          for i in range(24)],
+        *[datetime(2026, 12, 15, 13, 5, tzinfo=ZoneInfo("Asia/Shanghai")) + timedelta(minutes=5 * i)
+          for i in range(6)],
+    ]
+    def rows(values):
+        return [{
+            "datetime": stamp.isoformat(), "open": 100 + i * 0.01,
+            "high": 100.5 + i * 0.01, "low": 99.5 + i * 0.01,
+            "close": 100.1 + i * 0.01, "volume": 10000 + i,
+        } for i, stamp in enumerate(values)]
+
+    window = stamps[-2:]
+    payload = _inputs()
+    payload["bars"] = [{"timestamp": item.astimezone(timezone.utc).isoformat()} for item in window]
+    payload["market_snapshot"] = {
+        "code": "123001", "bar_minutes": 5,
+        "bond_bars": rows(stamps),
+        "execution_bars": rows(stamps),
+    }
+    payload["replay_scope"]["code"] = "123001"
+    result = FrozenMarketSnapshotV1DataBuilder()(payload)
+    data = result["data_by_code"]["123001"]
+
+    assert result["input_fingerprint"] == _fingerprint(payload)
+    assert len(data.frame) == 30
+    assert data.frame["dt"].iloc[0] == datetime(2026, 12, 15, 9, 35)
+    assert data.frame["dt"].iloc[-1] == datetime(2026, 12, 15, 13, 30)
+    assert set(data.frame["dt"].tail(2)) == {
+        datetime(2026, 12, 15, 13, 25), datetime(2026, 12, 15, 13, 30),
+    }
+    assert data.exec_bars["datetime"].max() == datetime(2026, 12, 15, 13, 30)
+
+
+def test_frozen_market_snapshot_v1_builder_rejects_missing_frozen_bar():
+    from backend.strategy_v2.application.production_replay_adapters import FrozenMarketSnapshotV1DataBuilder
+
+    stamps = [
+        *[datetime(2026, 12, 15, 9, 35, tzinfo=ZoneInfo("Asia/Shanghai")) + timedelta(minutes=5 * i)
+          for i in range(24)],
+        *[datetime(2026, 12, 15, 13, 5, tzinfo=ZoneInfo("Asia/Shanghai")) + timedelta(minutes=5 * i)
+          for i in range(6)],
+    ]
+    rows = [{
+        "datetime": stamp.isoformat(), "open": 100, "high": 101,
+        "low": 99, "close": 100.5, "volume": 10000,
+    } for stamp in stamps if stamp != stamps[-1]]
+    payload = _inputs()
+    payload["bars"] = [{"timestamp": stamps[-2].astimezone(timezone.utc).isoformat()},
+                       {"timestamp": stamps[-1].astimezone(timezone.utc).isoformat()}]
+    payload["market_snapshot"] = {
+        "code": "123001", "bar_minutes": 5,
+        "bond_bars": rows, "execution_bars": rows,
+    }
+    try:
+        FrozenMarketSnapshotV1DataBuilder()(payload)
+    except ValueError as exc:
+        assert "every exact timestamp" in str(exc)
+    else:
+        raise AssertionError("missing frozen V1 decision Bar was accepted")
