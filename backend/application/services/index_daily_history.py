@@ -19,12 +19,43 @@ class IndexDailyHistoryService:
         normalizer: Callable[[pd.DataFrame, str], pd.DataFrame],
         logger: logging.Logger | None = None,
         now: Callable[[], pd.Timestamp] | None = None,
+        fetch_fallbacks: tuple[tuple[str, Callable[[str, str, str], pd.DataFrame]], ...] = (),
     ):
         self.repository = repository
         self.fetch_eastmoney = fetch_eastmoney
+        self.fetch_fallbacks = tuple(fetch_fallbacks)
         self.normalizer = normalizer
         self.logger = logger or logging.getLogger(__name__)
         self.now = now or pd.Timestamp.now
+
+    def _fetch_window(self, code: str, beg: str, end: str) -> pd.DataFrame | None:
+        providers = (("eastmoney", self.fetch_eastmoney), *self.fetch_fallbacks)
+        errors = []
+        start_date = pd.to_datetime(beg, format="%Y%m%d")
+        end_date = pd.to_datetime(end, format="%Y%m%d")
+        for provider_name, fetch in providers:
+            try:
+                raw = fetch(code, beg, end)
+                if raw is None or raw.empty:
+                    raise ValueError("provider returned an empty daily window")
+                daily = self.normalizer(raw, "date")
+                if daily.empty:
+                    raise ValueError("normalized daily window is empty")
+                dates = pd.to_datetime(daily["date"], errors="coerce")
+                daily = daily.loc[(dates >= start_date) & (dates <= end_date)].copy()
+                if daily.empty:
+                    raise ValueError("provider returned no bars inside the requested date window")
+                daily.attrs.update(getattr(raw, "attrs", {}))
+                daily.attrs["source_provider"] = provider_name
+                return daily
+            except Exception as exc:
+                errors.append(f"{provider_name}: {type(exc).__name__}: {exc}")
+        if errors:
+            self.logger.warning(
+                "指数%s日线多源同步失败，保留本地数据：%s",
+                code, " | ".join(errors),
+            )
+        return None
 
     def fetch_page(
         self, code: str, limit: int,
@@ -40,17 +71,11 @@ class IndexDailyHistoryService:
                 if last_date is not None
                 else (now - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
             )
-            try:
-                raw = self.fetch_eastmoney(
-                    code, beg, now.strftime("%Y%m%d"),
-                )
-                daily = self.normalizer(raw, "date")
-                if not daily.empty:
-                    self.repository.merge_daily("index", code, daily)
-            except Exception as exc:
-                self.logger.info(
-                    "指数%s日线有限同步失败，使用本地数据：%s", code, exc,
-                )
+            daily = self._fetch_window(
+                code, beg, now.strftime("%Y%m%d"),
+            )
+            if daily is not None and not daily.empty:
+                self.repository.merge_daily("index", code, daily)
         before_text = (
             pd.Timestamp(before).strftime("%Y-%m-%d")
             if before is not None else None
