@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import math
 from typing import Any, Mapping, Sequence
 
+from backend.strategy_v2.application.selection_hard_filters import evaluate_hard_filters
+
 
 class SelectionScoringError(ValueError):
     pass
@@ -83,6 +85,11 @@ def rank_candidates(
         weights[factor] = float(weight)
     total_weight = sum(max(0.0, weight) for weight in weights.values()) or 1.0
 
+    hard_filter_config = contract.get("hard_filters")
+    if hard_filter_config is None and isinstance(filters.get("hard_filters"), Mapping):
+        hard_filter_config = filters.get("hard_filters")
+    hard_filters_enabled = isinstance(hard_filter_config, Mapping) and hard_filter_config.get("enabled") is True
+    hard_filter_thresholds = ({key: value for key, value in hard_filter_config.items() if key != "enabled"} if hard_filters_enabled else None)
     seen: set[str] = set()
     eligible: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
@@ -94,6 +101,12 @@ def rank_candidates(
             raise SelectionScoringError(f"候选代码重复: {symbol}")
         seen.add(symbol)
         reasons: list[str] = []
+        hard_filter_evidence = None
+        if hard_filters_enabled:
+            hard_filter_evidence = evaluate_hard_filters(row, hard_filter_thresholds)
+            if not hard_filter_evidence["passed"]:
+                excluded.append({"symbol": symbol, "reasons": list(hard_filter_evidence["reasons"]), "hard_filter": hard_filter_evidence})
+                continue
         amount, history_days = _finite(row.get("amount")), _finite(row.get("history_days"))
         if amount is None:
             reasons.append("amount_missing_or_invalid")
@@ -112,6 +125,7 @@ def rank_candidates(
         eligible.append({
             "symbol": symbol, "amount": amount, "history_days": history_days,
             "raw_factor_values": {factor: _finite(raw.get(factor)) for factor in weights},
+            "hard_filter": hard_filter_evidence,
         })
 
     ranks_by_factor: dict[str, dict[str, float]] = {}
