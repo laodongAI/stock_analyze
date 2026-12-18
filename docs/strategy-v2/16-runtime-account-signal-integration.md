@@ -71,3 +71,17 @@ execution_mode + account_id + run_id + strategy asset_id + 精确 version + symb
 3. 将账户快照构建器接入实时模拟上下文生产方，明确 mark 源、价格口径、最大延迟和恢复策略。
 4. 对连续确认/cooldown 完成跨进程并发、重启恢复、重复 Bar、缺失 Bar、版本隔离和回放 fingerprint 测试。
 5. 以上证据通过后再按 selection/buy/sell/risk 开放特征。
+
+
+## 5. 风险预审的账户证据门禁
+
+BacktestRunner 现在为每个 Bar 统计 AccountStateSnapshot readiness 和持久化 equity-curve readiness，并在报告中写入 account_state_evidence_schema_version=1、净值曲线 revision 和 FIFO lot reconciliation。
+
+RiskReviewService 的服务端预审增加强制检查：
+
+- 每个样本 Bar 都必须有可信账户快照，降级快照数量必须为 0；
+- 每个样本 Bar 都必须有可信净值/回撤快照，且曲线 revision 必须是 SHA-256；
+- FIFO lot 与 paper_positions 必须对平；
+- 旧报告缺少上述证据版本或字段时，风险预审会阻断，不按“未提供即通过”处理。
+
+必要退出的运行时旁路仍保留；但历史回测报告若账户证据不完整，不得发布为通过状态。

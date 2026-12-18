@@ -221,6 +221,11 @@ class BacktestRunner:
             decisions: list[Mapping] = []
             peak = float(starting_cash)
             max_drawdown = 0.0
+            account_state_snapshot_count = 0
+            account_state_snapshot_ready_count = 0
+            account_equity_curve_snapshot_count = 0
+            account_equity_curve_ready_count = 0
+            latest_equity_curve_revision: str | None = None
             for bar_index, context in enumerate(ordered):
                 if lease_guard is not None:
                     lease_guard()
@@ -315,6 +320,14 @@ class BacktestRunner:
                     portfolio_drawdown_pct=drawdown_value,
                     equity_curve_revision=equity_curve_snapshot["curve_revision"],
                 )
+                account_state_snapshot_count += 1
+                if account_snapshot.can_increase_risk:
+                    account_state_snapshot_ready_count += 1
+                account_equity_curve_snapshot_count += 1
+                latest_equity_curve_revision = equity_curve_snapshot["curve_revision"]
+                if (equity_curve_snapshot["quality_status"] == "valid"
+                        and drawdown_value is not None and latest_equity_curve_revision):
+                    account_equity_curve_ready_count += 1
                 execution_context = replace(
                     context, position_quantity=position_quantity,
                     available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
@@ -449,6 +462,7 @@ class BacktestRunner:
     
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
+            fifo_reconciliation = self.accounts.reconcile_fifo_lots(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"], run_id=run_id)
             market_bar_evidence = []
             for item in ordered:
@@ -495,6 +509,15 @@ class BacktestRunner:
             blockers = []
             if not reconciliation["balanced"]:
                 blockers.append("LEDGER_NOT_BALANCED")
+            if (account_state_snapshot_count != len(ordered)
+                    or account_state_snapshot_ready_count != len(ordered)):
+                blockers.append("ACCOUNT_STATE_SNAPSHOT_NOT_READY")
+            if (account_equity_curve_snapshot_count != len(ordered)
+                    or account_equity_curve_ready_count != len(ordered)
+                    or not latest_equity_curve_revision):
+                blockers.append("ACCOUNT_EQUITY_CURVE_NOT_READY")
+            if not fifo_reconciliation["balanced"]:
+                blockers.append("FIFO_LOT_RECONCILIATION_FAILED")
             if missing_marks:
                 blockers.append("FINAL_MARK_PRICE_MISSING")
             if window_type != "out_of_sample":
@@ -520,6 +543,7 @@ class BacktestRunner:
             report = self.reports.save_report({
                 "run_id": run_id, "snapshot_id": snapshot_id, "suite_hash": snapshot["suite_hash"],
                 "status": status, "out_of_sample": window_type == "out_of_sample",
+                "account_state_evidence_schema_version": 1,
                 "sample_count": len(ordered), "window_type": window_type,
                 "suite_version_created_at": suite_version_created_at.isoformat(),
                 "window_start": ordered[0].bar_timestamp.isoformat(),
@@ -539,12 +563,28 @@ class BacktestRunner:
                 },
                 "equity_curve": equity_curve,
                 "ledger_reconciliation": reconciliation,
+                "fifo_lot_reconciliation": fifo_reconciliation,
                 "metrics": {
                     "starting_cash": starting_cash, "final_cash": final_account["cash"],
                     "final_market_value": final_market_value, "final_equity": final_equity,
                     "total_return_pct": total_return, "max_drawdown_pct": max_drawdown,
                     "max_trade_loss_pct": max_trade_loss, "fees": fees,
                     "fill_count": len(fills), "ledger_balanced": reconciliation["balanced"],
+                    "account_state_snapshot_count": account_state_snapshot_count,
+                    "account_state_snapshot_ready_count": account_state_snapshot_ready_count,
+                    "account_state_snapshot_degraded_count": (
+                        account_state_snapshot_count - account_state_snapshot_ready_count
+                    ),
+                    "account_equity_curve_snapshot_count": account_equity_curve_snapshot_count,
+                    "account_equity_curve_ready_count": account_equity_curve_ready_count,
+                    "account_equity_curve_ready": (
+                        account_equity_curve_snapshot_count == len(ordered)
+                        and account_equity_curve_ready_count == len(ordered)
+                        and bool(latest_equity_curve_revision)
+                    ),
+                    "account_equity_curve_revision": latest_equity_curve_revision,
+                    "fifo_lots_balanced": fifo_reconciliation["balanced"],
+                    "fifo_reconciliation": fifo_reconciliation,
                 },
                 "blockers": blockers,
                 "data_provenance": dict(data_provenance or {}),
@@ -565,6 +605,14 @@ class BacktestRunner:
                     "max_drawdown_pct": max_drawdown,
                     "fill_count": len(fills),
                     "ledger_balanced": reconciliation["balanced"],
+                    "fifo_lots_balanced": fifo_reconciliation["balanced"],
+                    "account_state_snapshot_count": account_state_snapshot_count,
+                    "account_state_snapshot_ready_count": account_state_snapshot_ready_count,
+                    "account_equity_curve_ready": (
+                        account_equity_curve_snapshot_count == len(ordered)
+                        and account_equity_curve_ready_count == len(ordered)
+                        and bool(latest_equity_curve_revision)
+                    ),
                     "blockers": blockers,
                 },
             )

@@ -146,6 +146,35 @@ class RiskReviewService:
                 metrics = {}
             check("BACKTEST_LEDGER_RECONCILIATION", metrics.get("ledger_balanced") is True,
                   "回测账户资金、持仓和账本必须对平")
+            sample_count = backtest_report.get("sample_count", 0)
+            check(
+                "BACKTEST_ACCOUNT_STATE_EVIDENCE_SCHEMA",
+                backtest_report.get("account_state_evidence_schema_version") == 1,
+                "回测报告必须包含账户状态快照证据版本",
+            )
+            check(
+                "BACKTEST_ACCOUNT_STATE_SNAPSHOTS",
+                metrics.get("account_state_snapshot_count") == sample_count
+                and metrics.get("account_state_snapshot_ready_count") == sample_count
+                and metrics.get("account_state_snapshot_degraded_count") == 0,
+                "每个回测 Bar 都必须具有可信账户快照；缺失/降级快照禁止套装通过风险预审",
+            )
+            curve_revision = metrics.get("account_equity_curve_revision")
+            check(
+                "BACKTEST_ACCOUNT_EQUITY_CURVE",
+                metrics.get("account_equity_curve_ready") is True
+                and metrics.get("account_equity_curve_snapshot_count") == sample_count
+                and metrics.get("account_equity_curve_ready_count") == sample_count
+                and isinstance(curve_revision, str) and len(curve_revision) == 64,
+                "每个回测 Bar 必须绑定可信、持久化且带 SHA-256 revision 的账户净值/回撤曲线",
+            )
+            check(
+                "BACKTEST_FIFO_LOT_RECONCILIATION",
+                metrics.get("fifo_lots_balanced") is True
+                and isinstance(metrics.get("fifo_reconciliation"), Mapping)
+                and metrics["fifo_reconciliation"].get("balanced") is True,
+                "FIFO lot 剩余数量、卖出分配与账户持仓必须对平",
+            )
             max_drawdown = metrics.get("max_drawdown_pct")
             max_drawdown_limit = policy.get("max_portfolio_drawdown_pct")
             check("BACKTEST_MAX_DRAWDOWN",

@@ -70,7 +70,16 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
         "window_start": "2026-04-01T00:00:00+00:00",
         "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
         "sample_count": 120, "report_hash": "b" * 64,
-        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "account_state_evidence_schema_version": 1,
+        "metrics": {
+            "ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1,
+            "account_state_snapshot_count": 120, "account_state_snapshot_ready_count": 120,
+            "account_state_snapshot_degraded_count": 0,
+            "account_equity_curve_snapshot_count": 120,
+            "account_equity_curve_ready_count": 120, "account_equity_curve_ready": True,
+            "account_equity_curve_revision": "a" * 64,
+            "fifo_lots_balanced": True, "fifo_reconciliation": {"balanced": True},
+        },
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
     risk_report = RiskReviewService(suites, loader).review(suite["suite_id"], 1, backtest_report_id="seed")
@@ -131,6 +140,11 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert result.report["out_of_sample"] is True
     assert result.report["sample_count"] == 100
     assert result.report["metrics"]["ledger_balanced"] is True
+    assert result.report["account_state_evidence_schema_version"] == 1
+    assert result.report["metrics"]["account_state_snapshot_count"] == 100
+    assert result.report["metrics"]["account_state_snapshot_ready_count"] == 100
+    assert result.report["metrics"]["account_equity_curve_ready"] is True
+    assert result.report["metrics"]["fifo_lots_balanced"] is True
     assert result.report["decisions"]
     assert result.report["equity_curve"]
     assert result.report["fills"]
@@ -223,7 +237,16 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
         "window_start": "2026-04-01T00:00:00+00:00",
         "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
         "sample_count": 120, "report_hash": "c" * 64,
-        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "account_state_evidence_schema_version": 1,
+        "metrics": {
+            "ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1,
+            "account_state_snapshot_count": 120, "account_state_snapshot_ready_count": 120,
+            "account_state_snapshot_degraded_count": 0,
+            "account_equity_curve_snapshot_count": 120,
+            "account_equity_curve_ready_count": 120, "account_equity_curve_ready": True,
+            "account_equity_curve_revision": "a" * 64,
+            "fifo_lots_balanced": True, "fifo_reconciliation": {"balanced": True},
+        },
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
     report = RiskReviewService(suites, loader).review(
@@ -323,3 +346,26 @@ def test_default_order_sizing_obeys_position_risk_cash_and_cb_lot_caps():
         fee_rate=0.0005, slippage_bps=0,
     )
     assert cash_limited == 0  # insufficient for one 10-bond lot including fees
+
+
+def test_risk_review_blocks_backtest_without_account_state_equity_or_fifo_evidence(tmp_path):
+    _, suites, _, _, suite = _setup(str(tmp_path / "risk-review-evidence.db"))
+    loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "data_provenance": {"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
+        "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
+        "out_of_sample_start": "2026-04-01T00:00:00+00:00",
+        "window_start": "2026-04-01T00:00:00+00:00",
+        "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
+        "sample_count": 120, "report_hash": "d" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    reviewed = RiskReviewService(suites, loader).review(
+        suite["suite_id"], 1, backtest_report_id="legacy-report",
+    )
+    assert reviewed["status"] == "blocked"
+    assert "BACKTEST_ACCOUNT_STATE_EVIDENCE_SCHEMA" in reviewed["blockers"]
+    assert "BACKTEST_ACCOUNT_STATE_SNAPSHOTS" in reviewed["blockers"]
+    assert "BACKTEST_ACCOUNT_EQUITY_CURVE" in reviewed["blockers"]
+    assert "BACKTEST_FIFO_LOT_RECONCILIATION" in reviewed["blockers"]
