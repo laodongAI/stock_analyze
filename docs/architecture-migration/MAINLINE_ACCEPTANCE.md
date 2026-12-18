@@ -1,6 +1,6 @@
 # Mainline migration acceptance and database migration plan
 
-**Baseline:** `main` at `24541b1d9499821ace101718498d44ec1072e698` (2026-12-17).
+**Baseline:** `main` at `ba87c05435e27affd6dd0946e33864a653d330bb` (2026-12-18).
 
 
 This document is an acceptance ledger, not a claim that migration is complete.
@@ -224,3 +224,42 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   before any step ran: all jobs reported `runner_id=0`, empty runner names
   and `steps=[]`. This remains an Actions runner allocation/configuration
   blocker, not a passing or failing code-test result.
+
+
+## 10. Ledger reservation and market-data fallback audit (2026-12-18)
+
+- Fusion Paper V1 accounting remains weighted-average cost accounting. The
+  V2 trade reconstructor uses FIFO lots; these are distinct historical
+  semantics and must not be silently rewritten into one model.
+- `enqueue_paper_exit_order` previously read the open position and summed
+  pending sell reservations before opening a write transaction. Two workers
+  could therefore reserve the same position concurrently. It now begins an
+  immediate SQLite write transaction before reading the position, calculating
+  unreserved quantity, inserting the sell order and recording lifecycle events.
+  Commit/rollback covers the complete reservation operation.
+- Added a two-thread SQLite regression test proving concurrent sell-order
+  creation cannot reserve more than the open position. Existing tests already
+  cover concurrent partial fills, competing partial exits, duplicate fill
+  replay, conflicting duplicate economics, restart recovery and atomic fee/PnL
+  reconciliation. These tests still require an allocated runner.
+- Minute-bar synchronization previously returned immediately on an empty
+  Provider response without setting its gap cooldown; when no local bars
+  existed, the cooldown guard was also skipped. Empty windows now preserve
+  local data, set cooldown, and honor cooldown even when the local page is empty.
+  Added a regression test for repeated empty-window calls.
+- Existing coverage includes keyset K-line pagination, bounded first-page
+  synchronization, no full-history reads in page mode, three-provider contract
+  checks, V1 point-in-time context construction, V2 decision-runtime gates,
+  backtest-run evidence persistence and V1/V2 execution-adapter parity.
+- Remaining provider gap: the index daily-history path still relies on a
+  single AkShare reader; unlike index minute history, it has no verified
+  Sina/Tencent fallback chain. This remains an explicit item for the next
+  provider audit, not an assumed equivalent capability.
+- CI was retried after the ledger and market-data commits. Latest runs
+  `50196932535` (Ubuntu backend/frontend) and `50196932439` (Windows)
+  completed with failure conclusions, but their jobs again report
+  `runner_id=0`, empty runner names and `steps=[]`. No test or build command
+  executed; no code-level pass/fail conclusion can be drawn.
+- Current baseline is not release-accepted: local Windows startup, full pytest,
+  frontend build, actual SQLite inventory/reconciliation and same-input V1/V2
+  parity remain pending. Legacy package cleanup remains blocked.
