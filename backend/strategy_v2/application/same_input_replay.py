@@ -436,9 +436,11 @@ class SameInputReplayService:
         *,
         v1_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]],
         v2_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+        evidence_collector: FusionPaperReplayEvidenceCollector | None = None,
     ):
         self._v1_runner = v1_runner
         self._v2_runner = v2_runner
+        self._evidence_collector = evidence_collector
 
     def run(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(replay_input, Mapping):
@@ -474,6 +476,28 @@ class SameInputReplayService:
             supplied = result.get("input_fingerprint")
             if supplied != fingerprint:
                 raise ValueError(f"{label} runner did not attest to the exact shared input fingerprint")
+        captured_evidence: dict[str, Any] = {}
+        if self._evidence_collector is not None:
+            start, end = frozen.get("start"), frozen.get("end")
+            if not isinstance(start, datetime) or not isinstance(end, datetime):
+                raise ValueError("persisted Fusion Paper capture requires timezone-aware start/end datetimes")
+            if start.tzinfo is None or end.tzinfo is None:
+                raise ValueError("persisted Fusion Paper capture requires timezone-aware start/end datetimes")
+            captured_evidence["fusion_paper"] = self._evidence_collector.collect(
+                start=start, end=end,
+                strategy_id=frozen.get("strategy_id"),
+                strategy_version=frozen.get("strategy_version"),
+            )
+            if frozen.get("account_id") is not None:
+                captured_evidence["manual_paper"] = self._evidence_collector.collect_manual(
+                    start=start, end=end, account_id=str(frozen["account_id"]),
+                )
+            # Persisted V1 evidence is the fallback only when the V1 runner does
+            # not provide its own immutable execution stream.
+            if not v1_result.get("order_events"):
+                v1_result = {**v1_result, "order_events": captured_evidence["fusion_paper"]["order_events"]}
+            if not v1_result.get("fills"):
+                v1_result = {**v1_result, "fills": captured_evidence["fusion_paper"]["fills"]}
         case = {
             "binding": frozen["binding"],
             "market_snapshot_id": frozen["market_snapshot_id"],
@@ -496,7 +520,10 @@ class SameInputReplayService:
             if not isinstance(components, Mapping):
                 raise ValueError(f"bar component case {index} must be an object")
             case["bars"][index]["components"] = components
-        return run_full_replay_parity(case)
+        result = run_full_replay_parity(case)
+        if captured_evidence:
+            result["captured_evidence"] = captured_evidence
+        return result
 
 
 __all__ = [
