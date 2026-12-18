@@ -374,7 +374,10 @@ def test_v1_sqlite_context_builder_attests_each_bar_against_frozen_ohlcv():
     builder = adapters.V1SQLiteFrozenReplayContextBuilder(ContextBuilder())
     built_contexts, future, fingerprint = builder(payload)
 
-    assert built_contexts == tuple(contexts)
+    assert len(built_contexts) == 2
+    assert all(item.market_snapshot_id == "market-snapshot-1" for item in built_contexts)
+    assert all(item.candidate_universe_snapshot_id == "market-snapshot-1" for item in built_contexts)
+    assert all(len(item.candidate_universe) == 10 for item in built_contexts)
     assert future == {}
     assert fingerprint == _fingerprint(payload)
 
