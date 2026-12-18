@@ -135,6 +135,16 @@ def _source_summary(inventory: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _migration_data_acceptance(reconciliation: dict[str, Any], integrity_ok: bool) -> bool:
+    """Accept archived data only when source, archive and explicit links reconcile."""
+    return bool(
+        reconciliation.get("all_sources_accounted")
+        and reconciliation.get("history_count_reconciled")
+        and reconciliation.get("all_historical_links_resolved")
+        and integrity_ok
+    )
+
+
 def _write_report(report: dict[str, Any], output: Path | None) -> None:
     rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n"
     if output is not None:
@@ -237,11 +247,14 @@ def main(argv: list[str] | None = None) -> int:
                 "source_records_accounted": source_accounted,
                 "historical_records_archived_and_manifested": history_accounted,
                 "historical_strategy_links_resolved": history_links_resolved,
+                "historical_relationships_resolved": bool(
+                    reconciliation.get("all_historical_relationships_resolved")
+                ),
                 "both_databases_integrity_ok": integrity_ok,
                 "semantic_equivalence_proven": False,
                 "v1_v2_execution_parity_proven": False,
                 "execution_enabled": False,
-                "migration_data_acceptance": bool(source_accounted and history_accounted and integrity_ok),
+                "migration_data_acceptance": _migration_data_acceptance(reconciliation, integrity_ok),
                 "full_product_acceptance": False,
             }
             report["status"] = (
