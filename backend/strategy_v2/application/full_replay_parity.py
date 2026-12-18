@@ -27,6 +27,7 @@ _REQUIRED_FINGERPRINTS = (
     "review_settings_hash",
     "suite_binding_hash",
     "bar_component_input_hash",
+    "replay_scope_hash",
 )
 _ECONOMIC_LEDGER_FIELDS = (
     "cash",
@@ -314,6 +315,11 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("full replay parity requires the exact immutable suite binding")
     if fingerprint["suite_binding_hash"].lower() != _sha256(binding):
         raise ValueError("suite_binding_hash does not match the immutable suite binding")
+    replay_scope = case.get("replay_scope")
+    if not isinstance(replay_scope, Mapping):
+        raise ValueError("full replay parity requires the frozen replay scope")
+    if fingerprint["replay_scope_hash"].lower() != _sha256(replay_scope):
+        raise ValueError("replay_scope_hash does not match the frozen replay scope")
     market_snapshot_id = case.get("market_snapshot_id")
     if not isinstance(market_snapshot_id, str) or not market_snapshot_id.strip():
         raise ValueError("full replay parity requires one frozen market_snapshot_id")
