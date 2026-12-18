@@ -94,10 +94,12 @@ def _compare_order_lifecycle(
             remaining = row.get("remaining_quantity", 0)
             requested = row.get("requested_quantity")
             stamp = row.get("bar_timestamp")
+            stamp_dt = None
             if stamp is not None:
                 parsed_stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
                 if not isinstance(parsed_stamp, datetime) or parsed_stamp.tzinfo is None:
                     raise ValueError(f"{side} order bar_timestamp must be timezone-aware")
+                stamp_dt = parsed_stamp
                 stamp = parsed_stamp.isoformat()
             if side_value not in {"BUY", "SELL"} or not event_value:
                 raise ValueError(f"{side} order lifecycle requires a valid side and event/status")
@@ -115,14 +117,14 @@ def _compare_order_lifecycle(
                     raise ValueError(f"{side} order lifecycle sequence must strictly increase")
                 if filled < previous["filled"] or remaining > previous["remaining"]:
                     raise ValueError(f"{side} order fill progress regressed across bars")
-                if stamp is not None and previous["timestamp"] is not None and stamp < previous["timestamp"]:
+                if stamp_dt is not None and previous["timestamp"] is not None and stamp_dt < previous["timestamp"]:
                     raise ValueError(f"{side} order lifecycle timestamps regressed across bars")
                 if previous["terminal"]:
                     raise ValueError(f"{side} order lifecycle contains an event after terminal state")
             terminal = status_value in {"filled", "cancelled", "expired", "rejected"}
             per_order_state[key] = {
                 "sequence": sequence, "filled": filled, "remaining": remaining,
-                "timestamp": stamp, "terminal": terminal,
+                "timestamp": stamp_dt, "terminal": terminal,
             }
             projected.append({
                 "order_key": key,
