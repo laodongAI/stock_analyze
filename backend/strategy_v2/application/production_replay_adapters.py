@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from backend.application.services.legacy_strategy_set_engine import replay as replay_v1
 from backend.strategy_v2.application.same_input_replay import (
-    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint,
+    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint, sha256,
 )
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 
@@ -82,7 +82,10 @@ class LegacyV1StrategySetReplayAdapter:
         expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
         if expected_fingerprint != _fingerprint(replay_input):
             raise ValueError("V1 adapter received a mutated replay input fingerprint")
+        input_state_hash = sha256(replay_input)
         built = self._data_builder(replay_input)
+        if sha256(replay_input) != input_state_hash:
+            raise RuntimeError("V1 data builder mutated the frozen replay input")
         if (
             not isinstance(built, Mapping)
             or built.get("input_fingerprint") != expected_fingerprint
@@ -264,7 +267,10 @@ class V2BacktestReplayAdapter:
         expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
         if expected_fingerprint != _fingerprint(replay_input):
             raise ValueError("V2 adapter received a mutated replay input fingerprint")
+        input_state_hash = sha256(replay_input)
         built = self._context_builder(replay_input)
+        if sha256(replay_input) != input_state_hash:
+            raise RuntimeError("V2 context builder mutated the frozen replay input")
         if (
             not isinstance(built, tuple) or len(built) != 3
             or built[2] != expected_fingerprint
