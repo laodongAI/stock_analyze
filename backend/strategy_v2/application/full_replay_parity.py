@@ -349,6 +349,9 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     actual_bar_hash = _sha256([stamp.isoformat() for stamp in timestamps])
     if fingerprint["bar_sequence_hash"].lower() != actual_bar_hash:
         raise ValueError("bar_sequence_hash does not match the ordered replay bar timestamps")
+    actual_component_hash = _sha256([bar["components"] for bar in bars])
+    if fingerprint["bar_component_input_hash"].lower() != actual_component_hash:
+        raise ValueError("bar_component_input_hash does not match the shared per-Bar decision inputs")
 
     price_tolerance = case.get("price_tolerance", 1e-6)
     fee_tolerance = case.get("fee_tolerance", 0.01)
