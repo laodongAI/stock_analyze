@@ -237,3 +237,29 @@ NodeSpec 至少包括：
 - 是否允许进入下一阶段。
 
 当前状态：计划已纳入仓库；实现验收待逐阶段推进。
+
+
+## 13. 实施进度（2026-12-18）
+
+### 已提交到 main
+
+- Provider 静态能力审计：`99021f70227a2cb85082ea18ab12909506596bcb`。
+- Provider 能力声明与注册一致性校验：`d824c149281e75a5d6ad0638f74683af2f61b339`。
+- 规范 `MarketBar` / `QuoteSnapshot` / `DataQuality` 数据对象：`f018ea90289625154537d57b508ef1e551cabbb2`。
+- 旧 Provider 输出到规范数据对象的兼容适配层：`2d0a2b88d1c6a549f6675c812ee8c8af6f2ec990`。
+
+以上提交只证明代码进入 main，不代表本机测试、在线行情探测或历史覆盖验收完成。
+
+### 当前 FeatureSpec 工作
+
+- 正在将现有 V2 IndicatorService 的实际公式、单位、窗口含当前Bar语义、预热门槛、成交量来源条件和跨资产时间匹配规则登记为不可变 FeatureSpec。
+- 不改变指标计算公式或旧策略节点语义。
+- 对现有 KDJ 文档描述与共享公式实现进行一致性修正：当前实现为 RSV 滚动窗口后 K=EMA(RSV, span=5)、D=EMA(K, span=5)、J=3K-2D；不再使用不准确的 alpha=1/3 描述。
+- FeatureSpec 中的 warmup_bars 是可用性/就绪门槛；部分公式会在达到门槛前先输出数值，不得将“有数值”视为“预热完成”。
+
+### 尚未验收
+
+- Provider 在线历史覆盖、源端延迟、完成Bar状态和实时可用性。
+- 用户本机 pytest / Windows 回归。
+- FeatureSpec 与所有 V1/V2 历史策略节点、节点版本及数据字段的完整映射。
+- 跨资产时间对齐服务和历史 fingerprint。

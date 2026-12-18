@@ -17,6 +17,7 @@ from domains.market.indicator_math import (
 )
 
 from .contracts import Bar, IndicatorRequest, IndicatorSnapshot, IndicatorValue
+from .feature_specs import FeatureSpec, build_indicator_feature_specs
 
 IMPLEMENTATION_VERSION = "v2-indicators-2"
 
@@ -51,6 +52,16 @@ class IndicatorService:
         self.volume_period, self.relative_period = volume_period, relative_period
 
     @property
+    def feature_specs(self) -> tuple[FeatureSpec, ...]:
+        """Full semantic contracts matching this service instance and its parameters."""
+        return build_indicator_feature_specs(
+            macd_fast=self.macd_fast, macd_slow=self.macd_slow,
+            macd_signal=self.macd_signal, kdj_period=self.kdj_period,
+            rsi_period=self.rsi_period, atr_period=self.atr_period,
+            volume_period=self.volume_period, relative_period=self.relative_period,
+        )
+
+    @property
     def specs(self) -> tuple[IndicatorSpec, ...]:
         return (
             IndicatorSpec(
@@ -68,7 +79,7 @@ class IndicatorService:
                 self.macd_slow + self.macd_signal, "price",
             ),
             IndicatorSpec(
-                "kdj_j", "3*K-2*D; RSV rolling high/low; K/D EMA(alpha=1/3)",
+                "kdj_j", "3*K-2*D; RSV rolling high/low; K/D EMA(span=5, adjust=False); RSV period controls rolling high/low",
                 (("period", self.kdj_period),), self.kdj_period, "index",
             ),
             IndicatorSpec(

@@ -1,0 +1,115 @@
+"""Semantic FeatureSpec contracts for existing V2 indicator calculations."""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureSpec:
+    feature_id: str
+    semantic_version: str
+    asset_scope: tuple[str, ...]
+    input_fields: tuple[str, ...]
+    input_timeframes: tuple[str, ...]
+    formula: str
+    parameters: tuple[tuple[str, int | float | str], ...]
+    unit: str
+    warmup_bars: int
+    window_semantics: str
+    missing_policy: str
+    requires_completed_bar: bool = True
+    output_type: str = "number"
+    value_range: Optional[tuple[float, float]] = None
+    required_metadata: tuple[str, ...] = ()
+    implementation_version: str = "v2-indicators-2"
+
+    def __post_init__(self) -> None:
+        if not self.feature_id.strip() or not self.semantic_version.strip():
+            raise ValueError("feature_id and semantic_version are required")
+        if not self.asset_scope or any(a not in {"bond", "stock", "index"} for a in self.asset_scope):
+            raise ValueError(f"invalid asset scope: {self.feature_id}")
+        if not self.input_fields or not self.input_timeframes:
+            raise ValueError(f"feature inputs are required: {self.feature_id}")
+        if not self.formula.strip() or not self.window_semantics.strip():
+            raise ValueError(f"formula and window semantics are required: {self.feature_id}")
+        if self.warmup_bars < 1:
+            raise ValueError(f"warmup_bars must be positive: {self.feature_id}")
+        if self.output_type != "number":
+            raise ValueError(f"unsupported output type: {self.feature_id}")
+        if self.value_range is not None and self.value_range[0] > self.value_range[1]:
+            raise ValueError(f"invalid value range: {self.feature_id}")
+        if self.missing_policy not in {"invalid", "unknown", "unknown_if_untrusted"}:
+            raise ValueError(f"invalid missing policy: {self.feature_id}")
+
+
+def build_indicator_feature_specs(
+    *, macd_fast=12, macd_slow=26, macd_signal=9, kdj_period=9,
+    rsi_period=14, atr_period=14, volume_period=20, relative_period=1,
+) -> tuple[FeatureSpec, ...]:
+    """Build specs matching the current IndicatorService parameterization."""
+    if min(macd_fast, macd_slow, macd_signal, kdj_period, rsi_period,
+           atr_period, volume_period, relative_period) < 1 or macd_fast >= macd_slow:
+        raise ValueError("invalid indicator feature parameters")
+    tf=("request.timeframe",)
+    assets=("bond", "stock", "index")
+    out=[
+      FeatureSpec("macd_dif","1.0.0",assets,("close",),tf,
+        "EMA(close, fast, adjust=False) - EMA(close, slow, adjust=False)",
+        (("fast",macd_fast),("slow",macd_slow)),"price",macd_slow,
+        "Recursive EMA seeded from first close; readiness requires slow+signal bars.","invalid"),
+      FeatureSpec("macd_dea","1.0.0",assets,("close",),tf,
+        "EMA(DIF, signal, adjust=False)",
+        (("fast",macd_fast),("slow",macd_slow),("signal",macd_signal)),"price",macd_slow+macd_signal,
+        "Recursive EMA over DIF; readiness requires slow+signal bars.","invalid"),
+      FeatureSpec("macd_hist","1.0.0",assets,("close",),tf,
+        "2 * (DIF - DEA)",
+        (("fast",macd_fast),("slow",macd_slow),("signal",macd_signal)),"price",macd_slow+macd_signal,
+        "Same-bar DIF minus DEA multiplied by two; readiness requires slow+signal bars.","invalid"),
+      FeatureSpec("kdj_k","1.0.0",assets,("high","low","close"),tf,
+        "EMA(RSV(period), span=5, adjust=False)",
+        (("period",kdj_period),("k_smoothing_span",5),("d_smoothing_span",5)),"index",kdj_period,
+        "RSV uses current bar plus prior period-1 bars; K uses recursive EMA span 5.","invalid",value_range=(0,100)),
+      FeatureSpec("kdj_d","1.0.0",assets,("high","low","close"),tf,
+        "EMA(K, span=5, adjust=False)",
+        (("period",kdj_period),("k_smoothing_span",5),("d_smoothing_span",5)),"index",kdj_period,
+        "D is recursive EMA span 5 over K; initialization begins from first RSV.","invalid",value_range=(0,100)),
+      FeatureSpec("kdj_j","1.0.0",assets,("high","low","close"),tf,
+        "3 * K - 2 * D",
+        (("period",kdj_period),("k_smoothing_span",5),("d_smoothing_span",5)),"index",kdj_period,
+        "Same-bar K and D; J is not clamped and may fall below 0 or exceed 100.","invalid"),
+      FeatureSpec("rsi","1.0.0",assets,("close",),tf,
+        "100 - 100/(1 + EMA(gain,2p-1)/EMA(loss,2p-1)); zero loss => 50",
+        (("period",rsi_period),("ema_span",2*rsi_period-1)),"index",rsi_period+1,
+        "Close deltas; Wilder-equivalent alpha=1/p; first close has no delta.","invalid",value_range=(0,100)),
+      FeatureSpec("atr","1.0.0",assets,("high","low","close"),tf,
+        "SMA(TrueRange, period, min_periods=1)",(("period",atr_period),),"price",atr_period,
+        "TrueRange includes high-low and prior-close gaps; trailing window includes current bar; partial window emits.","invalid"),
+      FeatureSpec("volume_sma","1.0.0",assets,("volume",),tf,
+        "SMA(volume, period, min_periods=1)",(("period",volume_period),),"volume",volume_period,
+        "Trailing N bars including current bar; output gated by trusted volume provenance.","unknown_if_untrusted",
+        required_metadata=("source","unit","mode","period")),
+      FeatureSpec("volume_ratio","1.0.0",assets,("volume",),tf,
+        "volume / SMA(volume, period, min_periods=1)",(("period",volume_period),),"ratio",volume_period,
+        "Current volume divided by trailing mean including current bar; trusted per-bar volume in 手 only.",
+        "unknown_if_untrusted",required_metadata=("source","unit=手","mode=per_bar","period")),
+      FeatureSpec("change_pct","1.0.0",assets,("close",),tf,
+        "close[t] / close[t-1] - 1",(),"ratio",2,
+        "One-bar close-to-close simple return; first observation invalid; decimal ratio, not percent points.","invalid"),
+    ]
+    for p in (5,10,20):
+        out.append(FeatureSpec(f"ma{p}","1.0.0",assets,("close",),tf,
+          f"SMA(close,{p},min_periods=1)",(("period",p),),"price",p,
+          "Trailing N closes including current bar; partial windows emit; warmup gates readiness.","invalid"))
+    for p in (12,26):
+        out.append(FeatureSpec(f"ema{p}","1.0.0",assets,("close",),tf,
+          f"EMA(close,span={p},adjust=False)",(("period",p),),"price",p,
+          "Recursive adjust=False EMA seeded from first close; warmup gates readiness.","invalid"))
+    out.append(FeatureSpec("stock_bond_relative_strength","1.0.0",("bond","stock"),
+      ("bond.close","stock.close"),tf,"bond_return_N - stock_return_N",
+      (("period",relative_period),),"ratio",relative_period+1,
+      "Exact timestamp matches only; endpoints N bond bars apart; no forward-fill; missing intermediate stock bars invalidate endpoint.",
+      "unknown"))
+    return tuple(out)
+
+
+__all__=["FeatureSpec","build_indicator_feature_specs"]
