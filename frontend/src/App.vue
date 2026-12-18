@@ -45,7 +45,7 @@ const systemTabs = [{ path: "/ops", label: "系统运维" }];
 // 数字快捷键固定为七个高频工作区，不再随菜单项数量变化。
 const shortcutTabs = [
   ...primaryTabs,
-  combinationTab,
+  assetTabs[0],
   executionTabs[0],
   researchTabs[0],
 ];
@@ -120,8 +120,7 @@ onUnmounted(() => {
       <div class="sidebar-caption">策略生命周期</div>
       <el-sub-menu index="strategy-workbench">
         <template #title>策略工作台</template>
-        <el-menu-item :index="combinationTab.path">{{ combinationTab.label }}</el-menu-item>
-        <el-sub-menu index="strategy-assets">
+          <el-sub-menu index="strategy-assets">
           <template #title>资产与构建</template>
           <el-menu-item v-for="t in assetTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
         </el-sub-menu>
