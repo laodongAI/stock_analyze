@@ -155,6 +155,15 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             unit_semantics="basis points of the bid/ask midpoint; 1 bps = 0.01%.",
         ),
         FeatureSpec(
+            "double_low", "1.0.0", ("bond",),
+            ("market_tick.price", "market_tick.premium"),
+            periods, "bond_price + premium_rate_percentage_points",
+            (), "bond_price_plus_premium_points", 1,
+            "Price per 100 face value plus conversion premium in percentage points; both values come from the same historical tick snapshot, with no implicit scaling.",
+            "unknown", requires_completed_bar=False,
+            unit_semantics="screening score: bond price points plus premium percentage points; not a currency amount.",
+        ),
+        FeatureSpec(
             "redeem_days_to_last_trade_calendar", "1.0.0", ("bond",),
             ("bond_profile_event_history.last_trade_date", "bond_profile_event_history.observed_at", "decision.as_of"),
             periods, "(last_trade_date - exchange_local_as_of_date).days",

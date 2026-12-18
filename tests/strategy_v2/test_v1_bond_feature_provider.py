@@ -247,3 +247,33 @@ def test_provider_emits_point_in_time_redemption_countdowns_and_stage(tmp_path):
     assert features["redeem_event_stage"] == "announced"
     assert features["__meta__"]["feature_validity"]["redeem_days_to_last_trade_calendar"] is True
     assert features["__meta__"]["feature_validity"]["redeem_days_to_last_trade_trading"] is False
+
+
+def test_bond_provider_calculates_double_low_from_percentage_point_premium(tmp_path):
+    path = tmp_path / "double-low.db"
+    _database(path)
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["double_low"] == pytest.approx(105.0)
+    meta = features["__meta__"]
+    assert meta["feature_units"]["premium_rate"] == "percentage_point"
+    assert meta["feature_units"]["double_low"] == "bond_price_plus_premium_points"
+    assert meta["feature_validity"]["double_low"] is True
+    assert meta["feature_fresh"]["double_low"] is True
+
+
+def test_bond_provider_keeps_double_low_unknown_when_premium_missing(tmp_path):
+    path = tmp_path / "double-low-missing.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE market_tick SET premium=NULL WHERE code='123001'")
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["double_low"] is None
+    assert features["__meta__"]["feature_validity"]["double_low"] is False

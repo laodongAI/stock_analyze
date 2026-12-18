@@ -85,13 +85,11 @@ FeatureSpec 已声明输入资产范围、输入字段、请求周期、公式�
 | 持仓天数 | 当前持仓结构没有 lot 开仓时间字段 | 账户上下文 | 需要 FIFO lot/持仓批次及交易日历；不能从当前平均成本反推 |
 | 组合回撤超限 | 账本存在现金/持仓/成交事件，尚需净值序列与回撤口径 | 账户上下文 | 需要按 as_of 估值的账户净值序列、峰值、回撤口径和风险策略阈值 |
 
-### 3.1 双低公式准入
+### 3.1 双低公式与 premium_rate 单位核实
 
-不得仅使用“价格 + premium”字样而不定义单位。候选定义可为：
+源码链路已核实：backend/stock_analysis/bonds.py 的东财比价表将 f237 映射为 premium；备用行情链路 _fetch_alt_comparison 明确按 (price / convert_value - 1) * 100 计算，并注明“溢价率为百分数”。SQLiteV1MarketTickRepository.append_market_tick 将 premium 原样写入 market_tick.premium，没有再次缩放。因此当前 Provider 的 premium_rate 语义为百分数百分点：例如 12.3 表示 12.3%，不是 0.123。
 
-`double_low = bond_price + premium_rate_in_percentage_points`
-
-但必须先核实 `premium_rate` 的真实存储单位。如果数据以 0.25 表示 25%，则必须显式转换为 25 个百分点；若已以 25 表示，则不能再次乘 100。公式、单位和历史样例确认前，状态保持可派生待实现。
+固定公式：double_low = bond_price + premium_rate。bond_price 为每百元面值转债价格，premium_rate 为百分数百分点。两项必须来自同一条 as-of 历史 market_tick；缺失任一项则 UNKNOWN。该值是筛选分数，不是货币金额。仍需用本机只读历史样例核实东财 f237 实际返回值与备用源口径一致性及异常值分布；本次确认的是代码单位链路，不代表已完成数据库分布核验。
 
 ### 3.2 价差公式准入
 
@@ -207,6 +205,6 @@ FeatureSpec 已声明输入资产范围、输入字段、请求周期、公式�
 - 增加 Provider 和 FeatureSpec 测试代码，覆盖正常值、缺失/交叉盘口、报价过期和单位。
 - 未新增可执行节点，也未把这两个字段加入现有策略默认规则；需要后续基于节点目录和真实历史样例再开放。
 
-本轮仍未完成：未读取用户本机数据库；未运行 pytest、前端构建、Actions、Runner 或 Windows 回归；未验证线上 Provider 历史覆盖、bid/ask 历史字段非空率或数据源单位。代码已提交不代表测试通过。
+本阶段已完成：强赎自然日倒计时、交易日倒计时安全注入契约、事件阶段，以及双低值 FeatureSpec/Provider 实现。新增测试代码但未运行。仍未读取用户本机数据库；未运行 pytest、前端构建、Actions、Runner 或 Windows 回归；未验证事件历史覆盖率、真实交易日历注入、premium 历史分布或双低异常值率。代码已提交不代表测试通过。
 
-下一步：先在可用的只读历史数据上核实 bid/ask 覆盖率和到期日档案修订，再建立赎回事件倒计时（必须接入交易日历并区分自然日/交易日）；之后核实 premium_rate 单位再实现双低。
+下一步：扩展回售事件和转股价值的历史特征契约；随后实现 AccountStateSnapshot 与跨 Bar 连续确认/cooldown 状态机；最后完成特征质量、Golden Vector 和历史回放验证后再逐类开放策略构建器。

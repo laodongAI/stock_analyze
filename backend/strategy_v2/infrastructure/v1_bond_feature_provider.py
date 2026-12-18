@@ -217,6 +217,13 @@ class V1BondFeatureProvider:
             feature_units["bond_amount"] = "CNY"
             features["bond_price"] = bond_price
             features["premium_rate"] = premium
+            # EastMoney and fallback calculation both store premium in percentage points.
+            feature_units["bond_price"] = "CNY_per_100_face"
+            feature_units["premium_rate"] = "percentage_point"
+            double_low = bond_price + premium if bond_price is not None and premium is not None else None
+            features["double_low"] = double_low
+            feature_validity["double_low"] = double_low is not None
+            feature_units["double_low"] = "bond_price_plus_premium_points"
             features["stock_code"] = tick["stock_code"]
             features["stock_price"] = stock_price
             features["stock_chg"] = stock_chg
@@ -224,11 +231,15 @@ class V1BondFeatureProvider:
             for key in ("is_suspended", "bond_amount"):
                 features[key] = None
                 feature_validity[key] = False
-            features.update({"bond_price": None, "premium_rate": None,
+            features.update({"bond_price": None, "premium_rate": None, "double_low": None,
                              "stock_code": None, "stock_price": None, "stock_chg": None,
                              "bid_ask_spread_bps": None})
             feature_validity["bid_ask_spread_bps"] = False
             feature_units["bid_ask_spread_bps"] = "bps"
+            feature_validity["double_low"] = False
+            feature_units["bond_price"] = "CNY_per_100_face"
+            feature_units["premium_rate"] = "percentage_point"
+            feature_units["double_low"] = "bond_price_plus_premium_points"
 
         revision_payload = {
             "profile": profile_revision,
@@ -259,7 +270,7 @@ class V1BondFeatureProvider:
             latest_event is not None and event_features["stage_valid"]
         )
         for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
-                    "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg",
+                    "bond_amount", "bond_price", "premium_rate", "double_low", "stock_price", "stock_chg",
                     "bid_ask_spread_bps"):
             feature_fresh[key] = bool(tick_fresh and feature_validity.get(key) is True)
         metadata = {
