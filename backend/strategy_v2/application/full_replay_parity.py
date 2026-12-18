@@ -166,6 +166,63 @@ def _compare_order_lifecycle(
     }
 
 
+def _compare_selection_evidence(
+    v1_events: Sequence[Mapping[str, Any]],
+    v2_events: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    def project(rows: Sequence[Mapping[str, Any]], side: str) -> dict[str, dict[str, Any]]:
+        projected: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError(f"{side} selection evidence must contain objects")
+            stamp = row.get("bar_timestamp")
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
+            if not isinstance(parsed, datetime) or parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError(f"{side} selection evidence requires timezone-aware bar_timestamp")
+            key = parsed.isoformat()
+            if key in projected:
+                raise ValueError(f"{side} selection evidence contains duplicate Bar snapshots")
+            selected = row.get("selected_codes")
+            count = row.get("candidate_count")
+            snapshot_id = row.get("snapshot_id")
+            if not isinstance(selected, list) or len(selected) != 10:
+                raise ValueError(f"{side} selection evidence must prove exactly 10 selected bonds")
+            if any(not isinstance(code, str) or not code.strip() for code in selected):
+                raise ValueError(f"{side} selected bond codes must be non-empty strings")
+            if len(set(selected)) != 10:
+                raise ValueError(f"{side} selected bond codes must be unique")
+            if not isinstance(count, int) or isinstance(count, bool) or count < 10:
+                raise ValueError(f"{side} selection evidence requires at least 10 candidates")
+            if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+                raise ValueError(f"{side} selection evidence requires a market snapshot ID")
+            projected[key] = {
+                "selected_codes": list(selected),
+                "candidate_count": count,
+                "snapshot_id": snapshot_id,
+            }
+        return projected
+
+    left, right = project(v1_events, "V1"), project(v2_events, "V2")
+    if not left or not right:
+        return {
+            "status": "insufficient_data", "comparable": False,
+            "v1_snapshot_count": len(left), "v2_snapshot_count": len(right),
+            "reason": "both engines must provide at least one complete top-10 selection snapshot",
+        }
+    differences = []
+    for stamp in sorted(set(left) | set(right)):
+        a, b = left.get(stamp), right.get(stamp)
+        if a != b:
+            differences.append({"bar_timestamp": stamp, "v1": a, "v2": b})
+    return {
+        "status": "parity" if not differences else "diverged",
+        "comparable": True,
+        "v1_snapshot_count": len(left), "v2_snapshot_count": len(right),
+        "difference_count": len(differences), "differences": differences[:100],
+        "v1": left, "v2": right,
+    }
+
+
 def _aggregate_fills(rows: Sequence[Mapping[str, Any]], side: str) -> dict[str, dict[str, Any]]:
     grouped: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"quantity": 0, "amount": 0.0, "fee": 0.0, "partial_fill_count": 0}
@@ -367,6 +424,9 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(float(value)) or value < 0):
             raise ValueError(f"{name} must be a finite non-negative number")
+    selection = _compare_selection_evidence(
+        case.get("v1_selection_events") or [], case.get("v2_selection_events") or [],
+    )
     fills = _compare_fills(
         case.get("v1_fills") or [], case.get("v2_fills") or [],
         price_tolerance=float(price_tolerance),
@@ -394,7 +454,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
 
     statuses = (
         [item["status"] for item in bar_results]
-        + [fills["status"], orders["status"], ledgers["status"], review["status"]]
+        + [selection["status"], fills["status"], orders["status"], ledgers["status"], review["status"]]
     )
     overall = "parity" if statuses and set(statuses) == {"parity"} else (
         "diverged" if "diverged" in statuses else "not_proven"
@@ -412,11 +472,13 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         "last_bar": timestamps[-1].isoformat(),
         "bar_decisions": bar_results,
         "orders": orders,
+        "selection": selection,
         "fills": fills,
         "economic_ledger": ledgers,
         "review": review,
         "summary": {
             "bar_decisions": len(bar_results),
+            "selection_snapshots": selection["v1_snapshot_count"],
             "parity_bars": sum(item["status"] == "parity" for item in bar_results),
             "parity_domains": sum(status == "parity" for status in statuses),
             "total_domains": len(statuses),
