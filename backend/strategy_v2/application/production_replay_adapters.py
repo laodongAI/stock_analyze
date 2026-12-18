@@ -114,7 +114,10 @@ class LegacyV1StrategySetReplayAdapter:
         if len(selected_sets) != 1:
             raise ValueError("V1 replay must resolve exactly one immutable strategy-set definition")
         starting_cash = float(replay_input["trade_inputs"]["starting_cash"])
-        v1_starting_cash = float(selected_sets[0].account.initial_cash)
+        try:
+            v1_starting_cash = float(selected_sets[0].account.initial_cash)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("V1 strategy-set resolver must supply a valid account.initial_cash") from exc
         if not math.isclose(v1_starting_cash, starting_cash, rel_tol=0, abs_tol=1e-8):
             raise ValueError("V1 strategy-set account initial_cash must equal the shared replay starting_cash")
         records: list[tuple[str, dict[str, Any]]] = []
