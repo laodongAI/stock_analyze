@@ -384,7 +384,8 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
                           entry_time: str | None = Query(default=None),
                           exit_time: str | None = Query(default=None),
                           entry_price: float | None = Query(default=None),
-                          exit_price: float | None = Query(default=None)):
+                          exit_price: float | None = Query(default=None),
+                          period: str = Query(default="5m")):
     """回测交易复盘：读取本地5分钟历史Bar，并叠加该笔回测的买卖时间与成交价。"""
     try:
         import re
@@ -406,6 +407,16 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
                       (frame["datetime"] < end + pd.Timedelta(days=1))].sort_values("datetime")
         if frame.empty:
             return err(f"{start.date()} 至 {end.date()} 没有 {bond_code} 的5分钟历史数据", 404)
+        period = str(period or "5m").lower()
+        rule = {"5m": None, "15m": "15min", "30m": "30min", "60m": "60min", "1d": "1D"}.get(period, "invalid")
+        if rule == "invalid":
+            return err("K线周期仅支持5m、15m、30m、60m、1d")
+        if rule:
+            frame = frame.set_index("datetime").resample(
+                rule, origin="start_day", offset="9h30min", closed="left", label="left"
+            ).agg({"open":"first","high":"max","low":"min","close":"last","volume":"sum"}).dropna(
+                subset=["open","high","low","close"]
+            ).reset_index()
         close = frame["close"].astype(float)
         m, k, r = macd(close), kdj(frame), rsi(close, 14)
         def values(series):
@@ -415,7 +426,7 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
             "exit_time": pd.Timestamp(exit_time).strftime("%Y-%m-%d %H:%M:%S") if exit_time else "",
             "entry_price": float(entry_price or 0), "exit_price": float(exit_price or 0), "ret": 0,
         }]
-        return {"ok": True, "source": "backtest", "code": bond_code,
+        return {"ok": True, "source": "backtest", "code": bond_code, "period": period,
                 "day": f"{start.date()} 至 {end.date()}",
                 "times": [pd.Timestamp(v).strftime("%Y-%m-%d %H:%M:%S") for v in frame["datetime"]],
                 "ohlc": [[round(float(o),4),round(float(cl),4),round(float(lo),4),round(float(hi),4)]
