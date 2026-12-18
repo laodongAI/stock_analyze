@@ -500,6 +500,7 @@ class SameInputReplayService:
             )
         })
         frozen = deepcopy(dict(replay_input))
+        frozen["input_fingerprint"] = fingerprint
         before = sha256(frozen)
         # Runners receive independent copies so neither side can mutate the other's inputs.
         v1_result = self._v1_runner(deepcopy(frozen))
