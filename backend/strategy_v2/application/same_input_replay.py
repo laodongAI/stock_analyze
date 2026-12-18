@@ -163,9 +163,9 @@ class FusionPaperReplayEvidenceCollector:
                            e.reason,e.payload_json,o.side
                     FROM fusion_paper_order_event e
                     JOIN fusion_paper_order o ON o.order_id=e.order_id
-                    WHERE e.order_id IN ({marks})
+                    WHERE e.order_id IN ({marks}) AND e.occurred_at < ?
                     ORDER BY e.occurred_at,e.event_id""",
-                order_ids,
+                [*order_ids, end.isoformat()],
             ).fetchall()
             events = []
             sequence_by_order: dict[str, int] = {}
@@ -187,9 +187,9 @@ class FusionPaperReplayEvidenceCollector:
                            f.slippage,o.side,o.code
                     FROM fusion_paper_fill f
                     JOIN fusion_paper_order o ON o.order_id=f.order_id
-                    WHERE f.order_id IN ({marks})
+                    WHERE f.order_id IN ({marks}) AND f.bar_at < ?
                     ORDER BY f.bar_at,f.fill_id""",
-                order_ids,
+                [*order_ids, end.isoformat()],
             ).fetchall()
             fills = [{
                 "fill_id": row[0], "event_key": row[1], "order_id": row[1],
@@ -199,9 +199,9 @@ class FusionPaperReplayEvidenceCollector:
             } for row in fill_rows]
             no_fill_rows = conn.execute(
                 f"""SELECT no_fill_id,order_id,bar_at,reason
-                    FROM fusion_paper_no_fill WHERE order_id IN ({marks})
+                    FROM fusion_paper_no_fill WHERE order_id IN ({marks}) AND bar_at < ?
                     ORDER BY bar_at,no_fill_id""",
-                order_ids,
+                [*order_ids, end.isoformat()],
             ).fetchall()
             no_fills = [{
                 "no_fill_id": row[0], "order_id": row[1],
@@ -226,6 +226,7 @@ class FusionPaperReplayEvidenceCollector:
             return {
                 "orders": order_rows, "order_events": events, "fills": fills,
                 "no_fills": no_fills, "decision_events": decision_events, "positions": positions,
+                "position_snapshot_scope": "current_persisted_state_not_point_in_time",
                 "coverage": {
                     "order_count": len(order_rows), "event_count": len(events),
                     "fill_count": len(fills), "no_fill_count": len(no_fills),
@@ -293,8 +294,8 @@ class FusionPaperReplayEvidenceCollector:
                            o.account_id,o.code,o.side
                     FROM fusion_manual_fill f
                     JOIN fusion_manual_order o ON o.order_id=f.order_id
-                    WHERE f.order_id IN ({marks}) ORDER BY f.bar_at,f.fill_id""",
-                order_ids,
+                    WHERE f.order_id IN ({marks}) AND f.bar_at < ? ORDER BY f.bar_at,f.fill_id""",
+                [*order_ids, end.isoformat()],
             ).fetchall()
             fills = [{
                 "fill_id": row[0], "order_id": row[1], "event_key": row[1],
@@ -312,9 +313,9 @@ class FusionPaperReplayEvidenceCollector:
                                e.requested_quantity,e.filled_quantity,e.remaining_quantity,e.reason,o.side
                         FROM fusion_manual_order_event e
                         JOIN fusion_manual_order o ON o.order_id=e.order_id
-                        WHERE e.order_id IN ({marks})
+                        WHERE e.order_id IN ({marks}) AND e.occurred_at < ?
                         ORDER BY e.occurred_at,e.event_id""",
-                    order_ids,
+                    [*order_ids, end.isoformat()],
                 ).fetchall()
                 sequence_by_order: dict[str, int] = {}
                 for row in lifecycle_rows:
@@ -342,9 +343,9 @@ class FusionPaperReplayEvidenceCollector:
                            sf.fee,sf.slippage,s.account_id,s.code
                     FROM fusion_manual_stop_fill sf
                     JOIN fusion_manual_stop s ON s.stop_id=sf.stop_id
-                    WHERE s.parent_order_id IN ({marks})
+                    WHERE s.parent_order_id IN ({marks}) AND sf.bar_at < ?
                     ORDER BY sf.bar_at,sf.fill_id""",
-                order_ids,
+                [*order_ids, end.isoformat()],
             ).fetchall()
             stop_fills = [{
                 "fill_id": row[0], "order_id": row[1], "event_key": row[1] + ":stop",
@@ -389,9 +390,9 @@ class FusionPaperReplayEvidenceCollector:
                     smarks = ",".join("?" for _ in stop_ids)
                     stop_event_rows = conn.execute(
                         f"""SELECT event_id,stop_id,event_type,occurred_at,payload_json
-                            FROM fusion_manual_stop_event WHERE stop_id IN ({smarks})
+                            FROM fusion_manual_stop_event WHERE stop_id IN ({smarks}) AND occurred_at < ?
                             ORDER BY occurred_at,event_id""",
-                        stop_ids,
+                        [*stop_ids, end.isoformat()],
                     ).fetchall()
                     stop_events = [{
                         "event_id": row[0], "stop_id": row[1], "event_type": row[2],
@@ -400,6 +401,7 @@ class FusionPaperReplayEvidenceCollector:
             return {
                 "orders": orders, "fills": fills, "stop_fills": stop_fills,
                 "accounts": accounts, "positions": positions,
+                "position_snapshot_scope": "current_persisted_state_not_point_in_time",
                 "lifecycle_events": lifecycle_events, "stop_events": stop_events,
                 "coverage": {
                     "order_count": len(orders), "fill_count": len(fills),
