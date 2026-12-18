@@ -273,3 +273,15 @@ def test_full_replay_parity_does_not_prove_partial_top10_selection_evidence(monk
 
     assert result["status"] == "not_proven"
     assert result["selection"]["status"] == "insufficient_data"
+
+
+
+def test_full_replay_parity_marks_missing_v2_selection_counterpart_unproven(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_selection_events"] = []
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "not_proven"
+    assert result["selection"]["status"] == "insufficient_data"
