@@ -56,6 +56,7 @@ def build_replay_fingerprint(
     review_settings: Mapping[str, Any],
     binding: Mapping[str, Any],
     bar_components: Sequence[Mapping[str, Any]],
+    replay_scope: Mapping[str, Any],
 ) -> dict[str, str]:
     if not bars:
         raise ValueError("same-input replay requires at least one bar")
@@ -82,6 +83,7 @@ def build_replay_fingerprint(
         "review_settings_hash": sha256(review_settings),
         "suite_binding_hash": sha256(binding),
         "bar_component_input_hash": sha256(bar_components),
+        "replay_scope_hash": sha256(replay_scope),
     }
 
 
@@ -448,7 +450,7 @@ class SameInputReplayService:
         required = (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
-            "market_snapshot_id", "bar_components",
+            "market_snapshot_id", "bar_components", "replay_scope",
         )
         missing = [key for key in required if key not in replay_input]
         if missing:
@@ -456,7 +458,8 @@ class SameInputReplayService:
         fingerprint = build_replay_fingerprint(**{
             key: replay_input[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-                "trade_inputs", "event_inputs", "review_settings", "binding", "bar_components",
+                "trade_inputs", "event_inputs", "review_settings", "binding",
+                "bar_components", "replay_scope",
             )
         })
         frozen = deepcopy(dict(replay_input))
@@ -501,6 +504,7 @@ class SameInputReplayService:
         case = {
             "binding": frozen["binding"],
             "market_snapshot_id": frozen["market_snapshot_id"],
+            "replay_scope": frozen["replay_scope"],
             "input_fingerprint": fingerprint,
             "bars": frozen["bars"],
             "v1_order_events": v1_result.get("order_events", []),
