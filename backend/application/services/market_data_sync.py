@@ -141,6 +141,14 @@ class MarketDataSyncService:
                     return local
                 raise
             if frame.empty:
+                # An empty provider response is a failed refresh during a fetch
+                # window, not a successful cache update. Cool it down so repeated
+                # chart/API reads cannot hammer all fallback providers.
+                self.gap_cooldown[gap_key] = self.monotonic()
+                self.logger.warning(
+                    "%s %s %s分钟 数据源返回空窗口（beg=%s），保留本地 %d 根并冷却 %.0fs",
+                    asset, code, period, beg, len(local), self.gap_cooldown_seconds,
+                )
                 return local
             if last is not None and frame["datetime"].min() > last + pd.Timedelta(
                 minutes=period_min
