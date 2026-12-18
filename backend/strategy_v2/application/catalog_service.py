@@ -90,6 +90,11 @@ class StrategyCatalogService:
 
         if not isinstance(expression, Mapping):
             raise ValueError("expression 必须是对象")
+        # The public validation endpoint must use the same immutable element
+        # expansion path as asset creation; otherwise the UI rejects valid
+        # composite-element references before the save request can reach it.
+        if self._repository is not None:
+            expression, _ = self._expand_elements(expression)
         validation = ExpressionTypeChecker(self._node_registry).validate(expression).as_dict()
         if validation.get("valid") and self._repository is not None:
             lifecycle = self._repository.list_node_lifecycle()
