@@ -249,6 +249,7 @@ class LegacyV1StrategySetReplayAdapter:
                 "events": [record for kind, record in matching if kind == "event"],
                 "bars": replay_input["bars"],
                 "settings": replay_input["review_settings"],
+                "engine": "v1",
                 "engine_summary": strategy_summary,
             }))
             if self._review_builder else None
@@ -469,6 +470,7 @@ class V2BacktestReplayAdapter:
                 "events": events,
                 "bars": replay_input["bars"],
                 "settings": replay_input["review_settings"],
+                "engine": "v2",
                 "engine_report": report,
             }))
             if self._review_builder else None
