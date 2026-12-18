@@ -16,7 +16,7 @@ def _fingerprint():
             "market_snapshot_hash", "strategy_parameters_hash",
             "bar_sequence_hash", "execution_parameters_hash",
             "trade_input_hash", "event_input_hash", "review_settings_hash",
-            "suite_binding_hash",
+            "suite_binding_hash", "bar_component_input_hash",
         )
     }
 
@@ -56,6 +56,9 @@ def _case():
     fingerprint = _fingerprint()
     binding = {"snapshot_id": "suite-snapshot-1"}
     fingerprint["suite_binding_hash"] = module._sha256(binding)
+    fingerprint["bar_component_input_hash"] = module._sha256(
+        [item["components"] for item in bars]
+    )
     canonical_timestamps = json.dumps(
         [item["timestamp"] for item in bars],
         sort_keys=True, ensure_ascii=False, separators=(",", ":"),
