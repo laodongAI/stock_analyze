@@ -350,7 +350,7 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Added a minimal `runner-probe.yml` with one-step Ubuntu and Windows jobs,
   using `ubuntu-latest` and `windows-latest`, no checkout, no dependencies and
   no secrets. On main `1300f8d7a240723296b793c2585c43a5b7ce42e6`, probe run
-  `50199783170` failed for both platforms before the first step: runner IDs
+  `50199915332` failed for both platforms before the first step: runner IDs
   are 0, runner names are empty and `steps=[]`. The normal CI run
   `50199783068` and Windows run `50199783131` show the same pre-run failure.
   This rules out application code, package installation and the current
