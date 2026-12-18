@@ -22,6 +22,9 @@ class FeatureSpec:
     value_range: Optional[tuple[float, float]] = None
     required_metadata: tuple[str, ...] = ()
     implementation_version: str = "v2-indicators-2"
+    golden_vector_id: str | None = None
+    golden_vector_status: str = "pending"
+    unit_semantics: str = ""
 
     def __post_init__(self) -> None:
         if not self.feature_id.strip() or not self.semantic_version.strip():
@@ -38,6 +41,20 @@ class FeatureSpec:
             raise ValueError(f"unsupported output type: {self.feature_id}")
         if self.value_range is not None and self.value_range[0] > self.value_range[1]:
             raise ValueError(f"invalid value range: {self.feature_id}")
+        if self.golden_vector_status not in {"pending", "verified"}:
+            raise ValueError(f"invalid golden vector status: {self.feature_id}")
+        if self.golden_vector_status == "verified" and not self.golden_vector_id:
+            raise ValueError(f"verified golden vector requires an id: {self.feature_id}")
+        if not self.unit_semantics:
+            semantics = {
+                "price": "inherits the source asset quote unit (bond CNY per 100 face value; stock CNY per share; index points)",
+                "index": "indicator points on a 0-100 scale unless this feature explicitly has an unbounded range",
+                "volume": "手 per bar",
+                "ratio": "dimensionless decimal ratio; 0.01 represents 1%",
+            }.get(self.unit, self.unit)
+            if self.feature_id == "kdj_j":
+                semantics = "indicator points; J is unbounded and may be below 0 or above 100"
+            object.__setattr__(self, "unit_semantics", semantics)
         if self.missing_policy not in {"invalid", "unknown", "unknown_if_untrusted"}:
             raise ValueError(f"invalid missing policy: {self.feature_id}")
 
@@ -86,11 +103,11 @@ def build_indicator_feature_specs(
         "TrueRange includes high-low and prior-close gaps; trailing window includes current bar; partial window emits.","invalid"),
       FeatureSpec("volume_sma","1.0.0",assets,("volume",),tf,
         "SMA(volume, period, min_periods=1)",(("period",volume_period),),"volume",volume_period,
-        "Trailing N bars including current bar; output gated by trusted volume provenance.","unknown_if_untrusted",
+        "Trailing N bars including current bar; output gated by trusted volume provenance (source allowlist: eastmoney_push2his, akshare_eastmoney_cov_min, sina_kline; unit=手; mode=per_bar; period must match request timeframe).","unknown_if_untrusted",
         required_metadata=("source","unit","mode","period")),
       FeatureSpec("volume_ratio","1.0.0",assets,("volume",),tf,
         "volume / SMA(volume, period, min_periods=1)",(("period",volume_period),),"ratio",volume_period,
-        "Current volume divided by trailing mean including current bar; trusted per-bar volume in 手 only.",
+        "Current volume divided by trailing mean including current bar; source must be eastmoney_push2his, akshare_eastmoney_cov_min or sina_kline; unit=手; mode=per_bar; period must match request timeframe.",
         "unknown_if_untrusted",required_metadata=("source","unit=手","mode=per_bar","period")),
       FeatureSpec("change_pct","1.0.0",assets,("close",),tf,
         "close[t] / close[t-1] - 1",(),"ratio",2,

@@ -61,3 +61,13 @@ def test_invalid_feature_spec_is_rejected():
     with pytest.raises(ValueError, match="warmup_bars"):
         FeatureSpec("bad","1.0.0",("bond",),("close",),("request.timeframe",),
                     "close",(),"price",0,"same bar","invalid")
+
+
+def test_every_feature_spec_exposes_unit_semantics_and_pending_golden_vector_state():
+    specs=IndicatorService().feature_specs
+    assert all(spec.unit_semantics for spec in specs)
+    assert all(spec.golden_vector_status == "pending" for spec in specs)
+    assert all(spec.golden_vector_id is None for spec in specs)
+    assert "CNY per 100 face value" in _by_id(specs)["ma20"].unit_semantics
+    assert "手 per bar" in _by_id(specs)["volume_sma"].unit_semantics
+    assert "unbounded" in _by_id(specs)["kdj_j"].unit_semantics
