@@ -273,11 +273,17 @@ class SameInputReplayService:
             "v2_review": v2_result.get("review"),
         }
         # Attach the production five-domain per-bar cases to the exact same bars.
-        v1_bar_cases = v1_result.get("bar_components", [])
-        v2_bar_cases = v2_result.get("bar_components", [])
+        v1_bar_cases = v1_result.get("bar_components")
+        v2_bar_cases = v2_result.get("bar_components")
+        if not isinstance(v1_bar_cases, list) or not isinstance(v2_bar_cases, list):
+            raise ValueError("both replay runners must return ordered per-bar parity component inputs")
+        if len(v1_bar_cases) != len(case["bars"]) or len(v2_bar_cases) != len(case["bars"]):
+            raise ValueError("each replay runner must return exactly one component case per input bar")
         if v1_bar_cases != v2_bar_cases:
             raise ValueError("V1/V2 runners must provide identical per-bar parity component inputs")
         for index, components in enumerate(v1_bar_cases):
+            if not isinstance(components, Mapping):
+                raise ValueError(f"bar component case {index} must be an object")
             case["bars"][index]["components"] = components
         return run_full_replay_parity(case)
 
