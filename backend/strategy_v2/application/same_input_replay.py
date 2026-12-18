@@ -351,14 +351,36 @@ class FusionPaperReplayEvidenceCollector:
             lifecycle_by_order: dict[str, list[dict[str, Any]]] = {}
             for event in lifecycle_events:
                 lifecycle_by_order.setdefault(event["order_key"], []).append(event)
+            def lifecycle_is_complete(order: Mapping[str, Any]) -> bool:
+                rows = lifecycle_by_order.get(order["order_id"], [])
+                requested = int(order["requested_quantity"])
+                if not rows or rows[0]["event"] != "created":
+                    return False
+                previous_filled = 0
+                previous_remaining = requested
+                previous_timestamp = None
+                for event in rows:
+                    stamp = datetime.fromisoformat(
+                        str(event["bar_timestamp"]).replace("Z", "+00:00")
+                    )
+                    if (
+                        event["requested_quantity"] != requested
+                        or event["filled_quantity"] < previous_filled
+                        or event["remaining_quantity"] > previous_remaining
+                        or event["filled_quantity"] + event["remaining_quantity"] != requested
+                        or (previous_timestamp is not None and stamp < previous_timestamp)
+                    ):
+                        return False
+                    previous_filled = event["filled_quantity"]
+                    previous_remaining = event["remaining_quantity"]
+                    previous_timestamp = stamp
+                fill_total = sum(
+                    item["quantity"] for item in fills if item["order_id"] == order["order_id"]
+                )
+                return rows[-1]["filled_quantity"] == fill_total
+
             lifecycle_complete = bool(lifecycle_table) and all(
-                lifecycle_by_order.get(order["order_id"])
-                and lifecycle_by_order[order["order_id"]][0]["event"] == "created"
-                and lifecycle_by_order[order["order_id"]][-1]["requested_quantity"]
-                    == int(order["requested_quantity"])
-                and lifecycle_by_order[order["order_id"]][-1]["filled_quantity"]
-                    == sum(item["quantity"] for item in fills if item["order_id"] == order["order_id"])
-                for order in orders
+                lifecycle_is_complete(order) for order in orders
             )
             stop_rows = conn.execute(
                 f"""SELECT sf.fill_id,s.parent_order_id,sf.bar_at,sf.price,sf.quantity,
