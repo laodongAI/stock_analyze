@@ -94,8 +94,10 @@ def build_replay_fingerprint(
         "cross_asset_alignment": cross_asset_alignment,
         "runtime_versions": runtime_versions,
     }
-    if any(not value for value in contract_inputs.values()):
-        raise ValueError("replay fingerprint requires non-empty feature, node, provider, alignment and runtime contracts")
+    if any(not value for name, value in contract_inputs.items() if name != "node_contracts"):
+        raise ValueError("replay fingerprint requires non-empty feature, provider, alignment and runtime contracts")
+    if not isinstance(node_contracts, (Mapping, list, tuple)):
+        raise ValueError("replay node_contracts must be a mapping or a sequence of contracts")
     if not bars:
         raise ValueError("same-input replay requires at least one bar")
     timestamps = []

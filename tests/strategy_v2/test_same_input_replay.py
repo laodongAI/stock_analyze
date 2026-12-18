@@ -476,3 +476,13 @@ def test_read_only_evidence_connection_factory_never_opens_a_writable_store(tmp_
     finally:
         first.close()
         second.close()
+
+
+
+def test_same_input_replay_allows_explicit_empty_node_manifest_for_feature_only_ast():
+    inputs = _inputs()
+    inputs["node_contracts"] = {}
+    service = SameInputReplayService(_runner_result, _runner_result)
+    result = service.run(inputs)
+    assert result["input_fingerprint"]["fingerprint_schema_version"] == 2
+    assert result["input_fingerprint"]["node_contract_manifest_hash"] == module.sha256({})

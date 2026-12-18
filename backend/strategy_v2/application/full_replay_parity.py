@@ -71,8 +71,12 @@ def _validate_v2_contract_fingerprint(case: Mapping[str, Any], fingerprint: Mapp
         "runtime_versions_hash": "runtime_versions",
     }
     for hash_key, evidence_key in contract_hashes.items():
-        if (evidence_key not in contracts or not contracts[evidence_key]
-                or fingerprint[hash_key] != _sha256(contracts[evidence_key])):
+        value = contracts.get(evidence_key)
+        if evidence_key == "node_contracts":
+            valid_value = isinstance(value, (Mapping, list, tuple))
+        else:
+            valid_value = bool(value)
+        if not valid_value or fingerprint[hash_key] != _sha256(value):
             raise ValueError(f"{hash_key} does not match frozen contract evidence")
     bars = case.get("bars")
     if not isinstance(bars, list):
