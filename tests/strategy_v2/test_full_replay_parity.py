@@ -69,6 +69,12 @@ def _case():
     fingerprint["bar_sequence_hash"] = hashlib.sha256(
         canonical_timestamps.encode()
     ).hexdigest()
+    selection_events = [{
+        "bar_timestamp": bars[0]["timestamp"],
+        "snapshot_id": "market-snapshot-1",
+        "candidate_count": 318,
+        "selected_codes": [f"{123001 + index:06d}" for index in range(10)],
+    }]
     return {
         "binding": binding,
         "replay_scope": replay_scope,
@@ -77,6 +83,8 @@ def _case():
         "bars": bars,
         "v1_fills": fills_v1,
         "v2_fills": fills_v2,
+        "v1_selection_events": selection_events,
+        "v2_selection_events": selection_events,
         "v1_order_events": order_events,
         "v2_order_events": order_events,
         "v1_economic_ledger": ledger,
@@ -229,4 +237,37 @@ def test_full_replay_parity_rejects_changed_shared_bar_component_inputs(monkeypa
     case["bars"][0]["components"]["bar_index"] = 99
 
     with pytest.raises(ValueError, match="bar_component_input_hash"):
+        module.run_full_replay_parity(case)
+
+
+
+def test_full_replay_parity_is_not_proven_without_both_top10_selection_snapshots(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v1_selection_events"] = []
+    case["v2_selection_events"] = []
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "not_proven"
+    assert result["selection"]["status"] == "insufficient_data"
+
+
+def test_full_replay_parity_detects_top10_selection_divergence(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_selection_events"][0]["selected_codes"][0] = "999999"
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "diverged"
+    assert result["selection"]["status"] == "diverged"
+
+
+def test_full_replay_parity_rejects_partial_top10_selection_evidence(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v1_selection_events"][0]["selected_codes"] = ["123001"]
+
+    with pytest.raises(ValueError, match="exactly 10"):
         module.run_full_replay_parity(case)
