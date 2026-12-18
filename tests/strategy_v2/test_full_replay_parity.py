@@ -159,3 +159,41 @@ def test_full_replay_parity_rejects_forged_bar_sequence_fingerprint(monkeypatch)
 
     with pytest.raises(ValueError, match="does not match"):
         module.run_full_replay_parity(case)
+
+
+
+def test_full_replay_parity_rejects_cross_bar_fill_regression(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    lifecycle = [
+        {"order_key": "order-x", "event_sequence": 0, "bar_timestamp": "2026-12-15T02:00:00+00:00",
+         "side": "BUY", "event": "created", "status": "pending",
+         "requested_quantity": 100, "filled_quantity": 0, "remaining_quantity": 100},
+        {"order_key": "order-x", "event_sequence": 1, "bar_timestamp": "2026-12-15T02:05:00+00:00",
+         "side": "BUY", "event": "partial", "status": "partial",
+         "requested_quantity": 100, "filled_quantity": 60, "remaining_quantity": 40},
+        {"order_key": "order-x", "event_sequence": 2, "bar_timestamp": "2026-12-15T02:10:00+00:00",
+         "side": "BUY", "event": "partial", "status": "partial",
+         "requested_quantity": 100, "filled_quantity": 50, "remaining_quantity": 50},
+    ]
+    case["v1_order_events"] = lifecycle
+    case["v2_order_events"] = lifecycle
+
+    with pytest.raises(ValueError, match="fill progress regressed"):
+        module.run_full_replay_parity(case)
+
+
+def test_full_replay_parity_rejects_events_after_terminal_order_state(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    lifecycle = [
+        {"order_key": "order-x", "event_sequence": 0, "side": "BUY",
+         "event": "filled", "status": "filled", "filled_quantity": 100, "remaining_quantity": 0},
+        {"order_key": "order-x", "event_sequence": 1, "side": "BUY",
+         "event": "partial", "status": "partial", "filled_quantity": 100, "remaining_quantity": 0},
+    ]
+    case["v1_order_events"] = lifecycle
+    case["v2_order_events"] = lifecycle
+
+    with pytest.raises(ValueError, match="after terminal state"):
+        module.run_full_replay_parity(case)
