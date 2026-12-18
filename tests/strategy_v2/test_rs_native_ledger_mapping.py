@@ -79,6 +79,12 @@ def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptan
 
     result = build_rs_native_ledger_mapping_plan(source, target)
 
-    assert all(item["status"] == "schema_candidate_only" for item in result["mappings"])
+    assert all(
+        item["status"] == "schema_candidate_only"
+        for item in result["mappings"] if item["target_table"] is not None
+    )
+    assert next(item for item in result["mappings"] if item["source_table"] == "rs_trade")[
+        "status"
+    ] == "archive_only_round_trip_record"
     assert result["native_mapping_ready"] is False
     assert result["acceptance"] is False

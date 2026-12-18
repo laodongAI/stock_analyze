@@ -364,8 +364,9 @@ def _compare_economic_ledgers(v1: Mapping[str, Any], v2: Mapping[str, Any]) -> d
         "differences": differences,
         "accounting_methods": {
             "v1": "weighted_average",
-            "v2": "fifo",
-            "lot_cost_method_claimed_equivalent": False,
+            "v2": "weighted_average_current_paper_account_repository",
+            "fifo_lot_storage_verified": False,
+            "lot_cost_method_equivalent": False,
         },
         "compared_fields": list(_ECONOMIC_LEDGER_FIELDS),
     }
@@ -475,9 +476,21 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "v2": dict(v2_review),
         }
 
+    fifo_accounting = {
+        "status": "insufficient_data",
+        "comparable": False,
+        "v1_method": "weighted_average",
+        "v2_method": "weighted_average_current_paper_account_repository",
+        "reason": (
+            "V2 native paper_positions currently stores aggregate average_price and "
+            "does not persist FIFO acquisition lots or sell-side lot allocations."
+        ),
+        "execution_gate": "blocked_until_fifo_lot_ledger_and_replay_evidence",
+    }
     statuses = (
         [item["status"] for item in bar_results]
-        + [selection["status"], fills["status"], orders["status"], ledgers["status"], review["status"]]
+        + [selection["status"], fills["status"], orders["status"], ledgers["status"],
+           review["status"], fifo_accounting["status"]]
     )
     overall = "parity" if statuses and set(statuses) == {"parity"} else (
         "diverged" if "diverged" in statuses else "not_proven"
@@ -499,6 +512,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         "fills": fills,
         "economic_ledger": ledgers,
         "review": review,
+        "fifo_accounting": fifo_accounting,
         "summary": {
             "bar_decisions": len(bar_results),
             "selection_snapshots": selection["v1_snapshot_count"],
@@ -513,7 +527,8 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "accounting_semantics": {
             "v1": "weighted_average",
-            "v2": "fifo",
+            "v2": "weighted_average_current_paper_account_repository",
+            "fifo_lot_storage_verified": False,
             "lot_cost_method_equivalent": False,
             "economic_outcome_comparison_only": True,
         },

@@ -126,15 +126,23 @@ def build_rs_native_ledger_mapping_plan(
             source, target, "rs_fill", "paper_fills",
             {"fill_id", "order_id", "bar_at", "quantity", "price", "fee"},
         )
+        account_plan = _table_plan(
+            source, target, "rs_account", "paper_accounts",
+            {"account_id", "name", "cash", "frozen_cash", "created_at"},
+        )
         position_plan = _table_plan(
             source, target, "rs_position", "paper_positions",
-            {"account_id", "code", "quantity", "average_cost"},
+            {"account_id", "code", "quantity", "average_cost", "as_of"},
         )
-        trade_plan = _table_plan(
-            source, target, "rs_trade", "paper_ledger_events",
-            {"trade_id", "code", "entry_at", "exit_at", "quantity", "pnl"},
-        )
-        plans = [order_plan, fill_plan, position_plan, trade_plan]
+        trade_plan = {
+            "source_table": "rs_trade",
+            "target_table": None,
+            "status": "archive_only_round_trip_record",
+            "source_columns": sorted(source.get("rs_trade", {}).get("columns", [])),
+            "source_primary_key": source.get("rs_trade", {}).get("primary_key", []),
+            "note": "A completed round-trip trade is not an order, fill, or current position. Preserve it as historical evidence; do not synthesize native paper ledger events.",
+        }
+        plans = [account_plan, order_plan, fill_plan, position_plan, trade_plan]
         for plan in plans:
             plan["source_row_count"] = (
                 int(source_connection.execute(
@@ -163,7 +171,10 @@ def build_rs_native_ledger_mapping_plan(
                     "do not import RS fills as native FIFO fills until lot storage exists."
                 ),
             },
-            "native_mapping_ready": all(item["status"] == "schema_candidate_only" for item in plans) and fifo_ready,
+            "native_mapping_ready": all(
+                item["status"] == "schema_candidate_only"
+                for item in plans if item["target_table"] is not None
+            ) and fifo_ready,
             "writes_performed": False,
             "execution_enabled": False,
             "acceptance": False,

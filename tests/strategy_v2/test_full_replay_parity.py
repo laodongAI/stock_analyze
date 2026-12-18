@@ -113,15 +113,18 @@ def test_full_replay_parity_compares_all_bars_orders_partial_fills_ledger_and_re
     _patch_combo(monkeypatch)
     result = module.run_full_replay_parity(_case())
 
-    assert result["status"] == "parity"
-    assert result["accepted"] is True
+    assert result["status"] == "not_proven"
+    assert result["accepted"] is False
+    assert result["fifo_accounting"]["status"] == "insufficient_data"
+    assert result["fifo_accounting"]["execution_gate"] == "blocked_until_fifo_lot_ledger_and_replay_evidence"
     assert result["bar_count"] == 2
     assert result["fills"]["v1_partial_fill_count"] == 3
     assert result["fills"]["v2_partial_fill_count"] == 2
     assert result["orders"]["difference_count"] == 0
     assert result["economic_ledger"]["status"] == "parity"
     assert result["accounting_semantics"]["v1"] == "weighted_average"
-    assert result["accounting_semantics"]["v2"] == "fifo"
+    assert result["accounting_semantics"]["v2"] == "weighted_average_current_paper_account_repository"
+    assert result["accounting_semantics"]["fifo_lot_storage_verified"] is False
     assert result["accounting_semantics"]["lot_cost_method_equivalent"] is False
 
 
@@ -320,3 +323,14 @@ def test_full_replay_parity_normalizes_lifecycle_timestamps_across_timezones(mon
 
     assert result["orders"]["status"] == "parity"
     assert result["status"] == "parity"
+
+
+
+def test_full_replay_parity_never_claims_fifo_until_native_lot_ledger_exists(monkeypatch):
+    _patch_combo(monkeypatch)
+    result = module.run_full_replay_parity(_case())
+
+    assert result["accepted"] is False
+    assert result["status"] == "not_proven"
+    assert result["fifo_accounting"]["status"] == "insufficient_data"
+    assert "does not persist FIFO acquisition lots" in result["fifo_accounting"]["reason"]
