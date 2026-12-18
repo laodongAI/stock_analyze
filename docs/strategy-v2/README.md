@@ -71,3 +71,4 @@ V2 当前仅为第一阶段基础切片，不代表完整策略构建、套装�
 - 迁移治理和逐项准入门槛见 [07-v1-to-v2-migration-governance.md](07-v1-to-v2-migration-governance.md)。
 
 - [V1 行情、特征与成交约束审计](06-v1-market-data-execution-audit.md)
+- [可转债基础元素扩展与四类策略模板审计](14-convertible-bond-feature-expansion-audit.md)
