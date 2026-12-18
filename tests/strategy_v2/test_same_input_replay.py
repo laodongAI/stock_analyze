@@ -336,3 +336,47 @@ def test_manual_order_event_writer_preserves_monotonic_quantities():
     ]
     with pytest.raises(ValueError, match="do not reconcile"):
         module_event_writer(conn, "o-1", "bad", "2026-12-15T01:45:00+00:00", "partial", 100, 101)
+
+
+
+def test_same_input_service_attaches_persisted_fusion_and_manual_evidence(monkeypatch):
+    captured = []
+
+    def parity(case):
+        captured.append(case)
+        return {"status": "not_proven", "accepted": False}
+
+    monkeypatch.setattr(module, "run_full_replay_parity", parity)
+
+    class Collector:
+        def collect(self, **kwargs):
+            return {
+                "order_events": [{"order_key": "persisted-order"}],
+                "fills": [{"event_key": "persisted-order", "quantity": 10,
+                           "effective_price": 100, "fee": 0.5}],
+                "decision_events": [{"event_type": "entry"}],
+            }
+
+        def collect_manual(self, **kwargs):
+            return {"lifecycle_events": [{"order_key": "manual-order"}]}
+
+    def runner(inputs):
+        result = _runner_result(inputs)
+        result["order_events"] = []
+        result["fills"] = []
+        return result
+
+    inputs = _inputs()
+    inputs.update({
+        "start": datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
+        "end": datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
+        "strategy_id": "strategy-a", "strategy_version": 1, "account_id": "account-a",
+    })
+    result = module.SameInputReplayService(
+        v1_runner=runner, v2_runner=runner, evidence_collector=Collector(),
+    ).run(inputs)
+
+    assert result["captured_evidence"]["fusion_paper"]["decision_events"][0]["event_type"] == "entry"
+    assert result["captured_evidence"]["manual_paper"]["lifecycle_events"][0]["order_key"] == "manual-order"
+    assert captured[0]["v1_order_events"][0]["order_key"] == "persisted-order"
+    assert captured[0]["v1_fills"][0]["event_key"] == "persisted-order"
