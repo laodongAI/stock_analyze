@@ -467,3 +467,23 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Added targeted tests for fingerprint agreement, missing runner evidence, Fusion Paper decision/order/fill capture, manual-paper lifecycle coverage, append-only event quantity consistency and cross-Bar order-state regressions.
 - These tests have been authored but have not executed: the last confirmed CI attempt associated with commit `340ad61d80189d1a07eba4e5b7d86836b082ad19` returned zero workflow steps for Ubuntu, Windows and the minimal runner probe. Later commits have not yet produced an inspectable workflow run through the connected GitHub API. No test pass is claimed.
 - The V1/V2 historical SQLite row-count, referential-integrity and duplicate-import reconciliation remains blocked on access to the user's two live database files. Keep both databases separate and retain all legacy directories until the parity and migration gates pass.
+
+
+## 2026-12-18 — Production engine adapters and replay-input identity
+
+- Added `production_replay_adapters.py`:
+  - `LegacyV1StrategySetReplayAdapter` invokes the real V1 `legacy_strategy_set_engine.replay()`, captures its persisted sink stream, and normalizes order snapshots, partial fills, final weighted-average account economics and review inputs.
+  - `V2BacktestReplayAdapter` invokes the real V2 `BacktestRunner.run()`, then captures its append-only account events, orders, fills, final account economics and FIFO trade reconstruction.
+  - The native feature/context builders remain injected contracts. This avoids inventing a lossy conversion between V1 pandas CodeData and V2 DecisionContext. Both builders must derive their structures from the same frozen replay input.
+- Expanded the required replay fingerprint to include:
+  - exact immutable four-strategy suite binding;
+  - every Bar's five-domain decision component inputs;
+  - replay scope (instrument, timeframe, date window, strategy/version and run identity where applicable);
+  - the previously required market, strategy, execution, trade, event and review inputs.
+  The full replay comparator recomputes the suite-binding, Bar-component and replay-scope hashes before accepting evidence.
+- Fixed V1 adapter capture ordering so an order's creation event retains its signal Bar timestamp and later snapshots advance only after the corresponding fill record. V2 adapter uses persisted fill/processed-Bar timestamps instead of wall-clock event creation timestamps.
+- The same-input service can now optionally attach persisted Fusion Paper and manual-paper evidence. It sources capture filters from the fingerprinted replay scope and uses persisted V1 lifecycle/fills only when the V1 runner has not supplied its own stream.
+- Added adapter-level tests for the actual V1/V2 runner contracts, partial-fill capture, final ledger normalization and mutation of suite/scope/Bar input fingerprints.
+- Still not complete: a default production feature/context builder that can reconstruct both engines' native inputs from the two live SQLite databases has not been wired. The two engines are now adapted, but the end-to-end run must be invoked with the same validated market/feature input builders. No local Windows DB or execution environment is available in this session.
+- Manual Paper lifecycle rows written after the new schema are append-only. Legacy manual orders without event history remain explicitly unproven; no fabricated history is generated.
+- Runner allocation remains blocked. A retry of the minimal probe again completed with empty step lists on both Ubuntu and Windows; no pytest/build steps ran. All newly added tests remain authored but unexecuted.
