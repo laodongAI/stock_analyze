@@ -154,6 +154,40 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "unknown", requires_completed_bar=False,
             unit_semantics="basis points of the bid/ask midpoint; 1 bps = 0.01%.",
         ),
+        FeatureSpec(
+            "redeem_days_to_last_trade_calendar", "1.0.0", ("bond",),
+            ("bond_profile_event_history.last_trade_date", "bond_profile_event_history.observed_at", "decision.as_of"),
+            periods, "(last_trade_date - exchange_local_as_of_date).days",
+            (), "calendar_day", 1,
+            "Signed natural-day difference to the latest as-of-observed redemption event last-trade date.",
+            "unknown", requires_completed_bar=False,
+        ),
+        FeatureSpec(
+            "redeem_days_to_redemption_calendar", "1.0.0", ("bond",),
+            ("bond_profile_event_history.redemption_date", "bond_profile_event_history.observed_at", "decision.as_of"),
+            periods, "(redemption_date - exchange_local_as_of_date).days",
+            (), "calendar_day", 1,
+            "Signed natural-day difference to the latest as-of-observed redemption execution end date.",
+            "unknown", requires_completed_bar=False,
+        ),
+        FeatureSpec(
+            "redeem_days_to_last_trade_trading", "1.0.0", ("bond",),
+            ("bond_profile_event_history.last_trade_date", "exchange_trading_calendar", "decision.as_of"),
+            periods, "signed_count(exchange_trading_days(as_of_date, last_trade_date))",
+            (), "trading_day", 1,
+            "Signed count of exchange sessions strictly after as_of date through target date; UNKNOWN without an injected complete exchange calendar.",
+            "unknown", requires_completed_bar=False,
+            required_metadata=("trading_calendar_version",),
+        ),
+        FeatureSpec(
+            "redeem_days_to_redemption_trading", "1.0.0", ("bond",),
+            ("bond_profile_event_history.redemption_date", "exchange_trading_calendar", "decision.as_of"),
+            periods, "signed_count(exchange_trading_days(as_of_date, redemption_date))",
+            (), "trading_day", 1,
+            "Signed count of exchange sessions strictly after as_of date through target date; UNKNOWN without an injected complete exchange calendar.",
+            "unknown", requires_completed_bar=False,
+            required_metadata=("trading_calendar_version",),
+        ),
     )
 
 

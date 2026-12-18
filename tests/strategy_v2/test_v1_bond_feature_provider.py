@@ -225,3 +225,25 @@ def test_bond_provider_quote_spread_is_stale_when_tick_exceeds_age_limit(tmp_pat
     assert features["bid_ask_spread_bps"] == pytest.approx(20.0)
     assert features["__meta__"]["feature_validity"]["bid_ask_spread_bps"] is True
     assert features["__meta__"]["feature_fresh"]["bid_ask_spread_bps"] is False
+
+
+def test_provider_emits_point_in_time_redemption_countdowns_and_stage(tmp_path):
+    path = tmp_path / "redeem-countdown.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE bond_profile_event_history SET event_status=?,announced_date=?,"
+            "effective_date=?,last_trade_date=?,redemption_date=? WHERE code='123001'",
+            ("announced", "2026-03-01", "2026-04-02", "2026-04-03", "2026-04-10"),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["redeem_days_to_last_trade_calendar"] == 2
+    assert features["redeem_days_to_redemption_calendar"] == 9
+    assert features["redeem_days_to_last_trade_trading"] is None
+    assert features["redeem_event_stage"] == "announced"
+    assert features["__meta__"]["feature_validity"]["redeem_days_to_last_trade_calendar"] is True
+    assert features["__meta__"]["feature_validity"]["redeem_days_to_last_trade_trading"] is False

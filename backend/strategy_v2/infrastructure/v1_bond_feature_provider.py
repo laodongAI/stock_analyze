@@ -4,7 +4,8 @@ from __future__ import annotations
 from infrastructure.persistence.sqlite import connect_sqlite
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from collections.abc import Callable
 import hashlib
 import json
 import math
@@ -12,6 +13,8 @@ import sqlite3
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
 
+
+from backend.strategy_v2.domain.redemption_event_features import build_redemption_event_features
 
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 _NORMAL_STATUS = {"交易中", "正常", "交易"}
@@ -24,7 +27,8 @@ class V1BondFeatureProvider:
     """Reads only observed historical profile/event/tick records; no current-state backfill."""
 
     def __init__(self, database_path: str = "data_cache/store.db",
-                 *, max_tick_age_seconds: int = 120) -> None:
+                 *, max_tick_age_seconds: int = 120,
+                 is_trading_day: Callable[[date], bool] | None = None) -> None:
         if (
             not isinstance(max_tick_age_seconds, (int, float))
             or isinstance(max_tick_age_seconds, bool)
@@ -33,6 +37,7 @@ class V1BondFeatureProvider:
         ):
             raise ValueError("max_tick_age_seconds must be a finite non-negative number")
         self.database_path = database_path
+        self.is_trading_day = is_trading_day
         self.max_tick_age_seconds = float(max_tick_age_seconds)
 
     @staticmethod
@@ -146,14 +151,12 @@ class V1BondFeatureProvider:
             features["days_to_maturity_calendar"] = None
             feature_validity["days_to_maturity_calendar"] = False
 
-        if event_rows:
-            latest_event = event_rows[0]
+        latest_event = event_rows[0] if event_rows else None
+        if latest_event is not None:
             status = str(latest_event["event_status"] or "").strip()
             normalized = status.casefold()
-            # Status values are categorical, not free-text fragments. Substring
-            # matching misclassified values such as "not_triggered" as risk
-            # because they contain the token "triggered". Unknown aliases stay
-            # invalid so callers cannot treat an unrecognized state as safe.
+            # Status values are categorical, not free-text fragments. Unknown
+            # aliases remain UNKNOWN and cannot be treated as a safe state.
             if normalized in _REDEEM_SAFE_STATUS:
                 features["is_redeem_risk"] = False
                 feature_validity["is_redeem_risk"] = True
@@ -166,6 +169,15 @@ class V1BondFeatureProvider:
         else:
             features["is_redeem_risk"] = None
             feature_validity["is_redeem_risk"] = False
+        event_features = build_redemption_event_features(
+            latest_event, as_of_local.date(), is_trading_day=self.is_trading_day,
+        )
+        for key, value in event_features["values"].items():
+            features[key] = value
+            feature_validity[key] = event_features["validity"][key]
+            feature_units[key] = "calendar_day" if key.endswith("_calendar") else "trading_day"
+        features["redeem_event_stage"] = event_features["stage"]
+        feature_validity["redeem_event_stage"] = event_features["stage_valid"]
 
         tick_fresh = False
         if tick:
@@ -238,6 +250,13 @@ class V1BondFeatureProvider:
                 feature_fresh[key] = bool(indicator_metadata.get("fresh") is True)
         feature_fresh["days_to_maturity_calendar"] = bool(
             profile_ok and feature_validity.get("days_to_maturity_calendar") is True
+        )
+        for key in event_features["values"]:
+            feature_fresh[key] = bool(
+                latest_event is not None and feature_validity.get(key) is True
+            )
+        feature_fresh["redeem_event_stage"] = bool(
+            latest_event is not None and event_features["stage_valid"]
         )
         for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
                     "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg",
