@@ -38,10 +38,47 @@ class ManualPaperLedgerRepository:
             );
             CREATE INDEX IF NOT EXISTS idx_manual_stop_event_pending
                 ON fusion_manual_stop_event(acknowledged_at,created_at);
+            CREATE TABLE IF NOT EXISTS fusion_manual_order_event (
+                event_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                requested_quantity INTEGER NOT NULL,
+                filled_quantity INTEGER NOT NULL,
+                remaining_quantity INTEGER NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                payload_json TEXT NOT NULL,
+                FOREIGN KEY(order_id) REFERENCES fusion_manual_order(order_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_manual_order_event_time
+                ON fusion_manual_order_event(order_id,occurred_at,event_id);
         """)
 
     def _finite(self, value: Any, label: str, minimum: float = 0.0) -> float:
         return FusionPaperLedgerRepository._finite(value, label, minimum)
+
+    @staticmethod
+    def _record_order_event(
+        conn, order_id: str, event_type: str, occurred_at: str, status: str,
+        requested_quantity: int, filled_quantity: int, reason: str = "",
+        payload: dict | None = None,
+    ) -> str:
+        event_id = uuid.uuid4().hex
+        requested, filled = int(requested_quantity), int(filled_quantity)
+        if requested <= 0 or filled < 0 or filled > requested:
+            raise ValueError("manual order lifecycle quantities do not reconcile")
+        conn.execute(
+            """INSERT INTO fusion_manual_order_event
+               (event_id,order_id,event_type,occurred_at,status,requested_quantity,
+                filled_quantity,remaining_quantity,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (event_id, str(order_id), str(event_type), str(occurred_at), str(status),
+             requested, filled, requested - filled, str(reason or ""),
+             json.dumps(payload or {}, ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False)),
+        )
+        return event_id
 
     def list_orders(self, account_id: str | None = None, limit: int = 200) -> dict:
         self.ensure_schema()
@@ -207,6 +244,11 @@ class ManualPaperLedgerRepository:
                     signal_ts.isoformat(), expiry_ts.isoformat(), str(reason or "")[:240], now, now,
                 ),
             )
+            self._record_order_event(
+                conn, order_id, "created", signal_ts.isoformat(), "pending",
+                qty, 0, str(reason or "")[:240],
+                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},
+            )
             conn.commit()
         except Exception:
             conn.rollback()
@@ -228,13 +270,14 @@ class ManualPaperLedgerRepository:
         try:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                """SELECT account_id,reserved_cash,reserved_quantity,status
+                """SELECT account_id,reserved_cash,reserved_quantity,status,
+                          requested_quantity,filled_quantity,reason
                    FROM fusion_manual_order WHERE order_id=?""",
                 (order_id,),
             ).fetchone()
             if not row:
                 raise ValueError("模拟委托不存在")
-            account_id, reserve, reserve_qty, status = row
+            account_id, reserve, reserve_qty, status, requested, filled, order_reason = row
             if status not in ("pending", "partial"):
                 raise ValueError("只有待处理或部分成交委托可以撤销")
             if float(reserve or 0) > 0:
@@ -247,6 +290,10 @@ class ManualPaperLedgerRepository:
                 """UPDATE fusion_manual_order SET reserved_cash=0,reserved_quantity=0,
                    status='cancelled',updated_at=? WHERE order_id=?""",
                 (now, order_id),
+            )            self._record_order_event(
+                conn, order_id, "cancelled", now, "cancelled",
+                requested, filled, "用户取消模拟委托",
+                {"released_cash": float(reserve or 0), "released_quantity": int(reserve_qty or 0)},
             )
             conn.commit()
         except Exception:
@@ -266,13 +313,14 @@ class ManualPaperLedgerRepository:
         try:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                """SELECT account_id,reserved_cash,reserved_quantity,status
+                """SELECT account_id,reserved_cash,reserved_quantity,status,
+                          requested_quantity,filled_quantity,reason
                    FROM fusion_manual_order WHERE order_id=?""",
                 (order_id,),
             ).fetchone()
             if not row:
                 raise ValueError("模拟委托不存在")
-            account_id, reserve, reserve_qty, status = row
+            account_id, reserve, reserve_qty, status, requested, filled, order_reason = row
             if status == "expired":
                 conn.rollback()
                 return {
@@ -293,6 +341,11 @@ class ManualPaperLedgerRepository:
                 """UPDATE fusion_manual_order SET reserved_cash=0,reserved_quantity=0,
                    status='expired',updated_at=? WHERE order_id=?""",
                 (now, order_id),
+            )
+            self._record_order_event(
+                conn, order_id, "expired", now, "expired",
+                requested, filled, "委托超过有效期",
+                {"released_cash": reserve, "released_quantity": reserve_qty},
             )
             conn.commit()
         except Exception:
@@ -497,8 +550,7 @@ class ManualPaperLedgerRepository:
                         conn.execute(
                             """UPDATE fusion_manual_account SET available_cash=available_cash+?,
                                frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
-                            (release,release,now,aid),
-                        )
+                            (release,release,now,aid),                        )
                     conn.execute(
                         """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
                            updated_at=? WHERE order_id=?""", (now,parent_id)
@@ -731,6 +783,12 @@ class ManualPaperLedgerRepository:
                    reserved_quantity=?,status=?,updated_at=? WHERE order_id=?""",
                 (new_filled,reserve_left,reserve_qty_left,status,now,order_id),
             )
+            self._record_order_event(
+                conn, order_id, "fill", bar_at, status,
+                int(order["requested_quantity"]), new_filled, "",
+                {"fill_id": fill_id, "price": price, "quantity": qty,
+                 "fee": fee, "slippage": slippage},
+            )
             result = {
                 "filled": True, "fill_id": fill_id, "order_id": order_id,
                 "account_id": order["account_id"], "code": order["code"],
@@ -748,7 +806,6 @@ class ManualPaperLedgerRepository:
         except Exception:
             conn.rollback()
             raise
-
     def apply_manual_stop_fill(self, *, stop_id: str, bar_at: str,
                                fill_calculator: Any) -> dict:
         """Apply an Application-owned stop fill plan atomically with its Bar cursor."""
@@ -877,6 +934,16 @@ class ManualPaperLedgerRepository:
                 """UPDATE fusion_manual_stop SET filled_quantity=?,status=?,last_checked_at=?,
                    updated_at=? WHERE stop_id=?""",
                 (new_filled,status,bar_at,now,stop_id),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO fusion_manual_stop_event
+                   (event_id,stop_id,event_type,occurred_at,payload_json,created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, stop_id, "fill", bar_at,
+                 json.dumps({"fill_id": fill_id, "quantity": qty, "price": price,
+                             "fee": fee, "status": status},
+                            ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                 now),
             )
             result = {
                 "filled": True, "fill_id": fill_id, "stop_id": stop_id,
