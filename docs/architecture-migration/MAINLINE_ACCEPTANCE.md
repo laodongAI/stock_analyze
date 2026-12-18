@@ -531,3 +531,11 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - V1 random/persisted order IDs and V2 account order IDs are not assumed to match. Both adapters now derive a canonical order key from instrument, side and the timezone-normalized signal Bar timestamp; raw engine order IDs remain attached for traceability.
 - Fill aggregation uses the canonical order key, allowing partial fills to be compared across engines even when their internal order IDs differ. If an engine emits multiple indistinguishable orders for the same instrument/side/signal Bar, the adapter fails closed instead of guessing an ordinal match.
 - Added adapter assertions that V1 and V2 derive the same canonical key from equivalent signal Bars.
+
+
+## 2026-12-18 — Same-input execution parity safeguards
+
+- The shared canonical order-key function is now used by both production adapters and both persisted evidence collectors. Engine-generated UUIDs are retained as trace IDs but are not used as cross-engine comparison keys.
+- V1 strategy-set account capital must exactly match the shared `trade_inputs.starting_cash`; the adapter rejects a mismatched legacy account instead of silently comparing different starting capital.
+- V1 selection cadence and cost scale/model ID, V2 execution model ID/participation/slippage/fee settings, custom order-sizer identity and shared ReviewReport builder identity are all required in the fingerprinted input contract.
+- Production data/context builders must attest to the exact replay fingerprint and are rejected if they mutate the frozen input package. The V1 builder returns `data_by_code` plus the fingerprint; the V2 builder returns contexts, next-Bar data and the fingerprint.
