@@ -29,7 +29,7 @@ class FeatureSpec:
     def __post_init__(self) -> None:
         if not self.feature_id.strip() or not self.semantic_version.strip():
             raise ValueError("feature_id and semantic_version are required")
-        if not self.asset_scope or any(a not in {"bond", "stock", "index"} for a in self.asset_scope):
+        if not self.asset_scope or any(a not in {"bond", "stock", "index", "sector"} for a in self.asset_scope):
             raise ValueError(f"invalid asset scope: {self.feature_id}")
         if not self.input_fields or not self.input_timeframes:
             raise ValueError(f"feature inputs are required: {self.feature_id}")
@@ -68,7 +68,7 @@ def build_indicator_feature_specs(
            atr_period, volume_period, relative_period) < 1 or macd_fast >= macd_slow:
         raise ValueError("invalid indicator feature parameters")
     tf=("request.timeframe",)
-    assets=("bond", "stock", "index")
+    assets=("bond", "stock", "index", "sector")
     out=[
       FeatureSpec("macd_dif","1.0.0",assets,("close",),tf,
         "EMA(close, fast, adjust=False) - EMA(close, slow, adjust=False)",

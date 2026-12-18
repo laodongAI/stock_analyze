@@ -21,6 +21,7 @@ def test_legacy_mapping_reports_formula_emission_separately_from_v2_warmup():
     rows={row.legacy_feature_id:row for row in build_legacy_feature_mappings()}
     assert rows["v1.indicators.macd.hist"].legacy_value_emission_bars == 1
     assert rows["v1.indicators.macd.hist"].v2_warmup_bars == 35
+    assert rows["v1.indicators.macd.dif"].v2_warmup_bars == 35
     assert rows["v1.indicators.atr"].legacy_value_emission_bars == 1
     assert rows["v1.indicators.atr"].v2_warmup_bars == 14
     assert mapping_report()["total"] == len(rows)

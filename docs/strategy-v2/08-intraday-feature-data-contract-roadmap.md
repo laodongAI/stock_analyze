@@ -287,3 +287,32 @@ NodeSpec 至少包括：
 - GitHub Actions 在提交 `60afb2c663192d1960ac48cc7e46ee689c2f8304` 上，Ubuntu/Windows测试工作流和最小Runner探测均失败；重跑后仍失败。当前GitHub接口没有提供job steps/logs，无法判定测试是否启动或失败原因。不能将其当作测试通过，也不能据此断言FeatureSpec测试本身失败。
 
 下一步先恢复可用CI runner或在用户本机执行上述定向测试；在获得真实通过结果前，不进入时间对齐阶段的验收。
+
+
+## 14. CI 与 V1/V2 特征语义对照（2026-12-18）
+
+### CI Runner 恢复调查
+- 最新 main push 上 Ubuntu CI、Windows 兼容和最小 Ubuntu/Windows Runner probe 均以 failure 结束。
+- GitHub Actions Jobs API 对这些失败作业返回空 steps；job log 下载端点返回 BlobNotFound/404。失败发生在任何可见 step 之前。
+- 已在 CI workflow 增加独立 Provider + FeatureSpec 定向 pytest 步骤，执行后再执行完整后端测试。
+- 当前 GitHub 连接权限不能读取或修改仓库 Actions 托管 Runner、billing 或组织策略设置。仓库管理员需在 Settings → Actions → General 检查 Actions 开关、组织策略及托管 Runner/额度。以作业出现真实 steps 和日志作为恢复标准。
+- Windows 本机定向测试命令：
+  `python -m pytest -q tests/test_market_data_provider_capabilities.py tests/test_market_data_provider_contract.py tests/test_market_data_canonical_adapter.py tests/test_market_data_canonical_registry.py tests/test_market_data_contracts.py tests/test_market_data_normalization.py tests/strategy_v2/test_indicator_feature_specs.py tests/strategy_v2/test_indicator_service.py tests/strategy_v2/test_indicator_cache_warmup.py tests/strategy_v2/test_v1_strategy_feature_provider.py tests/strategy_v2/test_v1_bond_feature_provider.py tests/strategy_v2/test_legacy_feature_semantic_mapping.py`
+
+### V1/V2 语义映射
+- 新增 `backend/strategy_v2/application/feature_semantic_mapping.py`，分开登记公式一致性、单位、早期数值发出、V2 ready 门槛和窗口定义。
+- MACD DIF/DEA/HIST：共享公式相同；V1 会在早期 Bar 输出数值，V2 节点受 snapshot readiness gate 约束。默认完整快照需 35 根 Bar。
+- KDJ K/D/J：共享 RSV + EMA(span=5) 公式相同；J 不截断；早期值不代表预热完成。
+- RSI：共享 Wilder 等效 EWM 公式和 zero-loss=50 回退；V2 readiness 为 15 根。
+- ATR：共享 TrueRange + SMA(min_periods=1) 公式；V2 readiness 为 14 根。
+- V1 Strategy Lab `_vol_ratio`：前 30 根均量、不含当前 Bar，至少 5 根历史；与 V2 当前 Bar 纳入 20 根均量的 `volume_ratio` 不同。
+- V1 `vr5` / `c15_vr` / `idx_vr15`：同一时钟槽与历史中位数语义，保持 V1 专属，不得映射成普通 rolling volume_ratio。
+- V1 `pd_rs` 是前一交易日转债相对指数收益；V2 `stock_bond_relative_strength` 是 N-Bar 转债相对正股收益，资产和窗口均不同。
+- V1 `j15l` 是形成中 15m KDJ，不能由只接受已完成 Bar 的 KDJ FeatureSpec 替代。
+- V1 15m 聚合特征在跨周期 Bar 边界 Golden Vector 通过前保持 not_proven。
+- MACD DIF/DEA/HIST 节点、交叉节点及 HIST 斜率节点统一为 35 根；修复此前 34 根声明与服务端默认 snapshot readiness 不一致的问题。
+- FeatureSpec 的 MACD DIF warmup 现与 snapshot-wide readiness 对齐为 35；公式仍会从首根 close 发出数值。公式数值出现与策略可用状态必须分开理解。
+
+### Golden Vector
+- Fixture 17 项预期值已用独立公式复算，全部匹配；MA10/MA20 差异仅约 1.4e-14 浮点舍入。
+- 独立复算不是 pytest 真实执行。Golden Vector 仍为 pending，直到新增定向测试在有日志的 CI 或本机真实运行通过。

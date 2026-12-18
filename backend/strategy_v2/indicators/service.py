@@ -67,7 +67,7 @@ class IndicatorService:
             IndicatorSpec(
                 "macd_dif", "EMA(close,fast)-EMA(close,slow)",
                 (("fast", self.macd_fast), ("slow", self.macd_slow)),
-                self.macd_slow, "price",
+                self.macd_slow + self.macd_signal, "price",
             ),
             IndicatorSpec(
                 "macd_dea", "EMA(macd_dif,signal)",

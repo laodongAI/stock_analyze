@@ -40,10 +40,10 @@ _BASE_MAPPINGS: tuple[LegacyFeatureMapping, ...] = (
         "v1.indicators.macd.dif", "macd_dif", "equivalent",
         "EMA(close,12,adjust=False)-EMA(close,26,adjust=False)", "source_price",
         1, "Recursive EMA emits from first close; no formula-level min_periods.",
-        "price", 26,
-        "Per-feature readiness at slow bars; whole V2 snapshot readiness additionally waits for signal bars.",
+        "price", 35,
+        "The V2 snapshot-wide readiness gate requires slow+signal bars even though DIF emits from the first close.",
         "backend/domains/market/indicators.py::macd; backend/domains/market/indicator_math.py::macd_values",
-        "Formula parity. V1 emits early values; V2 strategy nodes must honor readiness metadata.",
+        "Formula parity. Both emit early numeric values; V2 strategy nodes honor the snapshot-wide slow+signal readiness gate.",
     ),
     LegacyFeatureMapping(
         "v1.indicators.macd.dea", "macd_dea", "equivalent",

@@ -14,7 +14,7 @@ SUPPORTED_TIMEFRAMES = ("1m", "5m", "15m", "30m", "60m", "1d", "daily")
 
 # key, title, category, unit, default threshold, warmup
 _NUMERIC_FEATURES = (
-    ("macd_dif", "MACD DIF", "momentum", "price", 0.0, 26),
+    ("macd_dif", "MACD DIF", "momentum", "price", 0.0, 35),
     ("macd_dea", "MACD DEA", "momentum", "price", 0.0, 35),
     ("macd_hist", "MACD柱体", "momentum", "price", 0.0, 35),
     ("kdj_k", "KDJ-K", "momentum", "index", 50.0, 9),
