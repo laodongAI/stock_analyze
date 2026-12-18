@@ -13,6 +13,7 @@ import json
 import math
 import sqlite3
 from typing import Any, Callable, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.full_replay_parity import run_full_replay_parity
 
@@ -43,6 +44,27 @@ def canonical_json(value: Any) -> str:
 
 def sha256(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def canonical_order_key(
+    code: Any, side: Any, signal_timestamp: Any,
+    *, naive_zone: ZoneInfo | None = ZoneInfo("Asia/Shanghai"),
+) -> str:
+    if isinstance(signal_timestamp, datetime):
+        parsed = signal_timestamp
+    elif isinstance(signal_timestamp, str):
+        parsed = datetime.fromisoformat(signal_timestamp.replace("Z", "+00:00"))
+    else:
+        raise ValueError("canonical order identity requires a signal Bar timestamp")
+    if parsed.tzinfo is None:
+        if naive_zone is None:
+            raise ValueError("canonical order identity requires a timezone-aware signal Bar timestamp")
+        parsed = parsed.replace(tzinfo=naive_zone)
+    return "ord-" + sha256({
+        "code": str(code or "").strip(),
+        "side": str(side or "").upper(),
+        "signal_timestamp": parsed.astimezone(ZoneInfo("UTC")).isoformat(),
+    })[:32]
 
 
 def build_replay_fingerprint(
