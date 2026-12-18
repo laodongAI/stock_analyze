@@ -131,8 +131,7 @@ class FrozenMarketSnapshotV1DataBuilder:
             for asset in ("bond", "stock", "index")
         ):
             raise ValueError("same-input market_snapshot requires bond/stock/index source revisions")
-        last = pd.Timestamp(replay_input["bars"][-1]["timestamp"])
-        last = last.tz_convert("Asia/Shanghai").tz_localize(None)
+        last = pd.Timestamp(_parse_aware_timestamp(replay_input["bars"][-1]["timestamp"]))
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         expected_stamps = [
             pd.Timestamp(_parse_aware_timestamp(item["timestamp"])).tz_convert("Asia/Shanghai").tz_localize(None)
@@ -200,7 +199,6 @@ class V1SQLiteFrozenReplayContextBuilder:
             raise ValueError("frozen V2 context builder requires code, timeframe, run_id and snapshot_id")
         timestamps = [
             _parse_aware_timestamp(item["timestamp"])
-            if isinstance(item["timestamp"], str) else item["timestamp"]
             for item in replay_input["bars"]
         ]
         if any(item.tzinfo is None or item.utcoffset() is None for item in timestamps):
