@@ -1,0 +1,288 @@
+"""Same-input V1/V2 replay execution and Fusion Paper evidence capture.
+
+The service freezes one canonical input package, supplies an independent copy to
+both production runners, captures persisted V1 Fusion Paper lifecycle evidence,
+and feeds the resulting evidence into the full replay parity comparator.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime
+import hashlib
+import json
+import math
+import sqlite3
+from typing import Any, Callable, Mapping, Sequence
+
+from backend.strategy_v2.application.full_replay_parity import run_full_replay_parity
+
+
+def _normalize(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("replay inputs must not contain non-finite numbers")
+        return round(value, 10)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ValueError("replay input datetimes must be timezone-aware")
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(k): _normalize(v) for k, v in sorted(value.items(), key=lambda pair: str(pair[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_normalize(v) for v in value]
+    if hasattr(value, "item"):
+        return _normalize(value.item())
+    raise TypeError(f"unsupported replay input type: {type(value).__name__}")
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(_normalize(value), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def sha256(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def build_replay_fingerprint(
+    *,
+    market_snapshot: Mapping[str, Any],
+    strategy_parameters: Mapping[str, Any],
+    bars: Sequence[Mapping[str, Any]],
+    execution_parameters: Mapping[str, Any],
+    trade_inputs: Mapping[str, Any],
+    event_inputs: Mapping[str, Any],
+    review_settings: Mapping[str, Any],
+) -> dict[str, str]:
+    if not bars:
+        raise ValueError("same-input replay requires at least one bar")
+    timestamps = []
+    previous = None
+    for bar in bars:
+        stamp = bar.get("timestamp")
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
+        if not isinstance(parsed, datetime) or parsed.tzinfo is None:
+            raise ValueError("all replay bars require timezone-aware timestamps")
+        if previous is not None and parsed <= previous:
+            raise ValueError("replay bars must be strictly increasing and unique")
+        previous = parsed
+        timestamps.append(parsed.isoformat())
+    return {
+        "market_snapshot_hash": sha256(market_snapshot),
+        "strategy_parameters_hash": sha256(strategy_parameters),
+        "bar_sequence_hash": sha256(timestamps),
+        "execution_parameters_hash": sha256(execution_parameters),
+        "trade_input_hash": sha256(trade_inputs),
+        "event_input_hash": sha256(event_inputs),
+        "review_settings_hash": sha256(review_settings),
+    }
+
+
+class FusionPaperReplayEvidenceCollector:
+    """Read-only export of persisted Fusion Paper orders, lifecycle events and fills."""
+
+    def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
+        self._connection_factory = connection_factory
+
+    def collect(
+        self,
+        *,
+        start: datetime,
+        end: datetime,
+        strategy_id: str | None = None,
+        strategy_version: int | None = None,
+    ) -> dict[str, Any]:
+        if start.tzinfo is None or end.tzinfo is None or start >= end:
+            raise ValueError("Fusion Paper evidence range must be timezone-aware and non-empty")
+        clauses = ["o.signal_at < ?", "o.expires_at >= ?"]
+        args: list[Any] = [end.isoformat(), start.isoformat()]
+        if strategy_id is not None:
+            clauses.append("o.strategy_id = ?")
+            args.append(strategy_id)
+        if strategy_version is not None:
+            clauses.append("o.strategy_version = ?")
+            args.append(int(strategy_version))
+        where = " AND ".join(clauses)
+        conn = self._connection_factory()
+        try:
+            orders = conn.execute(
+                f"""SELECT o.order_id,o.strategy_id,o.strategy_version,o.code,o.side,
+                           o.signal_at,o.expires_at,o.requested_quantity,o.filled_quantity,
+                           o.status,o.position_id
+                    FROM fusion_paper_order o WHERE {where}
+                    ORDER BY o.signal_at,o.order_id""",
+                args,
+            ).fetchall()
+            order_fields = (
+                "order_id", "strategy_id", "strategy_version", "code", "side",
+                "signal_at", "expires_at", "requested_quantity", "filled_quantity",
+                "status", "position_id",
+            )
+            order_rows = [dict(zip(order_fields, row)) for row in orders]
+            order_ids = [row["order_id"] for row in order_rows]
+            if not order_ids:
+                return {
+                    "orders": [], "order_events": [], "fills": [], "no_fills": [],
+                    "positions": [], "coverage": {"order_count": 0, "event_count": 0, "fill_count": 0},
+                }
+            marks = ",".join("?" for _ in order_ids)
+            event_rows = conn.execute(
+                f"""SELECT e.event_id,e.order_id,e.event_type,e.occurred_at,e.status,
+                           e.requested_quantity,e.filled_quantity,e.remaining_quantity,
+                           e.reason,e.payload_json,o.side
+                    FROM fusion_paper_order_event e
+                    JOIN fusion_paper_order o ON o.order_id=e.order_id
+                    WHERE e.order_id IN ({marks})
+                    ORDER BY e.occurred_at,e.event_id""",
+                order_ids,
+            ).fetchall()
+            events = []
+            sequence_by_order: dict[str, int] = {}
+            for row in event_rows:
+                event_id, order_id, event_type, occurred_at, status, requested, filled, remaining, reason, payload, side = row
+                sequence = sequence_by_order.get(order_id, 0)
+                sequence_by_order[order_id] = sequence + 1
+                events.append({
+                    "event_id": event_id, "order_key": order_id,
+                    "event_sequence": sequence, "bar_timestamp": occurred_at,
+                    "side": str(side).upper(), "event": event_type or status,
+                    "status": status, "filled_quantity": int(filled),
+                    "remaining_quantity": int(remaining), "requested_quantity": int(requested),
+                    "cancel_reason": reason or "",
+                    "payload": json.loads(payload or "{}"),
+                })
+            fill_rows = conn.execute(
+                f"""SELECT f.fill_id,f.order_id,f.bar_at,f.price,f.quantity,f.fee,
+                           f.slippage,o.side,o.code
+                    FROM fusion_paper_fill f
+                    JOIN fusion_paper_order o ON o.order_id=f.order_id
+                    WHERE f.order_id IN ({marks})
+                    ORDER BY f.bar_at,f.fill_id""",
+                order_ids,
+            ).fetchall()
+            fills = [{
+                "fill_id": row[0], "event_key": row[1], "order_id": row[1],
+                "bar_timestamp": row[2], "effective_price": float(row[3]),
+                "quantity": int(row[4]), "fee": float(row[5]),
+                "slippage": float(row[6]), "side": str(row[7]).upper(), "code": row[8],
+            } for row in fill_rows]
+            no_fill_rows = conn.execute(
+                f"""SELECT no_fill_id,order_id,bar_at,reason
+                    FROM fusion_paper_no_fill WHERE order_id IN ({marks})
+                    ORDER BY bar_at,no_fill_id""",
+                order_ids,
+            ).fetchall()
+            no_fills = [{
+                "no_fill_id": row[0], "order_id": row[1],
+                "bar_timestamp": row[2], "reason": row[3],
+            } for row in no_fill_rows]
+            position_ids = sorted({row["position_id"] for row in order_rows if row["position_id"]})
+            positions = []
+            if position_ids:
+                pmarks = ",".join("?" for _ in position_ids)
+                position_rows = conn.execute(
+                    f"""SELECT position_id,code,entry_at,entry_price,quantity,entry_fee,
+                               status,exit_at,exit_price,exit_fee,realized_pnl,exit_quantity
+                        FROM fusion_paper_position WHERE position_id IN ({pmarks})
+                        ORDER BY entry_at,position_id""",
+                    position_ids,
+                ).fetchall()
+                fields = (
+                    "position_id", "code", "entry_at", "entry_price", "quantity", "entry_fee",
+                    "status", "exit_at", "exit_price", "exit_fee", "realized_pnl", "exit_quantity",
+                )
+                positions = [dict(zip(fields, row)) for row in position_rows]
+            return {
+                "orders": order_rows, "order_events": events, "fills": fills,
+                "no_fills": no_fills, "positions": positions,
+                "coverage": {
+                    "order_count": len(order_rows), "event_count": len(events),
+                    "fill_count": len(fills), "no_fill_count": len(no_fills),
+                    "position_count": len(positions),
+                    "all_orders_have_events": all(any(e["order_key"] == o["order_id"] for e in events)
+                                                   for o in order_rows),
+                    "all_order_fill_totals_match": all(
+                        sum(f["quantity"] for f in fills if f["order_id"] == o["order_id"])
+                        == int(o["filled_quantity"]) for o in order_rows
+                    ),
+                },
+            }
+        finally:
+            conn.close()
+
+
+class SameInputReplayService:
+    """Execute injected production V1/V2 replay runners against one frozen input."""
+
+    def __init__(
+        self,
+        *,
+        v1_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+        v2_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+    ):
+        self._v1_runner = v1_runner
+        self._v2_runner = v2_runner
+
+    def run(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(replay_input, Mapping):
+            raise TypeError("replay_input must be a mapping")
+        required = (
+            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+            "trade_inputs", "event_inputs", "review_settings", "binding",
+            "market_snapshot_id",
+        )
+        missing = [key for key in required if key not in replay_input]
+        if missing:
+            raise ValueError(f"same-input replay input missing: {missing}")
+        fingerprint = build_replay_fingerprint(**{
+            key: replay_input[key] for key in (
+                "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+                "trade_inputs", "event_inputs", "review_settings",
+            )
+        })
+        frozen = deepcopy(dict(replay_input))
+        before = sha256(frozen)
+        # Runners receive independent copies so neither side can mutate the other's inputs.
+        v1_result = self._v1_runner(deepcopy(frozen))
+        if sha256(frozen) != before:
+            raise RuntimeError("frozen replay input changed during V1 execution")
+        v2_result = self._v2_runner(deepcopy(frozen))
+        if sha256(frozen) != before:
+            raise RuntimeError("frozen replay input changed during V2 execution")
+        for label, result in (("V1", v1_result), ("V2", v2_result)):
+            if not isinstance(result, Mapping):
+                raise TypeError(f"{label} replay runner must return an evidence mapping")
+        # Require both runners to report the exact same frozen fingerprint.
+        for label, result in (("V1", v1_result), ("V2", v2_result)):
+            supplied = result.get("input_fingerprint")
+            if supplied != fingerprint:
+                raise ValueError(f"{label} runner did not attest to the exact shared input fingerprint")
+        case = {
+            "binding": frozen["binding"],
+            "market_snapshot_id": frozen["market_snapshot_id"],
+            "input_fingerprint": fingerprint,
+            "bars": frozen["bars"],
+            "v1_order_events": v1_result.get("order_events", []),
+            "v2_order_events": v2_result.get("order_events", []),
+            "v1_fills": v1_result.get("fills", []),
+            "v2_fills": v2_result.get("fills", []),
+            "v1_economic_ledger": v1_result.get("economic_ledger", {}),
+            "v2_economic_ledger": v2_result.get("economic_ledger", {}),
+            "v1_review": v1_result.get("review"),
+            "v2_review": v2_result.get("review"),
+        }
+        # Attach the production five-domain per-bar cases to the exact same bars.
+        v1_bar_cases = v1_result.get("bar_components", [])
+        v2_bar_cases = v2_result.get("bar_components", [])
+        if v1_bar_cases != v2_bar_cases:
+            raise ValueError("V1/V2 runners must provide identical per-bar parity component inputs")
+        for index, components in enumerate(v1_bar_cases):
+            case["bars"][index]["components"] = components
+        return run_full_replay_parity(case)
+
+
+__all__ = [
+    "FusionPaperReplayEvidenceCollector", "SameInputReplayService",
+    "build_replay_fingerprint", "canonical_json", "sha256",
+]
