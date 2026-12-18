@@ -164,6 +164,15 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             unit_semantics="screening score: bond price points plus premium percentage points; not a currency amount.",
         ),
         FeatureSpec(
+            "conversion_value", "1.0.0", ("bond",),
+            ("market_tick.convert_value", "market_tick.ts"),
+            periods, "historical_market_tick.convert_value",
+            (), "CNY_per_100_face", 1,
+            "Historical conversion value per 100 face value from the same point-in-time market_tick; source computes 100 / conversion_price * underlying_stock_price.",
+            "unknown", requires_completed_bar=False,
+            unit_semantics="CNY per 100 CNY face value, selected from the historical tick observed no later than as_of.",
+        ),
+        FeatureSpec(
             "redeem_days_to_last_trade_calendar", "1.0.0", ("bond",),
             ("bond_profile_event_history.last_trade_date", "bond_profile_event_history.observed_at", "decision.as_of"),
             periods, "(last_trade_date - exchange_local_as_of_date).days",

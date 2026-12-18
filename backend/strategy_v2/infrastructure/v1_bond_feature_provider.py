@@ -104,14 +104,15 @@ class V1BondFeatureProvider:
             all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
                 effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
                 FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
-                AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%')
+                AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%'
+                     OR event_type LIKE '%回售%' OR LOWER(event_type) LIKE '%resale%' OR LOWER(event_type) LIKE '%sellback%')
                 ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                 (str(code), as_of_local.date().isoformat())).fetchall()
             event_rows = [item for item in all_events
                           if parse_local(item["observed_at"]) <= as_of_local]
             event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
 
-            tick_rows = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
+            tick_rows = db.execute("""SELECT ts,price,amount,premium,convert_value,stock_code,stock_price,
                 stock_chg,trading_status,market_phase,best_bid,best_ask
                 FROM market_tick WHERE code=? AND substr(ts,1,10)<=? ORDER BY ts DESC LIMIT 10000""",
                 (str(code), as_of_local.date().isoformat())).fetchall()
@@ -151,7 +152,16 @@ class V1BondFeatureProvider:
             features["days_to_maturity_calendar"] = None
             feature_validity["days_to_maturity_calendar"] = False
 
-        latest_event = event_rows[0] if event_rows else None
+        redeem_rows = [row for row in event_rows
+                       if "赎" in str(row["event_type"] or "")
+                       or "redem" in str(row["event_type"] or "").casefold()
+                       or "redeem" in str(row["event_type"] or "").casefold()]
+        resale_rows = [row for row in event_rows
+                       if "回售" in str(row["event_type"] or "")
+                       or "resale" in str(row["event_type"] or "").casefold()
+                       or "sellback" in str(row["event_type"] or "").casefold()]
+        latest_event = redeem_rows[0] if redeem_rows else None
+        latest_resale_event = resale_rows[0] if resale_rows else None
         if latest_event is not None:
             status = str(latest_event["event_status"] or "").strip()
             normalized = status.casefold()
@@ -178,6 +188,22 @@ class V1BondFeatureProvider:
             feature_units[key] = "calendar_day" if key.endswith("_calendar") else "trading_day"
         features["redeem_event_stage"] = event_features["stage"]
         feature_validity["redeem_event_stage"] = event_features["stage_valid"]
+        resale_status = (
+            str(latest_resale_event["event_status"] or "").strip().casefold()
+            if latest_resale_event is not None else ""
+        )
+        if latest_resale_event is not None and resale_status in {
+            "sellback_active", "resale_active", "回售中", "实施回售"
+        }:
+            features["is_resale_active"] = True
+            feature_validity["is_resale_active"] = True
+            features["resale_event_stage"] = "active"
+            feature_validity["resale_event_stage"] = True
+        else:
+            features["is_resale_active"] = None
+            feature_validity["is_resale_active"] = False
+            features["resale_event_stage"] = "unknown"
+            feature_validity["resale_event_stage"] = False
 
         tick_fresh = False
         if tick:
@@ -199,6 +225,7 @@ class V1BondFeatureProvider:
             amount = self._tick_number(tick["amount"], "amount", non_negative=True)
             bond_price = self._tick_number(tick["price"], "price", positive=True)
             premium = self._tick_number(tick["premium"], "premium")
+            conversion_value = self._tick_number(tick["convert_value"], "convert_value", positive=True)
             stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
             stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
             best_bid = self._tick_number(tick["best_bid"], "best_bid")
@@ -232,11 +259,13 @@ class V1BondFeatureProvider:
                 features[key] = None
                 feature_validity[key] = False
             features.update({"bond_price": None, "premium_rate": None, "double_low": None,
-                             "stock_code": None, "stock_price": None, "stock_chg": None,
+                             "conversion_value": None, "stock_code": None, "stock_price": None, "stock_chg": None,
                              "bid_ask_spread_bps": None})
             feature_validity["bid_ask_spread_bps"] = False
             feature_units["bid_ask_spread_bps"] = "bps"
             feature_validity["double_low"] = False
+            feature_validity["conversion_value"] = False
+            feature_units["conversion_value"] = "CNY_per_100_face"
             feature_units["bond_price"] = "CNY_per_100_face"
             feature_units["premium_rate"] = "percentage_point"
             feature_units["double_low"] = "bond_price_plus_premium_points"
@@ -269,8 +298,12 @@ class V1BondFeatureProvider:
         feature_fresh["redeem_event_stage"] = bool(
             latest_event is not None and event_features["stage_valid"]
         )
+        feature_fresh["is_resale_active"] = bool(
+            latest_resale_event is not None and feature_validity["is_resale_active"]
+        )
+        feature_fresh["resale_event_stage"] = feature_fresh["is_resale_active"]
         for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
-                    "bond_amount", "bond_price", "premium_rate", "double_low", "stock_price", "stock_chg",
+                    "bond_amount", "bond_price", "premium_rate", "double_low", "conversion_value", "stock_price", "stock_chg",
                     "bid_ask_spread_bps"):
             feature_fresh[key] = bool(tick_fresh and feature_validity.get(key) is True)
         metadata = {

@@ -277,3 +277,41 @@ def test_bond_provider_keeps_double_low_unknown_when_premium_missing(tmp_path):
     )
     assert features["double_low"] is None
     assert features["__meta__"]["feature_validity"]["double_low"] is False
+
+def test_provider_reads_point_in_time_conversion_value_and_resale_event(tmp_path):
+    path = tmp_path / "conversion-resale.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO bond_profile_event_history VALUES(2,?,?,?,?,?,?,?,?,?,?)",
+            ("123001", "resale", "sellback_active", None, None, None, None,
+             "2026-04-01T09:30:00+08:00", "test", '{"IS_SELLBACK":"1"}'),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["conversion_value"] == pytest.approx(100.0)
+    assert features["__meta__"]["feature_units"]["conversion_value"] == "CNY_per_100_face"
+    assert features["is_resale_active"] is True
+    assert features["resale_event_stage"] == "active"
+    assert features["__meta__"]["feature_validity"]["is_resale_active"] is True
+
+
+def test_provider_does_not_use_future_observed_resale_event(tmp_path):
+    path = tmp_path / "future-resale.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO bond_profile_event_history VALUES(2,?,?,?,?,?,?,?,?,?,?)",
+            ("123001", "resale", "sellback_active", None, None, None, None,
+             "2026-04-01T11:00:00+08:00", "test", '{"IS_SELLBACK":"1"}'),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert features["is_resale_active"] is None
+    assert features["__meta__"]["feature_validity"]["is_resale_active"] is False
