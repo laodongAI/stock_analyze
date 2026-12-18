@@ -225,7 +225,10 @@ class LegacyV1StrategySetReplayAdapter:
         summary = replay_v1(
             dict(data_by_code), selected_sets,
             versions={strategy_id: version},
-            days=scope.get("days"),
+            days=scope.get("days") or sorted({
+                pd.Timestamp(item["timestamp"]).tz_convert("Asia/Shanghai").date().isoformat()
+                for item in replay_input["bars"]
+            }),
             source="same_input_parity",
             sink=sink,
             selection_mod=selection_mod,
@@ -413,6 +416,42 @@ class V2BacktestReplayAdapter:
         ):
             raise ValueError("V2 context builder must return contexts, future bars and the exact replay fingerprint")
         contexts, future_bars, _attested_fingerprint = built
+        if not isinstance(contexts, (list, tuple)) or not contexts:
+            raise ValueError("V2 context builder must return a non-empty ordered context sequence")
+        expected_timestamps = [
+            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+            if isinstance(item["timestamp"], str) else item["timestamp"]
+            for item in replay_input["bars"]
+        ]
+        actual_timestamps = [item.bar_timestamp for item in contexts]
+        if actual_timestamps != expected_timestamps:
+            raise ValueError("V2 contexts must match the exact frozen Bar timestamps in order")
+        if any(
+            item.as_of != item.bar_timestamp or item.closed_bar is not True
+            or item.execution_mode != "backtest"
+            for item in contexts
+        ):
+            raise ValueError("V2 contexts must be completed-bar, as-of aligned backtest contexts")
+        if len({item.symbol for item in contexts}) != 1 or len({item.timeframe for item in contexts}) != 1:
+            raise ValueError("V2 same-input replay currently requires one symbol and one timeframe")
+        if contexts[0].symbol != str(scope.get("code") or ""):
+            raise ValueError("V2 context symbol does not match replay_scope.code")
+        if contexts[0].timeframe != str(scope.get("timeframe") or ""):
+            raise ValueError("V2 context timeframe does not match replay_scope.timeframe")
+        if any(item.run_id != run_id or item.snapshot_id != snapshot_id for item in contexts):
+            raise ValueError("V2 contexts must bind to the exact replay run_id and suite snapshot_id")
+        if not isinstance(future_bars, Mapping):
+            raise ValueError("V2 future bars must be a timestamp-keyed mapping")
+        for signal_timestamp, bars_for_signal in future_bars.items():
+            if signal_timestamp not in expected_timestamps:
+                raise ValueError("V2 future-bar map contains a timestamp outside the frozen decision sequence")
+            if not isinstance(bars_for_signal, (list, tuple)):
+                raise ValueError("V2 future-bar map values must be Bar sequences")
+            if any(
+                bar.timestamp <= signal_timestamp or not bar.is_closed
+                for bar in bars_for_signal
+            ):
+                raise ValueError("V2 execution Bars must be completed and strictly after their signal Bar")
         trade = replay_input["trade_inputs"]
         execution = replay_input["execution_parameters"]
         if not execution.get("execution_model_id"):
