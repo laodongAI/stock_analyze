@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import Any
 
-from stock_analysis import store, strategy_set_store
+from backend.strategy_v2.infrastructure.v1_source_database import open_v1_source_readonly
 from backend.strategy_v2.infrastructure.strategy_repository import (
     SQLiteStrategyRepository, canonical_json, content_hash,
 )
@@ -181,18 +181,26 @@ def import_v1_historical_records(
     ledger = manifest or MigrationManifest(target_path)
     archive = archive_repository or HistoricalArchiveRepository(target_path)
 
-    # Ensure the legacy rs_* tables exist without changing any existing row.
-    strategy_set_store.ensure_schema()
-    conn = store.connect()
-    table_names = {str(row[0]) for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    ).fetchall()}
+    # The normal V1 store connection bootstraps and migrates schema. Historical
+    # import is a read-only source operation, so open the existing file in mode=ro
+    # and treat absent legacy tables as zero-row sources instead of creating them.
+    conn = open_v1_source_readonly()
+    try:
+        table_names = {str(row[0]) for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()}
+        source_rows = {
+            table: _rows(conn, table)
+            for table in HISTORY_TABLES if table in table_names
+        }
+    finally:
+        conn.close()
     results, table_counts = [], {}
     for table in HISTORY_TABLES:
         if table not in table_names:
             table_counts[table] = 0
             continue
-        _, records, primary_key = _rows(conn, table)
+        _, records, primary_key = source_rows[table]
         table_counts[table] = len(records)
         for record in records:
             key_payload = {column: record.get(column) for column in primary_key}
@@ -247,7 +255,7 @@ def import_v1_historical_records(
     for table in ("rs_trade", "rs_fill", "rs_order", "rs_position"):
         if table not in table_names:
             continue
-        _, records, pks = _rows(conn, table)
+        _, records, pks = source_rows[table]
         by_id[table] = {str(row.get(pks[0])): row for row in records}
     result_by_identity = {
         (item["source_table"], item["source_key"]): item for item in results
@@ -255,7 +263,7 @@ def import_v1_historical_records(
     for table in ("rs_fill", "rs_order", "rs_position"):
         if table not in table_names:
             continue
-        _, records, pks = _rows(conn, table)
+        _, records, pks = source_rows[table]
         for record in records:
             source_key = canonical_json({column: record.get(column) for column in pks})
             relationship = None
