@@ -63,6 +63,8 @@ class MarketBar:
             raise ValueError("timestamp_timezone is required")
         if not self.volume_unit:
             raise ValueError("volume_unit is required")
+        if not isinstance(self.timestamp, datetime):
+            raise TypeError("timestamp must be a datetime")
         values = (self.open, self.high, self.low, self.close, self.volume)
         if not all(math.isfinite(value) for value in values):
             raise ValueError("OHLCV values must be finite")
@@ -85,7 +87,7 @@ class QuoteSnapshot:
     provider_id: str
     symbol: str
     asset: str
-    timestamp: datetime
+    timestamp: Optional[datetime]
     price: Optional[float]
     volume: Optional[float] = None
     volume_unit: Optional[str] = None
@@ -104,6 +106,8 @@ class QuoteSnapshot:
             raise ValueError(f"unsupported market asset: {self.asset}")
         if not self.timestamp_timezone:
             raise ValueError("timestamp_timezone is required")
+        if self.timestamp is not None and not isinstance(self.timestamp, datetime):
+            raise TypeError("timestamp must be a datetime or None when source time is unavailable")
         for name in ("price", "volume", "amount"):
             value = getattr(self, name)
             if value is not None and (not math.isfinite(value) or value < 0):

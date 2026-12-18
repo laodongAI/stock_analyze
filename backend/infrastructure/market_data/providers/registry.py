@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from application.ports.market_data import MarketDataProvider
+from infrastructure.market_data.canonical import CanonicalMarketDataProvider
 
 from . import eastmoney, sina, tencent
 from .capabilities import (
@@ -33,6 +34,11 @@ def list_market_data_providers() -> tuple[str, ...]:
     return tuple(_PROVIDERS)
 
 
+def get_canonical_market_data_provider(name: str) -> CanonicalMarketDataProvider:
+    """Return a canonical facade without changing the legacy provider API."""
+    return CanonicalMarketDataProvider(name, get_market_data_provider(name))
+
+
 def get_market_data_provider_spec(name: str) -> ProviderCapabilitySpec:
     """Return conservative, immutable capability metadata for a provider."""
     if name not in _PROVIDERS:
@@ -46,6 +52,7 @@ def list_market_data_provider_specs() -> tuple[ProviderCapabilitySpec, ...]:
 
 
 __all__ = [
-    "get_market_data_provider", "list_market_data_providers",
+    "get_market_data_provider", "get_canonical_market_data_provider",
+    "list_market_data_providers",
     "get_market_data_provider_spec", "list_market_data_provider_specs",
 ]
