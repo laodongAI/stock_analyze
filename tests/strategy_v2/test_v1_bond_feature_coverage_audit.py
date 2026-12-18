@@ -75,3 +75,19 @@ def test_read_only_audit_handles_absent_history_tables(tmp_path):
     assert report["tables"]["market_tick"] is False
     assert "market_tick" not in report
     assert "bond_profile_event_history" not in report
+
+
+
+def test_event_history_audit_handles_sparse_schema_without_inventing_event_identity(tmp_path):
+    path = tmp_path / "sparse-events.sqlite"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE bond_profile_event_history(id INTEGER PRIMARY KEY,code TEXT,event_type TEXT,observed_at TEXT);
+            INSERT INTO bond_profile_event_history VALUES(1,'123001','call','2026-04-01T09:00:00+08:00');
+        """)
+    event = V1BondFeatureCoverageAuditor(str(path)).audit()["bond_profile_event_history"]
+    assert event["rows"] == 1
+    assert event["event_identity"]["row_primary_key_columns"] == ["id"]
+    assert event["event_identity"]["candidate_columns"] == []
+    assert event["event_identity"]["stable_identity_status"] == "missing"
+    assert event["event_identity"]["revision_chain_status"] == "not_proven"

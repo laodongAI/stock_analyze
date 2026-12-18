@@ -2,7 +2,7 @@
 
 日期：2026-12-18  
 基线：main  
-状态：V2 paper ledger 已增加 FIFO lots、卖出费用分摊、历史成交回填和 append-only equity snapshots；未执行测试或本机数据库迁移。
+状态：V2 paper ledger 已增加 FIFO lots、卖出费用分摊、历史成交回填和 append-only equity snapshots；本轮把 lot 级持仓快照接入 BacktestRunner/UnifiedExecutionEngine。未执行测试或本机数据库迁移。
 
 ## 1. FIFO lots
 
@@ -33,7 +33,7 @@ FIFO allocation 记录禁止 UPDATE/DELETE。Lot 的身份、开仓时间和单�
 
 如果历史 SELL 数量无法由先前 BUY lots 覆盖，迁移会失败回滚，不伪造 lot 或成本。
 
-新增 list_position_lots、list_fill_lot_allocations 和 reconcile_fifo_lots 供审计读取。原有 paper_positions.average_price 保留兼容，不把 FIFO 新口径静默写回旧平均成本字段。
+新增 list_position_lots、list_fill_lot_allocations 和 reconcile_fifo_lots 供审计读取。原有 paper_positions.average_price 保留兼容，不把 FIFO 新口径静默写回旧平均成本字段。AccountStateSnapshot 逐 lot 保存开仓时间、执行序号、剩余数量、含买入费用单位成本、剩余成本、持有秒数/自然日、市值和浮盈亏；该浮盈亏扣入场费用但未扣未来卖出费用。
 
 ## 3. 持久化账户净值曲线
 
@@ -47,7 +47,7 @@ FIFO allocation 记录禁止 UPDATE/DELETE。Lot 的身份、开仓时间和单�
 - 缺少任一持仓可信 mark 时，market_value/equity/drawdown 保持 UNKNOWN，快照标记 degraded，不用零值填补；
 - curve_revision 是规范化快照内容的 SHA-256。
 
-BacktestRunner 已改为逐 Bar 写入账户净值快照，并把持久化 drawdown 和 curve_revision 用于 AccountStateSnapshot 与风险门禁。UnifiedExecutionEngine 的 paper 模式已在每个完成 Bar 写入账户净值快照；缺失持仓 mark、快照冲突或存储失败会使曲线质量降级并阻止新增风险。其他直接调用 StrategyRuntime 的入口仍须自行提供账户快照。
+BacktestRunner 已改为逐 Bar 写入账户净值快照，并把持久化 drawdown、curve_revision 和 FIFO lots 用于 AccountStateSnapshot 与风险门禁。UnifiedExecutionEngine paper 模式也读取 FIFO lots；lot 数量不平、缺失或孤立时 FIFO PnL 为 UNKNOWN，can_increase_risk=false。UnifiedExecutionEngine 的 paper 模式已在每个完成 Bar 写入账户净值快照；缺失持仓 mark、快照冲突或存储失败会使曲线质量降级并阻止新增风险。其他直接调用 StrategyRuntime 的入口仍须自行提供账户快照。
 
 ## 4. 未完成事项
 
@@ -56,3 +56,8 @@ BacktestRunner 已改为逐 Bar 写入账户净值快照，并把持久化 drawd
 - 当前 AccountStateSnapshot.unrealized_pnl_gross 仍按 paper_positions.average_price 计算；后续需提供 FIFO lot 级未实现盈亏并明确是否含费用。
 - 实时账户净值快照写入与账户上下文生产方集成尚未完成。
 - 不声称 pytest、构建、Actions 或 Windows 回归通过。
+
+
+## 5. FIFO lot 级快照（2026-12-19）
+
+非零持仓必须满足 FIFO lots 剩余数量合计等于 paper_positions 数量。lot 的 opened_at 不得晚于 as_of；重复身份、孤立 lot、缺失 source_fill_id 或无效数量/成本均阻断新增风险。持有时长使用自然日小数，交易日持有时长须另行绑定版本化日历。当前只完成代码与测试定义，未运行测试或数据库迁移。

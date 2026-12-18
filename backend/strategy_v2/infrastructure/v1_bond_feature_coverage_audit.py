@@ -175,37 +175,63 @@ class V1BondFeatureCoverageAuditor:
 
             if self._table_exists(db, "bond_profile_event_history"):
                 columns = self._columns(db, "bond_profile_event_history")
-                where, args = self._where("observed_at" if "observed_at" in columns else None, start, end, codes)
+                code_column = "code" if "code" in columns else None
+                observed_column = "observed_at" if "observed_at" in columns else None
+                where, args = self._where(observed_column, start, end, codes if code_column else None)
+                code_expr = "code" if code_column else "NULL"
+                type_expr = "LOWER(TRIM(COALESCE(event_type,'')))" if "event_type" in columns else "''"
+                status_expr = "LOWER(TRIM(COALESCE(event_status,'')))" if "event_status" in columns else "''"
                 total = db.execute(
-                    "SELECT COUNT(*) AS rows,COUNT(DISTINCT code) AS codes,"
-                    "MIN(observed_at) AS first_observed,MAX(observed_at) AS last_observed "
+                    "SELECT COUNT(*) AS rows,COUNT(DISTINCT " + code_expr + ") AS codes,"
+                    + ("MIN(observed_at)" if observed_column else "NULL") + " AS first_observed,"
+                    + ("MAX(observed_at)" if observed_column else "NULL") + " AS last_observed "
                     "FROM bond_profile_event_history" + where, args,
                 ).fetchone()
+                date_columns = {
+                    "announced_dates": "announced_date", "effective_dates": "effective_date",
+                    "last_trade_dates": "last_trade_date", "redemption_dates": "redemption_date",
+                }
+                date_exprs = [
+                    ("SUM(CASE WHEN " + column + " IS NOT NULL THEN 1 ELSE 0 END) AS " + label)
+                    if column in columns else ("0 AS " + label)
+                    for label, column in date_columns.items()
+                ]
                 group_rows = db.execute(
-                    "SELECT LOWER(TRIM(event_type)) AS event_type,"
-                    "LOWER(TRIM(COALESCE(event_status,''))) AS event_status,"
-                    "COUNT(*) AS rows,COUNT(DISTINCT code) AS codes,"
-                    "SUM(CASE WHEN announced_date IS NOT NULL THEN 1 ELSE 0 END) AS announced_dates,"
-                    "SUM(CASE WHEN effective_date IS NOT NULL THEN 1 ELSE 0 END) AS effective_dates,"
-                    "SUM(CASE WHEN last_trade_date IS NOT NULL THEN 1 ELSE 0 END) AS last_trade_dates,"
-                    "SUM(CASE WHEN redemption_date IS NOT NULL THEN 1 ELSE 0 END) AS redemption_dates "
-                    "FROM bond_profile_event_history" + where
-                    + " GROUP BY LOWER(TRIM(event_type)),LOWER(TRIM(COALESCE(event_status,''))) "
-                    "ORDER BY event_type,event_status", args,
+                    "SELECT " + type_expr + " AS event_type," + status_expr + " AS event_status,"
+                    "COUNT(*) AS rows,COUNT(DISTINCT " + code_expr + ") AS codes,"
+                    + ",".join(date_exprs) + " FROM bond_profile_event_history"
+                    + where + " GROUP BY event_type,event_status ORDER BY event_type,event_status",
+                    args,
                 ).fetchall()
                 revision_count = db.execute(
                     "SELECT COUNT(*) FROM (SELECT code,event_type FROM bond_profile_event_history"
                     + where + " GROUP BY code,event_type HAVING COUNT(*)>1)", args,
-                ).fetchone()[0]
+                ).fetchone()[0] if code_column and "event_type" in columns else 0
+                candidate_identity_columns = [
+                    name for name in ("issuer_event_id","source_event_id","event_uid","event_key",
+                                      "announcement_id","notice_id","event_id") if name in columns
+                ]
+                raw_json_column = next(
+                    (name for name in ("raw_json","payload_json","event_json") if name in columns), None,
+                )
                 result["bond_profile_event_history"] = {
                     "rows": int(total["rows"]), "distinct_codes": int(total["codes"]),
                     "first_observed": total["first_observed"], "last_observed": total["last_observed"],
                     "event_type_status": [dict(row) for row in group_rows],
                     "code_event_type_groups_with_multiple_rows": int(revision_count),
-                    "revision_identity_warning": (
-                        "Schema has no stable issuer event identifier; repeated code/type rows may be "
-                        "revisions or distinct events. Inspect raw_json and source before calling them revisions."
-                    ),
+                    "schema_columns": sorted(columns),
+                    "event_identity": {
+                        "candidate_columns": candidate_identity_columns,
+                        "row_primary_key_columns": ["id"] if "id" in columns else [],
+                        "raw_json_column": raw_json_column,
+                        "stable_identity_status": (
+                            "candidate_requires_source_semantic_validation"
+                            if candidate_identity_columns else "missing"
+                        ),
+                        "revision_chain_status": "not_proven",
+                        "note": "A row primary key identifies a stored row, not an issuer event; candidate columns require source-contract validation.",
+                    },
+                    "code_event_type_groups_with_multiple_rows_note": "This count identifies groups requiring inspection; it does not identify revisions.",
                     "canonical_type_note": "Provider should recognize call/redemption and put/resale aliases explicitly.",
                 }
 

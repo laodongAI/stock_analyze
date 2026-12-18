@@ -114,6 +114,8 @@ def _case():
                 "closed_quantity": 100, "open_quantity": 0,
                 "closed_trade_lots": 1, "open_lots": 0,
             },
+            "storage_reconciliation": {"balanced": True, "differences": []},
+            "storage_lot_count": 1, "storage_allocation_count": 1,
         },
     }
 
@@ -142,6 +144,8 @@ def test_full_replay_parity_compares_all_bars_orders_partial_fills_ledger_and_re
     assert result["fifo_accounting"]["status"] == "parity"
     assert result["fifo_accounting"]["method"] == "FIFO"
     assert result["fifo_accounting"]["closed_trade_lots"] == 1
+    assert result["fifo_accounting"]["storage_status"] == "parity"
+    assert result["accounting_semantics"]["fifo_lot_storage_verified"] is True
     assert result["bar_count"] == 2
     assert result["fills"]["v1_partial_fill_count"] == 3
     assert result["fills"]["v2_partial_fill_count"] == 2
