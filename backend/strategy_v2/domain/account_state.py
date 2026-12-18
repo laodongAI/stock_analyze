@@ -9,12 +9,15 @@ import math
 from typing import Any, Mapping, Sequence
 
 
-def _number(value: Any, field: str, *, minimum: float | None = None) -> float:
+def _number(value: Any, field: str, *, minimum: float | None = None,
+            maximum: float | None = None) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
         raise ValueError(f"{field} must be a finite number")
     result = float(value)
     if minimum is not None and result < minimum:
         raise ValueError(f"{field} must be >= {minimum}")
+    if maximum is not None and result > maximum:
+        raise ValueError(f"{field} must be <= {maximum}")
     return result
 
 
@@ -52,6 +55,7 @@ class AccountStateSnapshot:
     gross_exposure: float | None
     unrealized_pnl_gross: float | None
     portfolio_drawdown_pct: float | None
+    equity_curve_revision: str | None
     quality_status: str
     missing_fields: tuple[str, ...]
     source_revision: str
@@ -65,6 +69,8 @@ def build_account_state_snapshot(
     *,
     as_of: datetime,
     max_mark_age_seconds: float = 120.0,
+    portfolio_drawdown_pct: float | None = None,
+    equity_curve_revision: str | None = None,
 ) -> AccountStateSnapshot:
     """Build an immutable snapshot; missing/stale marks fail closed for new risk.
 
@@ -134,7 +140,15 @@ def build_account_state_snapshot(
     equity = cash + market_value if all_marks_valid else None
     exposure = gross_exposure if all_marks_valid else None
     unrealized = pnl if all_marks_valid else None
-    quality = "valid" if all_marks_valid else "degraded"
+    drawdown = (
+        _number(portfolio_drawdown_pct, "portfolio_drawdown_pct", minimum=0, maximum=100)
+        if portfolio_drawdown_pct is not None else None
+    )
+    curve_revision = str(equity_curve_revision or "").strip() or None
+    if drawdown is None or curve_revision is None:
+        missing.append("portfolio_drawdown_pct")
+    risk_ready = all_marks_valid and drawdown is not None and curve_revision is not None
+    quality = "valid" if risk_ready else "degraded" if not all_marks_valid else "partial"
     payload = {
         "account_id": account_id, "as_of": as_of.isoformat(),
         "cash": cash, "frozen_cash": frozen_cash,
@@ -147,6 +161,8 @@ def build_account_state_snapshot(
             "price_basis": item.price_basis, "mark_valid": item.mark_valid,
         } for item in positions],
         "ledger_event_count": account_state.get("ledger_event_count"),
+        "portfolio_drawdown_pct": drawdown,
+        "equity_curve_revision": curve_revision,
         "quality_status": quality, "missing_fields": sorted(missing),
     }
     fingerprint = hashlib.sha256(json.dumps(
@@ -154,8 +170,8 @@ def build_account_state_snapshot(
     ).encode()).hexdigest()
     return AccountStateSnapshot(
         account_id, as_of, cash, frozen_cash, cash - frozen_cash,
-        tuple(positions), equity, exposure, unrealized, None, quality,
-        tuple(sorted(missing)), fingerprint, fingerprint, all_marks_valid,
+        tuple(positions), equity, exposure, unrealized, drawdown, curve_revision, quality,
+        tuple(sorted(missing)), fingerprint, fingerprint, risk_ready,
     )
 
 
