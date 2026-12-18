@@ -73,6 +73,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
     inputs = _inputs()
     strategy = SimpleNamespace(
         strategy_id="strategy-a", account=SimpleNamespace(initial_cash=20000),
+        selection=SimpleNamespace(pool_size=10),
     )
     data = {"123001": SimpleNamespace(frame=pd.DataFrame({"close": [100.0, 101.0]}))}
 
