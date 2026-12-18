@@ -96,7 +96,9 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
         "settings": dict(payload["settings"]),
     }
     adapter = adapters.LegacyV1StrategySetReplayAdapter(
-        data_builder=lambda _: data,
+        data_builder=lambda payload: {
+            "data_by_code": data, "input_fingerprint": _fingerprint(payload),
+        },
         strategy_set_resolver=lambda _: [strategy],
         review_builder=common_review,
     )
@@ -161,7 +163,7 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     }
     adapter = adapters.V2BacktestReplayAdapter(
         runner=runner,
-        context_builder=lambda _: (contexts, {}),
+        context_builder=lambda payload: (contexts, {}, _fingerprint(payload)),
         review_builder=common_review,
     )
     result = adapter(inputs)
