@@ -7,7 +7,9 @@ import sqlite3
 import pytest
 
 from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
-from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from backend.strategy_v2.infrastructure.paper_account_repository import (
+    AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
+)
 
 
 def _paper_account_schema_worker(db_path, result_queue):
@@ -72,6 +74,7 @@ def test_paper_account_upgrades_legacy_fill_and_order_tables_without_rewriting_h
                 payload_json TEXT NOT NULL, created_at TEXT NOT NULL
             );
             INSERT INTO paper_accounts VALUES('legacy-account','legacy',10000,0,'t0');
+            INSERT INTO paper_positions VALUES('legacy-account','123001',10,0,100);
             INSERT INTO paper_orders
                 (order_id,account_id,run_id,snapshot_id,symbol,side,quantity,remaining_quantity,
                  status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,
@@ -95,6 +98,27 @@ def test_paper_account_upgrades_legacy_fill_and_order_tables_without_rewriting_h
     assert {"participation_rate", "slippage_bps", "max_wait_bars",
             "bars_waited", "last_processed_bar_timestamp"} <= order_columns
     assert tuple(legacy) == ("legacy-fill", 10, 100.0, None)
+    migrated_lots = repository.list_position_lots("legacy-account", symbol="123001")
+    assert len(migrated_lots) == 1
+    assert migrated_lots[0]["source_fill_id"] == "legacy-fill"
+    assert migrated_lots[0]["opened_at"] == "2026-01-01T09:35:00+00:00"
+    assert migrated_lots[0]["remaining_quantity"] == 10
+    t2 = datetime(2026, 1, 2, 9, 30, tzinfo=timezone.utc)
+    new_order = repository.submit_order(
+        account_id="legacy-account", run_id="new-run", snapshot_id="new-snapshot",
+        symbol="123001", side="BUY", quantity=1, limit_price=100, fee_rate=0,
+        idempotency_key="post-migration-order", signal_timestamp=t2,
+        strategy_version="buy@v2",
+    )
+    new_fill = repository.record_fill(
+        order_id=new_order["order_id"], timestamp=t2 + timedelta(minutes=5),
+        quantity=1, price=100, fee=0, idempotency_key="post-migration-fill",
+    )
+    assert new_fill["execution_sequence"] == 2
+    ordered_lots = repository.list_position_lots("legacy-account", symbol="123001")
+    assert [item["source_fill_id"] for item in ordered_lots] == [
+        "legacy-fill", new_fill["fill_id"],
+    ]
 
 
 def test_persisted_paper_fills_map_to_fifo_with_durable_same_timestamp_sequence(tmp_path):
@@ -330,3 +354,104 @@ def test_paper_schema_and_legacy_columns_roll_back_as_one_transaction(tmp_path, 
             )
         }
     assert tables == set()
+
+
+def test_repository_records_fifo_lots_and_allocates_entry_and_exit_fees(tmp_path):
+    repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-lot-account.sqlite"))
+    account = repository.create_account("fifo lots", 10000)
+    t0 = datetime(2026, 4, 2, 9, 30, tzinfo=timezone.utc)
+    t1 = datetime(2026, 4, 2, 9, 35, tzinfo=timezone.utc)
+    t2 = datetime(2026, 4, 2, 9, 40, tzinfo=timezone.utc)
+    t3 = datetime(2026, 4, 2, 9, 45, tzinfo=timezone.utc)
+
+    buy = repository.submit_order(
+        account_id=account["account_id"], run_id="fifo-fee-run", snapshot_id="snapshot",
+        symbol="123001", side="BUY", quantity=20, limit_price=101, fee_rate=0.01,
+        idempotency_key="fifo-fee-buy", signal_timestamp=t0, strategy_version="buy@v1",
+    )
+    buy_fill = repository.record_fill(
+        order_id=buy["order_id"], timestamp=t1, quantity=20, price=100,
+        fee=2, idempotency_key="fifo-fee-buy-fill",
+    )
+    sell = repository.submit_order(
+        account_id=account["account_id"], run_id="fifo-fee-run", snapshot_id="snapshot",
+        symbol="123001", side="SELL", quantity=20, limit_price=109, fee_rate=0.01,
+        idempotency_key="fifo-fee-sell", signal_timestamp=t2, strategy_version="sell@v1",
+    )
+    first_sell = repository.record_fill(
+        order_id=sell["order_id"], timestamp=t3, quantity=15, price=110,
+        fee=1.5, idempotency_key="fifo-fee-sell-fill-1",
+    )
+    second_sell = repository.record_fill(
+        order_id=sell["order_id"], timestamp=t3, quantity=5, price=111,
+        fee=0.5, idempotency_key="fifo-fee-sell-fill-2",
+    )
+
+    lots = repository.list_position_lots(account["account_id"], symbol="123001")
+    allocations = repository.list_fill_lot_allocations(account["account_id"], run_id="fifo-fee-run")
+    assert len(lots) == 1
+    assert lots[0]["source_fill_id"] == buy_fill["fill_id"]
+    assert lots[0]["opened_at"] == t1.isoformat()
+    assert lots[0]["original_quantity"] == 20
+    assert lots[0]["remaining_quantity"] == 0
+    assert lots[0]["unit_cost"] == pytest.approx(100.1)
+    assert len(allocations) == 2
+    assert [item["fill_id"] for item in allocations] == [
+        first_sell["fill_id"], second_sell["fill_id"],
+    ]
+    assert sum(item["quantity"] for item in allocations) == 20
+    assert sum(item["allocated_exit_fee"] for item in allocations) == pytest.approx(2.0)
+    assert sum(item["realized_pnl"] for item in allocations) == pytest.approx(201.0)
+    assert repository.reconcile_fifo_lots(account["account_id"])["balanced"] is True
+
+
+def test_account_equity_curve_is_append_only_idempotent_and_tracks_drawdown(tmp_path):
+    repository = SQLitePaperAccountRepository(str(tmp_path / "equity-curve.sqlite"))
+    account = repository.create_account("equity", 10000)
+    account_id = account["account_id"]
+    t1 = datetime(2026, 4, 3, 9, 30, tzinfo=timezone.utc)
+    t2 = t1 + timedelta(minutes=5)
+    t3 = t2 + timedelta(minutes=5)
+
+    first = repository.record_equity_snapshot(
+        account_id=account_id, as_of=t1, cash=10000, frozen_cash=1000,
+        market_value=0, marks={}, source_revision="market-v1",
+    )
+    assert first["equity"] == pytest.approx(10000)
+    assert first["peak_equity"] == pytest.approx(10000)
+    assert first["drawdown_pct"] == pytest.approx(0)
+
+    second = repository.record_equity_snapshot(
+        account_id=account_id, as_of=t2, cash=9900, frozen_cash=0,
+        market_value=0, marks={}, source_revision="market-v2",
+    )
+    assert second["equity"] == pytest.approx(9900)
+    assert second["peak_equity"] == pytest.approx(10000)
+    assert second["drawdown_pct"] == pytest.approx(1.0)
+    duplicate = repository.record_equity_snapshot(
+        account_id=account_id, as_of=t2, cash=9900, frozen_cash=0,
+        market_value=0, marks={}, source_revision="market-v2",
+    )
+    assert duplicate["curve_revision"] == second["curve_revision"]
+
+    with pytest.raises(IdempotencyConflict):
+        repository.record_equity_snapshot(
+            account_id=account_id, as_of=t2, cash=9800, frozen_cash=0,
+            market_value=0, marks={}, source_revision="market-v2",
+        )
+    degraded = repository.record_equity_snapshot(
+        account_id=account_id, as_of=t3, cash=9900, frozen_cash=0,
+        market_value=None, marks={}, source_revision="market-v3",
+    )
+    assert degraded["equity"] is None
+    assert degraded["drawdown_pct"] is None
+    assert degraded["quality_status"] == "degraded"
+    assert degraded["peak_equity"] == pytest.approx(10000)
+    assert len(repository.list_equity_snapshots(account_id)) == 3
+
+    with pytest.raises(AccountError, match="时间不能倒退"):
+        repository.record_equity_snapshot(
+            account_id=account_id, as_of=t1 - timedelta(minutes=5),
+            cash=10000, frozen_cash=0, market_value=0,
+            marks={}, source_revision="older",
+        )

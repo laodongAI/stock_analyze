@@ -290,21 +290,30 @@ class BacktestRunner:
                             and mark_revision and price_basis):
                         trusted_marks[held_symbol] = {
                             "price": last_prices[held_symbol],
-                            "timestamp": context.bar_timestamp,
+                            "timestamp": context.bar_timestamp.isoformat(),
                             "source": "v1_backtest_completed_bar",
                             "source_revision": mark_revision,
                             "price_basis": price_basis,
                         }
-                drawdown_value = risk_state.get("portfolio_drawdown_pct")
-                drawdown_value = (
-                    float(drawdown_value) if isinstance(drawdown_value, (int, float))
-                    and not isinstance(drawdown_value, bool) and math.isfinite(float(drawdown_value))
-                    else None
+                equity_curve_snapshot = self.accounts.record_equity_snapshot(
+                    account_id=account["account_id"], as_of=context.as_of,
+                    cash=float(account_state["cash"]),
+                    frozen_cash=float(account_state["frozen_cash"]),
+                    market_value=(
+                        market_value_before if not missing_position_marks and mark_revision and price_basis
+                        else None
+                    ),
+                    marks=trusted_marks,
+                    source_revision=mark_revision or str(mark_metadata.get("source") or "unknown"),
                 )
+                drawdown_value = equity_curve_snapshot["drawdown_pct"]
+                risk_state["portfolio_drawdown_pct"] = drawdown_value
+                if equity_curve_snapshot["peak_equity"] is not None:
+                    peak = max(peak, float(equity_curve_snapshot["peak_equity"]))
                 account_snapshot = build_account_state_snapshot(
                     account_state, trusted_marks, as_of=context.as_of,
                     portfolio_drawdown_pct=drawdown_value,
-                    equity_curve_revision=f"{run_id}:{context.bar_timestamp.isoformat()}",
+                    equity_curve_revision=equity_curve_snapshot["curve_revision"],
                 )
                 execution_context = replace(
                     context, position_quantity=position_quantity,

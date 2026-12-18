@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import math
+import hashlib
 from pathlib import Path
 import sqlite3
 import uuid
@@ -38,6 +39,64 @@ class SQLitePaperAccountRepository:
             busy_timeout_ms=10000,
             foreign_keys=True,
         )
+
+
+    @staticmethod
+    def _apply_fifo_fill(db: sqlite3.Connection, *, fill_id: str, account_id: str,
+                         symbol: str, side: str, timestamp: str, quantity: int,
+                         price: float, fee: float, execution_sequence: int) -> list[dict[str, Any]]:
+        if side == "BUY":
+            lot_id = "lot:" + fill_id
+            db.execute(
+                "INSERT INTO paper_position_lots "
+                "(lot_id,account_id,symbol,source_fill_id,opened_at,execution_sequence,"
+                "original_quantity,remaining_quantity,unit_cost,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (lot_id, account_id, symbol, fill_id, timestamp, execution_sequence,
+                 quantity, quantity, (quantity * price + fee) / quantity, timestamp),
+            )
+            return []
+        if side != "SELL":
+            raise AccountError("unsupported FIFO fill side: " + side)
+        lots = db.execute(
+            "SELECT * FROM paper_position_lots WHERE account_id=? AND symbol=? "
+            "AND remaining_quantity>0 ORDER BY execution_sequence,opened_at,lot_id",
+            (account_id, symbol),
+        ).fetchall()
+        remaining = quantity
+        remaining_fee = fee
+        allocations: list[dict[str, Any]] = []
+        for lot in lots:
+            if remaining <= 0:
+                break
+            take = min(remaining, int(lot["remaining_quantity"]))
+            exit_fee = remaining_fee if take == remaining else fee * take / quantity
+            entry_cost = float(lot["unit_cost"]) * take
+            realized = take * price - exit_fee - entry_cost
+            db.execute(
+                "UPDATE paper_position_lots SET remaining_quantity=remaining_quantity-? WHERE lot_id=?",
+                (take, lot["lot_id"]),
+            )
+            db.execute(
+                "INSERT INTO paper_fill_lot_allocations "
+                "(allocation_id,fill_id,lot_id,quantity,allocated_entry_cost,"
+                "allocated_exit_fee,realized_pnl,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                ("allocation:" + fill_id + ":" + lot["lot_id"], fill_id, lot["lot_id"],
+                 take, entry_cost, exit_fee, realized, timestamp),
+            )
+            allocations.append({
+                "lot_id": lot["lot_id"], "source_fill_id": lot["source_fill_id"],
+                "opened_at": lot["opened_at"], "quantity": take,
+                "allocated_entry_cost": entry_cost, "allocated_exit_fee": exit_fee,
+                "realized_pnl": realized,
+            })
+            remaining -= take
+            remaining_fee -= exit_fee
+        if remaining:
+            raise AccountError(
+                "FIFO lot quantity insufficient for sell fill " + fill_id + ": short " + str(remaining)
+            )
+        return allocations
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
@@ -76,6 +135,25 @@ class SQLitePaperAccountRepository:
                     "ON paper_fills(execution_sequence) "
                     "WHERE execution_sequence IS NOT NULL"
                 )
+                lot_count = int(connection.execute(
+                    "SELECT COUNT(*) FROM paper_position_lots"
+                ).fetchone()[0])
+                if lot_count == 0:
+                    legacy_fills = connection.execute(
+                        "SELECT f.*,f.rowid AS legacy_rowid,o.account_id,o.symbol,o.side FROM paper_fills f "
+                        "JOIN paper_orders o ON o.order_id=f.order_id "
+                        "ORDER BY COALESCE(f.execution_sequence,f.rowid),f.timestamp,f.fill_id"
+                    ).fetchall()
+                    for fill in legacy_fills:
+                        sequence = fill["execution_sequence"]
+                        if sequence is None:
+                            sequence = int(fill["legacy_rowid"])
+                        self._apply_fifo_fill(
+                            connection, fill_id=fill["fill_id"], account_id=fill["account_id"],
+                            symbol=fill["symbol"], side=fill["side"], timestamp=fill["timestamp"],
+                            quantity=int(fill["quantity"]), price=float(fill["price"]),
+                            fee=float(fill["fee"]), execution_sequence=int(sequence),
+                        )
 
             execute_schema_transaction(
                 db,
@@ -107,6 +185,69 @@ class SQLitePaperAccountRepository:
                   timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
                   fee REAL NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
                   execution_sequence INTEGER);
+
+                CREATE TABLE IF NOT EXISTS paper_position_lots(
+                  lot_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, symbol TEXT NOT NULL,
+                  source_fill_id TEXT NOT NULL UNIQUE REFERENCES paper_fills(fill_id),
+                  opened_at TEXT NOT NULL, execution_sequence INTEGER NOT NULL,
+                  original_quantity INTEGER NOT NULL CHECK(original_quantity>0),
+                  remaining_quantity INTEGER NOT NULL CHECK(remaining_quantity>=0),
+                  unit_cost REAL NOT NULL CHECK(unit_cost>=0), created_at TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS idx_paper_position_lots_fifo
+                  ON paper_position_lots(account_id,symbol,remaining_quantity,execution_sequence);
+                CREATE TRIGGER IF NOT EXISTS paper_position_lot_identity_immutable
+                  BEFORE UPDATE OF lot_id,account_id,symbol,source_fill_id,opened_at,
+                                   execution_sequence,original_quantity,unit_cost,created_at
+                  ON paper_position_lots
+                  BEGIN SELECT RAISE(ABORT,'FIFO lot identity and entry cost are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_position_lot_remaining_monotonic
+                  BEFORE UPDATE OF remaining_quantity ON paper_position_lots
+                  WHEN NEW.remaining_quantity<0 OR NEW.remaining_quantity>OLD.remaining_quantity
+                  BEGIN SELECT RAISE(ABORT,'FIFO lot remaining quantity can only decrease'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_position_lots_no_delete
+                  BEFORE DELETE ON paper_position_lots
+                  BEGIN SELECT RAISE(ABORT,'FIFO lots are immutable'); END;
+                CREATE TABLE IF NOT EXISTS paper_fill_lot_allocations(
+                  allocation_id TEXT PRIMARY KEY,
+                  fill_id TEXT NOT NULL REFERENCES paper_fills(fill_id),
+                  lot_id TEXT NOT NULL REFERENCES paper_position_lots(lot_id),
+                  quantity INTEGER NOT NULL CHECK(quantity>0),
+                  allocated_entry_cost REAL NOT NULL,
+                  allocated_exit_fee REAL NOT NULL,
+                  realized_pnl REAL NOT NULL,
+                  created_at TEXT NOT NULL,
+                  UNIQUE(fill_id,lot_id));
+                CREATE TRIGGER IF NOT EXISTS paper_fill_lot_allocations_no_update
+                  BEFORE UPDATE ON paper_fill_lot_allocations
+                  BEGIN SELECT RAISE(ABORT,'FIFO allocations are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_fill_lot_allocations_no_delete
+                  BEFORE DELETE ON paper_fill_lot_allocations
+                  BEGIN SELECT RAISE(ABORT,'FIFO allocations are immutable'); END;
+
+                CREATE TABLE IF NOT EXISTS paper_account_equity_snapshots(
+                  snapshot_id TEXT PRIMARY KEY,
+                  account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                  as_of TEXT NOT NULL,
+                  cash REAL NOT NULL CHECK(cash>=0),
+                  frozen_cash REAL NOT NULL CHECK(frozen_cash>=0),
+                  market_value REAL,
+                  equity REAL,
+                  peak_equity REAL,
+                  drawdown_pct REAL,
+                  marks_json TEXT NOT NULL,
+                  source_revision TEXT NOT NULL,
+                  curve_revision TEXT NOT NULL,
+                  quality_status TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  UNIQUE(account_id,as_of));
+                CREATE INDEX IF NOT EXISTS idx_paper_equity_curve
+                  ON paper_account_equity_snapshots(account_id,as_of);
+                CREATE TRIGGER IF NOT EXISTS paper_equity_snapshots_no_update
+                  BEFORE UPDATE ON paper_account_equity_snapshots
+                  BEGIN SELECT RAISE(ABORT,'account equity snapshots are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_equity_snapshots_no_delete
+                  BEFORE DELETE ON paper_account_equity_snapshots
+                  BEGIN SELECT RAISE(ABORT,'account equity snapshots are immutable'); END;
                 CREATE TABLE IF NOT EXISTS paper_ledger_events(
                   event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
                   event_type TEXT NOT NULL, reference_id TEXT NOT NULL,
@@ -303,7 +444,8 @@ class SQLitePaperAccountRepository:
                        (remaining, status, order_id))
             fill_id = str(uuid.uuid4())
             execution_sequence = int(db.execute(
-                "SELECT COALESCE(MAX(execution_sequence),0)+1 FROM paper_fills"
+                "SELECT MAX(COALESCE((SELECT MAX(execution_sequence) FROM paper_fills),0),"
+                "COALESCE((SELECT MAX(rowid) FROM paper_fills),0))+1"
             ).fetchone()[0])
             db.execute(
                 """INSERT INTO paper_fills
@@ -312,6 +454,11 @@ class SQLitePaperAccountRepository:
                 (fill_id, order_id, timestamp.isoformat(), quantity, price, fee,
                  idempotency_key, execution_sequence),
             )
+            fifo_allocations = self._apply_fifo_fill(
+                db, fill_id=fill_id, account_id=account_id, symbol=symbol, side=side,
+                timestamp=timestamp.isoformat(), quantity=quantity, price=float(price),
+                fee=float(fee), execution_sequence=execution_sequence,
+            )
             self._event(db, account_id, "FILL_RECORDED", fill_id,
                         -gross - fee if side == "BUY" else gross - fee,
                         quantity if side == "BUY" else -quantity, f"fill-event:{idempotency_key}",
@@ -319,7 +466,7 @@ class SQLitePaperAccountRepository:
                          "side": side, "price": price, "fee": fee,
                          "fill_timestamp": timestamp.isoformat(),
                          "fill_quantity": quantity, "remaining_quantity": remaining,
-                         "order_status": status})
+                         "order_status": status, "fifo_allocations": fifo_allocations})
             db.execute("COMMIT")
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM paper_fills WHERE fill_id=?", (fill_id,)).fetchone()
@@ -734,6 +881,206 @@ class SQLitePaperAccountRepository:
                    FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
                    WHERE """ + " AND ".join(clauses)
                 + " ORDER BY f.timestamp,f.execution_sequence,f.fill_id",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+
+
+
+    def record_equity_snapshot(self, *, account_id: str, as_of: datetime,
+                               cash: float, frozen_cash: float,
+                               market_value: float | None,
+                               marks: Mapping[str, Mapping[str, Any]],
+                               source_revision: str) -> dict[str, Any]:
+        if not account_id or not isinstance(as_of, datetime) or as_of.tzinfo is None:
+            raise ValueError("account_id and timezone-aware as_of are required")
+        values = (cash, frozen_cash)
+        if any(not isinstance(v, (int, float)) or isinstance(v, bool)
+               or not math.isfinite(float(v)) or v < 0 for v in values):
+            raise ValueError("cash and frozen_cash must be finite non-negative numbers")
+        if frozen_cash > cash:
+            raise ValueError("frozen_cash cannot exceed cash")
+        if market_value is not None and (
+            not isinstance(market_value, (int, float)) or isinstance(market_value, bool)
+            or not math.isfinite(float(market_value)) or market_value < 0
+        ):
+            raise ValueError("market_value must be a finite non-negative number or UNKNOWN")
+        if not isinstance(marks, Mapping) or not isinstance(source_revision, str) or not source_revision.strip():
+            raise ValueError("marks and source_revision are required")
+        as_of_text = as_of.isoformat()
+        marks_json = canonical_json(marks)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            account = db.execute(
+                "SELECT account_id FROM paper_accounts WHERE account_id=?", (account_id,)
+            ).fetchone()
+            if account is None:
+                raise AccountError("模拟账户不存在")
+            existing = db.execute(
+                "SELECT * FROM paper_account_equity_snapshots WHERE account_id=? AND as_of=?",
+                (account_id, as_of_text),
+            ).fetchone()
+            if existing is not None:
+                same_inputs = (
+                    float(existing["cash"]) == float(cash)
+                    and float(existing["frozen_cash"]) == float(frozen_cash)
+                    and existing["market_value"] == (None if market_value is None else float(market_value))
+                    and existing["marks_json"] == marks_json
+                    and existing["source_revision"] == source_revision.strip()
+                )
+                if not same_inputs:
+                    raise IdempotencyConflict("同一账户 as_of 的净值快照输入发生变化")
+                db.execute("COMMIT")
+                return dict(existing)
+            latest = db.execute(
+                "SELECT * FROM paper_account_equity_snapshots WHERE account_id=? "
+                "ORDER BY as_of DESC LIMIT 1", (account_id,),
+            ).fetchone()
+            if latest is not None and datetime.fromisoformat(as_of_text) < datetime.fromisoformat(latest["as_of"]):
+                raise AccountError("账户净值快照时间不能倒退")
+            equity = float(cash) + float(market_value) if market_value is not None else None
+            prior_peak = None if latest is None else latest["peak_equity"]
+            peak = max(float(prior_peak), equity) if equity is not None and prior_peak is not None else equity if equity is not None else prior_peak
+            drawdown = (
+                max(0.0, (float(peak) - equity) / float(peak) * 100.0)
+                if equity is not None and peak is not None and float(peak) > 0 else None
+            )
+            quality = "valid" if market_value is not None else "degraded"
+            revision_payload = {
+                "account_id": account_id, "as_of": as_of_text,
+                "cash": float(cash), "frozen_cash": float(frozen_cash),
+                "market_value": None if market_value is None else float(market_value),
+                "equity": equity, "peak_equity": peak, "drawdown_pct": drawdown,
+                "marks": json.loads(marks_json), "source_revision": source_revision.strip(),
+                "quality_status": quality,
+            }
+            revision = hashlib.sha256(canonical_json(revision_payload).encode("utf-8")).hexdigest()
+            snapshot_id = "equity:" + revision
+            db.execute(
+                "INSERT INTO paper_account_equity_snapshots "
+                "(snapshot_id,account_id,as_of,cash,frozen_cash,market_value,equity,peak_equity,"
+                "drawdown_pct,marks_json,source_revision,curve_revision,quality_status,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (snapshot_id, account_id, as_of_text, float(cash), float(frozen_cash),
+                 None if market_value is None else float(market_value), equity, peak, drawdown,
+                 marks_json, source_revision.strip(), revision, quality, self._now()),
+            )
+            db.execute("COMMIT")
+        return self.get_equity_snapshot(account_id, as_of_text)
+
+    def get_equity_snapshot(self, account_id: str, as_of: str) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM paper_account_equity_snapshots WHERE account_id=? AND as_of=?",
+                (account_id, as_of),
+            ).fetchone()
+        if row is None:
+            raise AccountError("账户净值快照不存在")
+        return {**dict(row), "marks": json.loads(row["marks_json"])}
+
+    def list_equity_snapshots(self, account_id: str, *, limit: int = 10000) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > 100000:
+            raise ValueError("limit must be an integer between 1 and 100000")
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM (SELECT * FROM paper_account_equity_snapshots "
+                "WHERE account_id=? ORDER BY as_of DESC LIMIT ?) ORDER BY as_of",
+                (account_id, limit),
+            ).fetchall()
+        return [{**dict(row), "marks": json.loads(row["marks_json"])} for row in rows]
+
+    def reconcile_fifo_lots(self, account_id: str) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            positions = db.execute(
+                "SELECT symbol,quantity FROM paper_positions WHERE account_id=?",
+                (account_id,),
+            ).fetchall()
+            lots = db.execute(
+                "SELECT symbol,SUM(remaining_quantity) AS quantity FROM paper_position_lots "
+                "WHERE account_id=? GROUP BY symbol", (account_id,),
+            ).fetchall()
+            fills = db.execute(
+                "SELECT f.*,o.symbol,o.side FROM paper_fills f "
+                "JOIN paper_orders o ON o.order_id=f.order_id "
+                "WHERE o.account_id=? ORDER BY f.execution_sequence,f.timestamp,f.fill_id",
+                (account_id,),
+            ).fetchall()
+            allocations = db.execute(
+                "SELECT a.*,l.source_fill_id FROM paper_fill_lot_allocations a "
+                "JOIN paper_fills f ON f.fill_id=a.fill_id "
+                "JOIN paper_orders o ON o.order_id=f.order_id "
+                "JOIN paper_position_lots l ON l.lot_id=a.lot_id "
+                "WHERE o.account_id=?", (account_id,),
+            ).fetchall()
+            buy_lots = db.execute(
+                "SELECT l.*,f.quantity AS fill_quantity,f.price AS fill_price,f.fee AS fill_fee "
+                "FROM paper_position_lots l JOIN paper_fills f ON f.fill_id=l.source_fill_id "
+                "WHERE l.account_id=?", (account_id,),
+            ).fetchall()
+        differences: list[str] = []
+        actual = {row["symbol"]: int(row["quantity"]) for row in positions}
+        remaining = {row["symbol"]: int(row["quantity"] or 0) for row in lots}
+        for symbol in set(actual) | set(remaining):
+            if actual.get(symbol, 0) != remaining.get(symbol, 0):
+                differences.append("FIFO_REMAINING_QUANTITY_MISMATCH:" + symbol)
+        allocations_by_fill: dict[str, list[dict[str, Any]]] = {}
+        for row in allocations:
+            allocations_by_fill.setdefault(row["fill_id"], []).append(dict(row))
+        for fill in fills:
+            if fill["side"] == "SELL":
+                rows = allocations_by_fill.get(fill["fill_id"], [])
+                if sum(int(row["quantity"]) for row in rows) != int(fill["quantity"]):
+                    differences.append("FIFO_SELL_QUANTITY_MISMATCH:" + fill["fill_id"])
+                if abs(sum(float(row["allocated_exit_fee"]) for row in rows) - float(fill["fee"])) > 1e-6:
+                    differences.append("FIFO_EXIT_FEE_MISMATCH:" + fill["fill_id"])
+            elif not any(row["source_fill_id"] == fill["fill_id"] for row in buy_lots):
+                differences.append("FIFO_BUY_LOT_MISSING:" + fill["fill_id"])
+        for lot in buy_lots:
+            expected_unit_cost = (
+                int(lot["fill_quantity"]) * float(lot["fill_price"]) + float(lot["fill_fee"])
+            ) / int(lot["fill_quantity"])
+            if abs(float(lot["unit_cost"]) - expected_unit_cost) > 1e-8:
+                differences.append("FIFO_ENTRY_COST_MISMATCH:" + lot["lot_id"])
+        return {
+            "account_id": account_id,
+            "balanced": not differences,
+            "differences": differences,
+            "position_quantities": actual,
+            "fifo_remaining_quantities": remaining,
+            "sell_fill_count": sum(1 for fill in fills if fill["side"] == "SELL"),
+            "allocation_count": len(allocations),
+        }
+
+    def list_position_lots(self, account_id: str, *, symbol: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["account_id=?"]
+        params: list[Any] = [account_id]
+        if symbol is not None:
+            clauses.append("symbol=?")
+            params.append(symbol)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM paper_position_lots WHERE " + " AND ".join(clauses)
+                + " ORDER BY symbol,execution_sequence,opened_at,lot_id", params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_fill_lot_allocations(self, account_id: str, *, run_id: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["o.account_id=?"]
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            clauses.append("o.run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT a.*,o.symbol,o.side,o.run_id,o.snapshot_id,l.opened_at,"
+                "l.source_fill_id,l.execution_sequence "
+                "FROM paper_fill_lot_allocations a "
+                "JOIN paper_fills f ON f.fill_id=a.fill_id "
+                "JOIN paper_orders o ON o.order_id=f.order_id "
+                "JOIN paper_position_lots l ON l.lot_id=a.lot_id "
+                "WHERE " + " AND ".join(clauses)
+                + " ORDER BY f.timestamp,f.execution_sequence,a.allocation_id",
                 params,
             ).fetchall()
         return [dict(row) for row in rows]
