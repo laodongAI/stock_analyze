@@ -70,6 +70,7 @@ def _compare_order_lifecycle(
     def project(rows: Sequence[Mapping[str, Any]], side: str) -> list[dict[str, Any]]:
         projected = []
         seen_sequences = set()
+        per_order_state: dict[str, dict[str, Any]] = {}
         for row in rows:
             if not isinstance(row, Mapping):
                 raise ValueError(f"{side} order lifecycle evidence must contain objects")
@@ -85,18 +86,49 @@ def _compare_order_lifecycle(
             seen_sequences.add(identity)
             side_value = str(row.get("side") or "").upper()
             event_value = str(row.get("event") or row.get("status") or "").lower()
+            status_value = str(row.get("status") or event_value).lower()
             filled = row.get("filled_quantity", 0)
             remaining = row.get("remaining_quantity", 0)
+            requested = row.get("requested_quantity")
+            stamp = row.get("bar_timestamp")
+            if stamp is not None:
+                parsed_stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
+                if not isinstance(parsed_stamp, datetime) or parsed_stamp.tzinfo is None:
+                    raise ValueError(f"{side} order bar_timestamp must be timezone-aware")
+                stamp = parsed_stamp.isoformat()
             if side_value not in {"BUY", "SELL"} or not event_value:
                 raise ValueError(f"{side} order lifecycle requires a valid side and event/status")
             if (not isinstance(filled, int) or isinstance(filled, bool) or filled < 0
                     or not isinstance(remaining, int) or isinstance(remaining, bool) or remaining < 0):
                 raise ValueError(f"{side} order quantities must be non-negative integers")
+            if requested is not None and (
+                not isinstance(requested, int) or isinstance(requested, bool)
+                or requested <= 0 or filled + remaining != requested
+            ):
+                raise ValueError(f"{side} order requested/filled/remaining quantities are inconsistent")
+            previous = per_order_state.get(key)
+            if previous is not None:
+                if sequence <= previous["sequence"]:
+                    raise ValueError(f"{side} order lifecycle sequence must strictly increase")
+                if filled < previous["filled"] or remaining > previous["remaining"]:
+                    raise ValueError(f"{side} order fill progress regressed across bars")
+                if stamp is not None and previous["timestamp"] is not None and stamp < previous["timestamp"]:
+                    raise ValueError(f"{side} order lifecycle timestamps regressed across bars")
+                if previous["terminal"]:
+                    raise ValueError(f"{side} order lifecycle contains an event after terminal state")
+            terminal = status_value in {"filled", "cancelled", "expired", "rejected"}
+            per_order_state[key] = {
+                "sequence": sequence, "filled": filled, "remaining": remaining,
+                "timestamp": stamp, "terminal": terminal,
+            }
             projected.append({
                 "order_key": key,
                 "event_sequence": sequence,
+                "bar_timestamp": stamp,
                 "side": side_value,
                 "event": event_value,
+                "status": status_value,
+                "requested_quantity": requested,
                 "filled_quantity": filled,
                 "remaining_quantity": remaining,
                 "cancel_reason": row.get("cancel_reason"),
