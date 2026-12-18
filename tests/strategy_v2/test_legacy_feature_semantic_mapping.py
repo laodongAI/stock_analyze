@@ -37,3 +37,25 @@ def test_builtin_macd_nodes_use_feature_spec_readiness_thresholds():
     assert registry.get("series.macd_dif.cross_up.macd_dea",1).warmup_bars == max(
         specs["macd_dif"].warmup_bars, specs["macd_dea"].warmup_bars
     )
+
+
+def test_native_catalog_mapping_accounts_for_every_registered_feature():
+    from backend.strategy_v2.application.feature_semantic_mapping import build_native_catalog_feature_mappings
+    from backend.strategy_v2.application.native_feature_catalog import NATIVE_EVALUATOR_FEATURES
+
+    rows=build_native_catalog_feature_mappings()
+    assert len(rows) == len(NATIVE_EVALUATOR_FEATURES)
+    assert {row.catalog_key for row in rows} == set(NATIVE_EVALUATOR_FEATURES)
+    assert any(row.mapping_status == "direct_feature_alias" for row in rows)
+    assert any(row.mapping_status == "derived_feature_requires_own_semantics" for row in rows)
+
+
+def test_every_builtin_indicator_node_matches_feature_unit_and_warmup_contract():
+    from backend.strategy_v2.application.feature_semantic_mapping import build_builtin_node_contract_report
+
+    report=build_builtin_node_contract_report()
+    assert report["published_nodes"] > 0
+    assert report["indicator_inputs"] > 0
+    assert any(row["feature_spec_id"] == "stock_bond_relative_strength" for row in report["features"])
+    assert report["mismatches"] == []
+    assert report["non_indicator_inputs"]

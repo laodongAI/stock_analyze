@@ -13,6 +13,8 @@ from backend.strategy_v2.indicators.feature_specs import (
     FeatureSpec,
     build_indicator_feature_specs,
 )
+from backend.strategy_v2.domain.builtin_nodes import build_builtin_registry
+from backend.strategy_v2.application.native_feature_catalog import NATIVE_EVALUATOR_FEATURES
 
 Parity = Literal["equivalent", "different", "not_proven", "v1_only", "v2_only"]
 
@@ -137,8 +139,8 @@ _BASE_MAPPINGS: tuple[LegacyFeatureMapping, ...] = (
         "v1.strategy_set.pd_rs", "stock_bond_relative_strength", "different",
         "Prior-day bond return minus index return", "dimensionless_ratio", None,
         "Prior-session daily cross-asset return difference; uses index, not underlying stock.",
-        "ratio", None,
-        "N-bar bond return minus underlying-stock return; exact timestamp alignment, no forward-fill.",
+        "ratio", 2,
+        "N-bar bond return minus underlying-stock return; exact timestamp alignment, no forward-fill; default period=1 needs two aligned bars.",
         "backend/strategy_v2/application/native_feature_catalog.py::pd_rs; backend/strategy_v2/indicators/service.py::stock_bond_relative_strength",
         "Different asset pair and horizon; never map automatically.",
     ),
@@ -194,4 +196,131 @@ def mapping_report() -> dict[str, object]:
     }
 
 
-__all__ = ["LegacyFeatureMapping", "build_legacy_feature_mappings", "mapping_report"]
+
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCatalogFeatureMapping:
+    catalog_key: str
+    catalog_status: str
+    asset_type: str | None
+    timeframe: str | None
+    source_key: str | None
+    feature_id: str | None
+    series_offset: int
+    mapping_status: str
+    unit: str | None
+    warmup_bars: int | None
+    dependency: str
+
+
+def build_native_catalog_feature_mappings(
+    feature_specs: tuple[FeatureSpec, ...] | None = None,
+) -> tuple[NativeCatalogFeatureMapping, ...]:
+    """Account for every native evaluator feature without guessing derived aliases."""
+    specs = {item.feature_id: item for item in (feature_specs or build_indicator_feature_specs())}
+    rows = []
+    for key, item in sorted(NATIVE_EVALUATOR_FEATURES.items()):
+        feature_id = None
+        offset = 0
+        status = "derived_or_context_contract"
+        unit = None
+        warmup = None
+        if item.status == "direct" and item.source_key:
+            candidate = item.source_key
+            if candidate.startswith("prev_"):
+                candidate = candidate[5:]
+                offset = -1
+            if candidate in specs:
+                feature_id = candidate
+                status = "direct_feature_alias"
+                unit = specs[candidate].unit
+                warmup = specs[candidate].warmup_bars
+            elif candidate in {"open", "high", "low", "close", "volume", "amount"}:
+                status = "raw_market_bar_field"
+            else:
+                status = "direct_non_indicator_field"
+        elif item.status in {"derived", "derived_pending"}:
+            status = "derived_feature_requires_own_semantics"
+        elif item.status in {"context", "context_pending"}:
+            status = "runtime_context_not_indicator"
+        rows.append(NativeCatalogFeatureMapping(
+            catalog_key=key, catalog_status=item.status,
+            asset_type=item.asset_type, timeframe=item.timeframe,
+            source_key=item.source_key, feature_id=feature_id,
+            series_offset=offset, mapping_status=status, unit=unit,
+            warmup_bars=warmup, dependency=item.dependency,
+        ))
+    return tuple(rows)
+
+
+def build_builtin_node_contract_report(
+    feature_specs: tuple[FeatureSpec, ...] | None = None,
+) -> dict[str, object]:
+    """Compare every published built-in node input with its FeatureSpec contract."""
+    specs = {item.feature_id: item for item in (feature_specs or build_indicator_feature_specs())}
+    registry = build_builtin_registry()
+    indicator_inputs = []
+    non_indicator_inputs = []
+    mismatches = []
+    for node in registry.list_definitions():
+        for key in node.required_features:
+            base = key[5:] if key.startswith("prev_") else key
+            spec = specs.get(base)
+            if spec is None:
+                for prefix in ("stock_", "index_", "sector_"):
+                    if base.startswith(prefix):
+                        candidate = base[len(prefix):]
+                        spec = specs.get(candidate)
+                        if spec is not None:
+                            base = candidate
+                            break
+            if spec is None:
+                non_indicator_inputs.append({"node_id": node.node_id, "feature": key})
+                continue
+            row = {
+                "node_id": node.node_id, "feature": key,
+                "feature_spec_id": spec.feature_id,
+                "node_unit": node.input_units.get(key), "feature_unit": spec.unit,
+                "node_warmup_bars": node.warmup_bars,
+                "feature_warmup_bars": spec.warmup_bars,
+            }
+            indicator_inputs.append(row)
+            if row["node_unit"] != spec.unit or node.warmup_bars != spec.warmup_bars:
+                mismatches.append(row)
+    return {
+        "published_nodes": len(registry.list_definitions()),
+        "indicator_inputs": len(indicator_inputs),
+        "non_indicator_inputs": len(non_indicator_inputs),
+        "mismatches": mismatches,
+        "features": indicator_inputs,
+        "non_indicator": non_indicator_inputs,
+    }
+
+
+def complete_mapping_inventory() -> dict[str, object]:
+    """Return explicit V1 legacy, V2 native-catalog and built-in-node coverage."""
+    legacy = mapping_report()
+    native = build_native_catalog_feature_mappings()
+    nodes = build_builtin_node_contract_report()
+    return {
+        "legacy_semantic_rows": legacy,
+        "native_catalog": {
+            "total": len(native),
+            "direct_feature_aliases": sum(x.mapping_status == "direct_feature_alias" for x in native),
+            "raw_market_bar_fields": sum(x.mapping_status == "raw_market_bar_field" for x in native),
+            "derived_contract_required": sum(x.mapping_status == "derived_feature_requires_own_semantics" for x in native),
+            "runtime_context": sum(x.mapping_status == "runtime_context_not_indicator" for x in native),
+            "direct_non_indicator": sum(x.mapping_status == "direct_non_indicator_field" for x in native),
+            "features": native,
+        },
+        "builtin_node_contracts": nodes,
+    }
+
+
+__all__ = [
+    "LegacyFeatureMapping", "NativeCatalogFeatureMapping",
+    "build_legacy_feature_mappings", "mapping_report",
+    "build_native_catalog_feature_mappings", "build_builtin_node_contract_report",
+    "complete_mapping_inventory",
+]
