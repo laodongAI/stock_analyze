@@ -317,12 +317,16 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   ledger integration, single-trade loss gates, exits under unavailable
   selection/opening state, native-contract gates and candidate-pool snapshot
   identity.
-- Important parity boundary: current real V1/V2 execution parity tests compare
-  one bar's executable quantity, price and fee, plus a volume-provenance
-  divergence case. They explicitly do not claim multi-bar order-lifecycle
-  equivalence. A same-input end-to-end V1/V2 decision/backtest comparison
-  (selection, signal, next-bar fill, partial fills, fees, FIFO/weighted-average
-  accounting and review outputs) is still missing.
+- Important parity boundary: the single-bar execution adapter remains a
+  separate narrow test. Added `full_replay_parity.py` to orchestrate the real
+  five-domain V1/V2 decision adapters for an ordered multi-Bar replay, then
+  compare order lifecycle events, aggregated partial fills, economic ledger
+  outcomes and review payloads under one frozen input fingerprint. The
+  comparator deliberately preserves V1 weighted-average and V2 FIFO lot
+  semantics and compares economic outcomes rather than claiming lot-method
+  equivalence. It requires captured V1/V2 lifecycle, fill, ledger and review
+  evidence; automatic loading/running against the user's live Windows database
+  and production strategies is not yet wired or executed.
 - K-line pagination tests cover primary-key keyset cursors, daily cursor pages,
   15-minute aggregation, bounded initial synchronization, no full-history read
   in page mode and no full-history fallback for large gaps. Market-data provider
@@ -335,13 +339,29 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   smoke tests.
 - Index daily K-line synchronization now tries EastMoney -> Sina -> Tencent,
   filters fallback data to the requested date window, and retains local bars if
-  all providers fail. Regression tests cover EastMoney exception, empty response,
-  Sina failure and Tencent fallback. The legacy `bonds.fetch_index_daily` path
-  remains a single-source compatibility path. Empty minute windows now have a
-  cooldown, but full provider-failure, failover-order and stale-data behavior
-  still needs executable tests across bond, stock and index daily/minute paths.
-- Latest mainline Actions runs `50198424605` (Ubuntu backend/frontend) and
-  `50198424523` (Windows) still have no runner allocation or executed steps.
+  all providers fail. The legacy `bonds.fetch_index_daily` entry now delegates
+  to this Application service; its CSV cache remains only a local seed path.
+  Full-history compatibility reads are assembled through bounded exclusive
+  cursor pages, not a full-table query. Per-index 60-second cooldown prevents
+  repeated provider-failure storms. Added tests for failover order, cursor
+  stitching, and per-code cooldown. These remain unexecuted until CI runner
+  allocation is restored. Other bond/stock/index provider-failure and stale-data
+  behavior still needs executable regression coverage.
+- Added a minimal `runner-probe.yml` with one-step Ubuntu and Windows jobs,
+  using `ubuntu-latest` and `windows-latest`, no checkout, no dependencies and
+  no secrets. On main `1300f8d7a240723296b793c2585c43a5b7ce42e6`, probe run
+  `50199783170` failed for both platforms before the first step: runner IDs
+  are 0, runner names are empty and `steps=[]`. The normal CI run
+  `50199783068` and Windows run `50199783131` show the same pre-run failure.
+  This rules out application code, package installation and the current
+  workflow's build/test commands as the cause of these particular failures.
+  The repository is private and both standard hosted runner labels fail; the
+  exact account/repository reason (billing/spending limit, policy restriction
+  or GitHub-side scheduling) is not exposed in the accessible job payload.
+  GitHub's public status page currently reports Actions operational, with no
+  active incident matching these run times. The account owner must inspect
+  the failed-job annotation and account Billing/Actions usage/payment status,
+  then contact GitHub Support if no actionable annotation is shown.
   No pytest, frontend build, Windows startup, API smoke or database-backed
   parity test has run in this environment.
 - Do not treat source-level regression additions as test passes. Keep
@@ -359,7 +379,49 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   adapters for index daily K-line history. Tests cover EastMoney exception,
   empty EastMoney response, Sina exception, and Tencent success. These tests
   have not executed because Actions jobs still receive no runner.
-- The separate legacy `bonds.fetch_index_daily(code)` function still calls the
-  AKShare Sina endpoint directly. It remains to be consolidated or given the
-  same failover policy; do not claim all index daily paths have equivalent
-  resilience.
+- The legacy `bonds.fetch_index_daily(code)` function has now been consolidated
+  onto `IndexDailyHistoryService`; its prior direct AKShare fetch was removed.
+  It retains the CSV cache as a seed only.
+
+## 14. Full replay parity and CI runner isolation (2026-12-18)
+
+- Added `backend/strategy_v2/application/full_replay_parity.py`. It requires a
+  SHA-256 input fingerprint for the market snapshot, strategy parameters,
+  ordered Bar sequence, execution parameters, trade inputs, event inputs and
+  review settings. It validates the Bar sequence hash and strict timestamp
+  ordering, then invokes the existing real five-domain V1/V2 combo parity
+  adapters for every Bar under the same approved suite and market snapshot.
+- The replay comparator additionally reconciles stable order lifecycle keys,
+  aggregates multiple partial fills by stable execution-event key, compares
+  quantity/effective price/fees, compares economic ledger fields and compares
+  complete review payloads. Missing order/fill/ledger/review evidence produces
+  `not_proven`, not a false pass. V1 weighted-average and V2 FIFO accounting
+  methods are explicitly kept separate; only economic outcomes are compared.
+- Added `tests/strategy_v2/test_full_replay_parity.py` for multi-Bar replay,
+  partial-fill aggregation, fill divergence, missing evidence, duplicate Bar
+  timestamps and forged/missing fingerprints. Added index daily tests for
+  cursor stitching and provider cooldown. These tests are authored but have
+  not executed.
+- Legacy `bonds.fetch_index_daily()` now seeds the shared store from its old
+  CSV cache when needed, then delegates to `IndexDailyHistoryService.fetch_history`.
+  The latter syncs once and assembles historical data with exclusive keyset
+  cursor pages. The old direct AKShare network path has been removed.
+- CI isolation probe `.github/workflows/runner-probe.yml` runs only a single
+  echo command on Ubuntu and Windows hosted runners, without checkout or
+  dependencies. Run `50199783170` shows both `ubuntu-latest` and
+  `windows-latest` jobs failed before execution with `runner_id=0`,
+  empty runner names and no steps. Mainline CI run `50199783068` and Windows
+  run `50199783131` have the same signature on `ubuntu-24.04` and
+  `windows-2022`. Re-running earlier failed jobs did not resolve it.
+- The GitHub Status page currently shows Actions operational and no active
+  incident matching these run timestamps. The repo is private. The available
+  GitHub integration cannot read billing/usage settings or the pre-run check
+  annotations, so it cannot determine whether this is an Actions spending
+  limit/payment restriction, repository/account policy, or a GitHub-side
+  runner dispatch issue. The next diagnostic must be performed by the account
+  owner in the failed job summary and account Billing/Actions usage page; if
+  no reason is displayed, send the run/job IDs and timestamps to GitHub Support.
+- Do not rerun the full suite repeatedly until the minimal probe obtains a real
+  runner. Do not remove `runner-probe.yml` until runner allocation is stable.
+  Do not clean legacy directories until the full replay and live DB migration
+  acceptance gates have actually run and passed.
