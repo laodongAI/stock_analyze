@@ -234,3 +234,17 @@ python scripts/audit_bond_feature_coverage.py --database data_cache/store.db --s
 - 历史债券档案 expire_date 样本覆盖率。
 
 **没有在当前环境读取或运行用户本机 store.db，因此真实覆盖率仍未知。** 只有执行上述只读报告并审阅源数据样本后，才能确认历史事件覆盖、溢价异常值和转股价值覆盖率；报告通过前不开放相关策略节点。
+
+
+## 7. 合成 Golden Vector 契约
+
+新增 tests/strategy_v2/fixtures/bond_point_in_time_golden_vectors.json，覆盖：
+
+- 到期自然日；
+- 同一 Tick 的 bid/ask spread、premium、double-low 和 conversion value；
+- 强赎最后交易日/赎回日自然日与交易日倒计时；
+- 规范 call/put 事件及阶段。
+
+八项数值 FeatureSpec 已关联独立 golden_vector_id。当前向量使用明确的合成输入和合成交易日历，只验证公式、单位、点时选择和 UNKNOWN 边界；不是交易所历史数据证据。
+
+因此 FeatureSpec.golden_vector_status 仍全部为 pending，DEFAULT_FEATURE_TYPES 仍关闭这些新特征。必须先运行 Golden Vector、真实历史覆盖审计和历史回放对照，才能逐项将状态提升为 verified。

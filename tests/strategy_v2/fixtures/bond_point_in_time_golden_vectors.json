@@ -1,0 +1,87 @@
+{
+  "vector_id": "bond-point-in-time-synthetic-v1",
+  "as_of": "2026-04-01T10:00:00+08:00",
+  "bar_timestamp": "2026-04-01T10:00:00+08:00",
+  "timeframe": "5m",
+  "profile": {
+    "expire_date": "2028-03-31"
+  },
+  "market_tick": {
+    "ts": "2026-04-01T09:59:00+08:00",
+    "price": 120.0,
+    "premium": 25.5,
+    "convert_value": 95.61752988,
+    "best_bid": 119.9,
+    "best_ask": 120.1
+  },
+  "events": [
+    {
+      "event_type": "call",
+      "event_status": "announced",
+      "announced_date": "2026-03-30",
+      "effective_date": "2026-04-02",
+      "last_trade_date": "2026-04-06",
+      "redemption_date": "2026-04-08",
+      "observed_at": "2026-04-01T09:58:00+08:00"
+    },
+    {
+      "event_type": "put",
+      "event_status": "sellback_active",
+      "announced_date": "2026-03-31",
+      "effective_date": "2026-04-01",
+      "last_trade_date": "2026-04-10",
+      "redemption_date": null,
+      "observed_at": "2026-04-01T09:57:00+08:00"
+    }
+  ],
+  "trading_calendar_version": "synthetic-exchange-calendar-v1",
+  "trading_days": [
+    "2026-04-02",
+    "2026-04-03",
+    "2026-04-06",
+    "2026-04-07",
+    "2026-04-08"
+  ],
+  "feature_vectors": {
+    "days_to_maturity_calendar": {
+      "golden_vector_id": "bond-maturity-calendar-synthetic-v1",
+      "expected": 730,
+      "unit": "calendar_day"
+    },
+    "bid_ask_spread_bps": {
+      "golden_vector_id": "bond-bid-ask-spread-synthetic-v1",
+      "expected": 16.6666666667,
+      "unit": "bps"
+    },
+    "double_low": {
+      "golden_vector_id": "bond-double-low-synthetic-v1",
+      "expected": 145.5,
+      "unit": "bond_price_plus_premium_points"
+    },
+    "conversion_value": {
+      "golden_vector_id": "bond-conversion-value-synthetic-v1",
+      "expected": 95.61752988,
+      "unit": "CNY_per_100_face"
+    },
+    "redeem_days_to_last_trade_calendar": {
+      "golden_vector_id": "bond-redeem-last-trade-calendar-synthetic-v1",
+      "expected": 5,
+      "unit": "calendar_day"
+    },
+    "redeem_days_to_redemption_calendar": {
+      "golden_vector_id": "bond-redeem-date-calendar-synthetic-v1",
+      "expected": 7,
+      "unit": "calendar_day"
+    },
+    "redeem_days_to_last_trade_trading": {
+      "golden_vector_id": "bond-redeem-last-trade-trading-synthetic-v1",
+      "expected": 3,
+      "unit": "trading_day"
+    },
+    "redeem_days_to_redemption_trading": {
+      "golden_vector_id": "bond-redeem-date-trading-synthetic-v1",
+      "expected": 5,
+      "unit": "trading_day"
+    }
+  }
+}

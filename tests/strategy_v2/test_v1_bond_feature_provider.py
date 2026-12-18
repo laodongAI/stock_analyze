@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 import json
 import sqlite3
 
@@ -390,3 +391,51 @@ def test_provider_uses_latest_observed_event_revision_not_older_status(tmp_path)
     )
     assert features["is_redeem_risk"] is False
     assert features["redeem_event_stage"] == "cancelled"
+
+
+def test_point_in_time_bond_features_match_synthetic_golden_vector(tmp_path):
+    vector_path = Path(__file__).parent / "fixtures" / "bond_point_in_time_golden_vectors.json"
+    vector = json.loads(vector_path.read_text(encoding="utf-8"))
+    path = tmp_path / "bond-point-in-time-golden.sqlite"
+    _database(path, include_event=False)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE bond_profile_history SET profile_json=? WHERE code='123001'",
+            (json.dumps(vector["profile"]),),
+        )
+        tick = vector["market_tick"]
+        db.execute(
+            "UPDATE market_tick SET ts=?,price=?,premium=?,convert_value=?,best_bid=?,best_ask=? "
+            "WHERE code='123001'",
+            (tick["ts"], tick["price"], tick["premium"], tick["convert_value"],
+             tick["best_bid"], tick["best_ask"]),
+        )
+        for event_id, event in enumerate(vector["events"], start=1):
+            db.execute(
+                "INSERT INTO bond_profile_event_history VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (event_id, "123001", event["event_type"], event["event_status"],
+                 event["announced_date"], event["effective_date"], event["last_trade_date"],
+                 event["redemption_date"], event["observed_at"], "golden-vector",
+                 json.dumps(event, sort_keys=True)),
+            )
+    trading_days = {date.fromisoformat(value) for value in vector["trading_days"]}
+    provider = V1BondFeatureProvider(
+        str(path), is_trading_day=lambda day: day in trading_days,
+        trading_calendar_version=vector["trading_calendar_version"],
+    )
+    as_of = datetime.fromisoformat(vector["as_of"])
+    features = provider.build(
+        code="123001", as_of=as_of,
+        bar_timestamp=datetime.fromisoformat(vector["bar_timestamp"]),
+        timeframe=vector["timeframe"], indicator_features={},
+        indicator_metadata=_indicator_metadata(),
+    )
+    for feature_id, spec in vector["feature_vectors"].items():
+        assert features[feature_id] == pytest.approx(spec["expected"])
+        assert features["__meta__"]["feature_units"][feature_id] == spec["unit"]
+        assert features["__meta__"]["feature_validity"][feature_id] is True
+    assert features["premium_rate"] == pytest.approx(25.5)
+    assert features["redeem_event_stage"] == "announced"
+    assert features["is_resale_active"] is True
+    assert features["resale_event_stage"] == "active"
+    assert features["__meta__"]["trading_calendar_version"] == vector["trading_calendar_version"]

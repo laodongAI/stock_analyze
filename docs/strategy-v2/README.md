@@ -75,4 +75,5 @@ V2 当前仅为第一阶段基础切片，不代表完整策略构建、套装�
 - [账户状态快照与跨 Bar 信号状态机](15-account-state-and-bar-state.md)
 - [账户快照与统一决策运行时接入](16-runtime-account-signal-integration.md)
 - [FIFO 持仓批次与持久化账户净值曲线](17-fifo-lots-and-equity-curve.md)
-- [可转债历史特征覆盖率只读审计](18-bond-feature-coverage-audit.md)\n- [FIFO 持仓批次与持久化账户净值曲线](17-fifo-lots-and-equity-curve.md)
+- [可转债历史特征覆盖率只读审计](18-bond-feature-coverage-audit.md)
+- [可转债点时特征合成 Golden Vectors](19-bond-feature-golden-vectors.md)\n- [FIFO 持仓批次与持久化账户净值曲线](17-fifo-lots-and-equity-curve.md)

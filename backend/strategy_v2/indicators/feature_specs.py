@@ -143,6 +143,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Signed natural-calendar-day difference between the historical profile expiry date and the exchange-local as_of date; expiry date is selected only from profile rows observed at or before as_of.",
             "unknown", requires_completed_bar=False,
             unit_semantics="calendar days; zero means the exchange-local as_of date is the maturity date; negative values indicate a past maturity date.",
+            golden_vector_id="bond-maturity-calendar-synthetic-v1",
         ),
         FeatureSpec(
             "bid_ask_spread_bps", "1.0.0", ("bond",),
@@ -153,6 +154,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Same historical market_tick quote snapshot only; both sides must be positive and best_ask must be greater than or equal to best_bid; freshness is independently gated by max_tick_age_seconds.",
             "unknown", requires_completed_bar=False,
             unit_semantics="basis points of the bid/ask midpoint; 1 bps = 0.01%.",
+            golden_vector_id="bond-bid-ask-spread-synthetic-v1",
         ),
         FeatureSpec(
             "double_low", "1.0.0", ("bond",),
@@ -162,6 +164,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Price per 100 face value plus conversion premium in percentage points; both values come from the same historical tick snapshot, with no implicit scaling.",
             "unknown", requires_completed_bar=False,
             unit_semantics="screening score: bond price points plus premium percentage points; not a currency amount.",
+            golden_vector_id="bond-double-low-synthetic-v1",
         ),
         FeatureSpec(
             "conversion_value", "1.0.0", ("bond",),
@@ -171,6 +174,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Historical conversion value per 100 face value from the same point-in-time market_tick; source computes 100 / conversion_price * underlying_stock_price.",
             "unknown", requires_completed_bar=False,
             unit_semantics="CNY per 100 CNY face value, selected from the historical tick observed no later than as_of.",
+            golden_vector_id="bond-conversion-value-synthetic-v1",
         ),
         FeatureSpec(
             "redeem_days_to_last_trade_calendar", "1.0.0", ("bond",),
@@ -179,6 +183,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             (), "calendar_day", 1,
             "Signed natural-day difference to the latest as-of-observed redemption event last-trade date.",
             "unknown", requires_completed_bar=False,
+            golden_vector_id="bond-redeem-last-trade-calendar-synthetic-v1",
         ),
         FeatureSpec(
             "redeem_days_to_redemption_calendar", "1.0.0", ("bond",),
@@ -187,6 +192,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             (), "calendar_day", 1,
             "Signed natural-day difference to the latest as-of-observed redemption execution end date.",
             "unknown", requires_completed_bar=False,
+            golden_vector_id="bond-redeem-date-calendar-synthetic-v1",
         ),
         FeatureSpec(
             "redeem_days_to_last_trade_trading", "1.0.0", ("bond",),
@@ -196,6 +202,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Signed count of exchange sessions strictly after as_of date through target date; UNKNOWN without an injected complete exchange calendar.",
             "unknown", requires_completed_bar=False,
             required_metadata=("trading_calendar_version",),
+            golden_vector_id="bond-redeem-last-trade-trading-synthetic-v1",
         ),
         FeatureSpec(
             "redeem_days_to_redemption_trading", "1.0.0", ("bond",),
@@ -205,6 +212,7 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
             "Signed count of exchange sessions strictly after as_of date through target date; UNKNOWN without an injected complete exchange calendar.",
             "unknown", requires_completed_bar=False,
             required_metadata=("trading_calendar_version",),
+            golden_vector_id="bond-redeem-date-trading-synthetic-v1",
         ),
     )
 
