@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from typing import Any
 
 from stock_analysis.paper_strategy_presets import PRESETS
-from stock_analysis import store
+from backend.strategy_v2.infrastructure.v1_source_database import open_v1_source_readonly
 from backend.strategy_v2.application.v1_fusion_migration import (
     KINDS, MIGRATION_FEATURE, MigrationManifest, _contracts, _find_asset,
 )
@@ -31,14 +32,15 @@ def _semantic_payload(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fusion_semantic_matches(conn, preset: dict[str, Any]) -> list[dict[str, Any]]:
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_strategy_version'"
-    ).fetchone()
-    if not exists:
-        return []
-    rows = conn.execute("""SELECT strategy_id,version,name,description,config_json,execution_json
-        FROM fusion_strategy_version ORDER BY strategy_id,version""").fetchall()
+def _fusion_semantic_matches(preset: dict[str, Any]) -> list[dict[str, Any]]:
+    with closing(open_v1_source_readonly()) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_strategy_version'"
+        ).fetchone()
+        if not exists:
+            return []
+        rows = conn.execute("""SELECT strategy_id,version,name,description,config_json,execution_json
+            FROM fusion_strategy_version ORDER BY strategy_id,version""").fetchall()
     expected = _semantic_payload(preset)
     matches = []
     for row in rows:
@@ -70,7 +72,6 @@ def import_paper_strategy_presets_native(
     if not validation.valid:
         raise RuntimeError("reserved migration feature is unavailable")
 
-    conn = store.connect()
     results = []
     for preset in PRESETS:
         source = _semantic_payload(preset)
@@ -82,7 +83,7 @@ def import_paper_strategy_presets_native(
         if prior and prior["source_digest"] != digest:
             raise RuntimeError(f"paper preset source digest conflict: {source_id}@v1")
 
-        matches = _fusion_semantic_matches(conn, preset)
+        matches = _fusion_semantic_matches(preset)
         if matches:
             if len(matches) != 1:
                 raise RuntimeError(
