@@ -383,6 +383,12 @@ class LegacyV1StrategySetReplayAdapter:
         selected_sets = [item for item in strategy_sets if item.strategy_id == strategy_id]
         if len(selected_sets) != 1:
             raise ValueError("V1 replay must resolve exactly one immutable strategy-set definition")
+        try:
+            v1_selection_count = int(selected_sets[0].selection.pool_size)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("V1 strategy-set resolver must supply selection.pool_size") from exc
+        if v1_selection_count != 10:
+            raise ValueError("V1 strategy-set selection.pool_size must equal the fixed V2 top-10 target")
         starting_cash = float(replay_input["trade_inputs"]["starting_cash"])
         try:
             v1_starting_cash = float(selected_sets[0].account.initial_cash)
