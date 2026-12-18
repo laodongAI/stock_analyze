@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import sqlite3
+
+from backend.strategy_v2.application.rs_native_ledger_mapping import (
+    build_rs_native_ledger_mapping_plan,
+)
+
+
+def _make_v2(path):
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE paper_accounts(account_id TEXT,name TEXT,cash REAL,frozen_cash REAL,created_at TEXT);
+            CREATE TABLE paper_orders(
+                order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,symbol TEXT,side TEXT,
+                quantity INTEGER,remaining_quantity INTEGER,status TEXT,idempotency_key TEXT,
+                signal_timestamp TEXT,strategy_version TEXT,limit_price REAL,fee_rate REAL
+            );
+            CREATE TABLE paper_fills(
+                fill_id TEXT,order_id TEXT,timestamp TEXT,quantity INTEGER,price REAL,fee REAL,idempotency_key TEXT
+            );
+            CREATE TABLE paper_positions(
+                account_id TEXT,symbol TEXT,quantity INTEGER,frozen_quantity INTEGER,average_price REAL
+            );
+            CREATE TABLE paper_ledger_events(
+                event_id TEXT,account_id TEXT,event_type TEXT,reference_id TEXT,amount REAL,
+                quantity INTEGER,idempotency_key TEXT,payload_json TEXT,created_at TEXT
+            );
+        """)
+
+
+def test_rs_native_mapping_plan_reports_real_schema_gaps_without_writing(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_order(order_id TEXT PRIMARY KEY,code TEXT,side TEXT,quantity INTEGER,status TEXT,signal_at TEXT);
+            CREATE TABLE rs_fill(
+                fill_id TEXT PRIMARY KEY,trade_id TEXT,code TEXT,side TEXT,bar_at TEXT,
+                price REAL,quantity INTEGER,fee REAL,detail_json TEXT
+            );
+            CREATE TABLE rs_position(position_id TEXT PRIMARY KEY,trade_id TEXT,code TEXT,quantity INTEGER,average_cost REAL);
+            CREATE TABLE rs_trade(
+                trade_id TEXT PRIMARY KEY,code TEXT,entry_at TEXT,exit_at TEXT,quantity INTEGER,pnl REAL
+            );
+        """)
+        db.execute(
+            "INSERT INTO rs_fill VALUES(?,?,?,?,?,?,?,?,?)",
+            ("f1", "t1", "123001", "BUY", "2026-12-01 09:35:00", 100, 10, 0.5, "{}"),
+        )
+    _make_v2(target)
+
+    before_source = source.read_bytes()
+    before_target = target.read_bytes()
+    result = build_rs_native_ledger_mapping_plan(source, target)
+
+    assert result["writes_performed"] is False
+    assert result["native_mapping_ready"] is False
+    fill = next(item for item in result["mappings"] if item["source_table"] == "rs_fill")
+    assert fill["status"] == "blocked_schema_mismatch"
+    assert "order_id" in fill["missing_source_columns"]
+    assert result["fifo_lot_storage"]["status"] == "not_available"
+    assert source.read_bytes() == before_source
+    assert target.read_bytes() == before_target
+
+
+def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptance(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_order(
+                order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,code TEXT,side TEXT,
+                quantity INTEGER,status TEXT,signal_at TEXT,strategy_id TEXT,version INTEGER
+            );
+            CREATE TABLE rs_fill(fill_id TEXT,order_id TEXT,bar_at TEXT,quantity INTEGER,price REAL,fee REAL);
+            CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL);
+            CREATE TABLE rs_trade(trade_id TEXT,code TEXT,entry_at TEXT,exit_at TEXT,quantity INTEGER,pnl REAL);
+        """)
+    _make_v2(target)
+
+    result = build_rs_native_ledger_mapping_plan(source, target)
+
+    assert all(item["status"] == "schema_candidate_only" for item in result["mappings"])
+    assert result["native_mapping_ready"] is False
+    assert result["acceptance"] is False
