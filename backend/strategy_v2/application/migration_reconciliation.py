@@ -13,12 +13,17 @@ from urllib.parse import quote
 _SOURCE_HISTORY_TABLES = (
     "fusion_strategy_version", "rs_order", "rs_fill", "rs_position",
     "selection_snapshot", "strategy_ledger",
+    "fusion_paper_event", "fusion_paper_order", "fusion_paper_order_event",
+    "fusion_paper_fill", "fusion_paper_no_fill",
+    "fusion_manual_account", "fusion_manual_position", "fusion_manual_order",
+    "fusion_manual_order_event", "fusion_manual_fill", "fusion_manual_stop",
+    "fusion_manual_stop_fill", "fusion_manual_stop_event",
 )
 _TARGET_HISTORY_TABLES = (
     "strategy_assets", "strategy_versions", "strategy_suites",
     "strategy_suite_versions", "suite_snapshots", "strategy_backtest_runs",
     "strategy_backtest_run_events", "strategy_backtest_decision_evidence",
-    "paper_orders", "paper_fills", "paper_ledger_events",
+    "paper_accounts", "paper_positions", "paper_orders", "paper_fills", "paper_ledger_events",
 )
 _SOURCE_ID_KEYS = (
     "legacy_source_id", "source_strategy_id", "legacy_strategy_id",
