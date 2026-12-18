@@ -29,8 +29,17 @@ class BarSignalState:
             raise ValueError("strategy_id/symbol/timeframe/signal_key are required")
         if not isinstance(self.strategy_version, int) or isinstance(self.strategy_version, bool) or self.strategy_version < 1:
             raise ValueError("strategy_version must be a positive integer")
-        if self.consecutive_true_bars < 0 or self.cooldown_remaining_bars < 0:
-            raise ValueError("bar counters cannot be negative")
+        for name, value in (("consecutive_true_bars", self.consecutive_true_bars),
+                            ("cooldown_remaining_bars", self.cooldown_remaining_bars)):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.last_bar_index is not None and (
+            not isinstance(self.last_bar_index, int) or isinstance(self.last_bar_index, bool)
+            or self.last_bar_index < 0
+        ):
+            raise ValueError("last_bar_index must be a non-negative integer")
+        if self.last_truth is not True and self.last_truth is not False and self.last_truth is not None:
+            raise ValueError("last_truth must be TRUE, FALSE or UNKNOWN")
         if self.last_bar_timestamp is not None and (
             self.last_bar_timestamp.tzinfo is None or self.last_bar_timestamp.utcoffset() is None
         ):
@@ -63,7 +72,7 @@ def advance_bar_signal_state(
         raise ValueError("bar_timestamp must be timezone-aware")
     if not isinstance(bar_index, int) or isinstance(bar_index, bool) or bar_index < 0:
         raise ValueError("bar_index must be a non-negative integer")
-    if truth not in (True, False, None):
+    if truth is not True and truth is not False and truth is not None:
         raise ValueError("truth must be TRUE, FALSE or UNKNOWN")
     for name, value in (("confirm_bars", confirm_bars), ("cooldown_bars", cooldown_bars)):
         if not isinstance(value, int) or isinstance(value, bool) or value < (1 if name == "confirm_bars" else 0) or value > 10000:
