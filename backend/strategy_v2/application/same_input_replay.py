@@ -54,6 +54,7 @@ def build_replay_fingerprint(
     trade_inputs: Mapping[str, Any],
     event_inputs: Mapping[str, Any],
     review_settings: Mapping[str, Any],
+    binding: Mapping[str, Any],
 ) -> dict[str, str]:
     if not bars:
         raise ValueError("same-input replay requires at least one bar")
@@ -76,6 +77,7 @@ def build_replay_fingerprint(
         "trade_input_hash": sha256(trade_inputs),
         "event_input_hash": sha256(event_inputs),
         "review_settings_hash": sha256(review_settings),
+        "suite_binding_hash": sha256(binding),
     }
 
 
