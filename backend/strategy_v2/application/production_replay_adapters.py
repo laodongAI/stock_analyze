@@ -104,8 +104,11 @@ class FrozenMarketSnapshotV1DataBuilder:
                 raise ValueError(f"market_snapshot.{field} Bar timestamps must be strictly increasing")
             for name in required_columns:
                 numeric = pd.to_numeric(result[name], errors="coerce")
-                invalid = numeric.isna().any()
-                invalid = invalid or bool((numeric < 0).any()) if name == "volume" else invalid or bool((numeric <= 0).any())
+                invalid = bool(numeric.isna().any())
+                if name == "volume":
+                    invalid = invalid or bool((numeric < 0).any())
+                else:
+                    invalid = invalid or bool((numeric <= 0).any())
                 if invalid:
                     raise ValueError(f"market_snapshot.{field}.{name} contains invalid values")
                 result[name] = numeric.astype(float)
