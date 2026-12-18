@@ -18,7 +18,7 @@ from infrastructure.persistence.sqlite import (
     connect_sqlite,
     execute_schema_transaction,
 )
-from backend.strategy_v2.infrastructure.strategy_repository import canonical_json
+from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
 
 class V1FusionMigrationError(RuntimeError):
     pass
@@ -329,6 +329,12 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
         "manifest_target_metadata_mismatches": [],
         "duplicate_migration_key_count": 0,
         "duplicate_migration_keys": [],
+        "history_record_digest_mismatch_count": 0,
+        "history_record_digest_mismatches": [],
+        "orphan_history_link_count": 0,
+        "orphan_history_links": [],
+        "orphan_history_edge_count": 0,
+        "orphan_history_edges": [],
     }
     if not target["database_present"]:
         return target
@@ -594,21 +600,34 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                 history_links.append(item)
                 if item["status"] == "unresolved_source_version":
                     unresolved_history_links.append(item)
+        archived_history_keys: set[tuple[str, str]] = set()
         if "v1_history_records" in tables:
             for row in db.execute(
-                """SELECT source_table,source_key,payload_json
+                """SELECT source_table,source_key,source_digest,payload_json
                    FROM v1_history_records ORDER BY source_table,source_key"""
             ).fetchall():
+                source_table, source_key = str(row[0]), str(row[1])
+                archived_history_keys.add((source_table, source_key))
                 try:
-                    payload = json.loads(row[2] or "{}")
-                except (TypeError, ValueError):
+                    payload = json.loads(row[3] or "{}")
+                except (TypeError, ValueError, UnicodeDecodeError):
                     invalid_json_fields.append({
-                        "source_table": str(row[0]), "source_key": str(row[1]),
+                        "source_table": source_table, "source_key": source_key,
                         "field": "payload_json", "reason": "invalid_archive_payload_json",
                     })
                     continue
                 if not isinstance(payload, dict):
+                    invalid_json_fields.append({
+                        "source_table": source_table, "source_key": source_key,
+                        "field": "payload_json", "reason": "archive_payload_not_object",
+                    })
                     continue
+                actual_digest = content_hash(payload)
+                if actual_digest != str(row[2]):
+                    target["history_record_digest_mismatches"].append({
+                        "source_table": source_table, "source_key": source_key,
+                        "expected_digest": str(row[2]), "actual_digest": actual_digest,
+                    })
                 for column, raw in payload.items():
                     if not str(column).endswith("_json") or not isinstance(raw, (str, bytes)):
                         continue
@@ -618,9 +637,14 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                         json.loads(raw)
                     except (TypeError, ValueError, UnicodeDecodeError):
                         invalid_json_fields.append({
-                            "source_table": str(row[0]), "source_key": str(row[1]),
+                            "source_table": source_table, "source_key": source_key,
                             "field": str(column), "reason": "invalid_embedded_json",
                         })
+        orphan_history_links = [
+            {**item, "reason": "history_link_source_record_missing"}
+            for item in history_links
+            if (item["source_table"], item["source_key"]) not in archived_history_keys
+        ]
         history_edges = []
         if "v1_history_edges" in tables:
             for row in db.execute(
@@ -633,12 +657,25 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     "target_table": str(row[2]), "target_key": str(row[3]),
                     "relation_type": str(row[4]),
                 })
+        orphan_history_edges = [
+            {**item, "reason": "history_edge_endpoint_missing"}
+            for item in history_edges
+            if (item["source_table"], item["source_key"]) not in archived_history_keys
+            or (item["target_table"], item["target_key"]) not in archived_history_keys
+        ]
         target["history_link_count"] = len(history_links)
         target["history_link_details"] = history_links
         target["unresolved_history_link_count"] = len(unresolved_history_links)
         target["unresolved_history_links"] = unresolved_history_links
+        target["orphan_history_link_count"] = len(orphan_history_links)
+        target["orphan_history_links"] = orphan_history_links
         target["history_edge_count"] = len(history_edges)
         target["history_edge_details"] = history_edges
+        target["orphan_history_edge_count"] = len(orphan_history_edges)
+        target["orphan_history_edges"] = orphan_history_edges
+        target["history_record_digest_mismatch_count"] = len(
+            target["history_record_digest_mismatches"]
+        )
         target["invalid_history_json_field_count"] = len(invalid_json_fields)
         target["invalid_history_json_fields"] = invalid_json_fields
     return target

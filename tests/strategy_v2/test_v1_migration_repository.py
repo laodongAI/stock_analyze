@@ -193,3 +193,43 @@ def test_historical_archive_schema_initialization_rolls_back_partial_ddl(tmp_pat
             )
         }
     assert objects == set()
+
+
+
+def test_native_migration_audit_detects_history_digest_and_orphan_graph_records(tmp_path):
+    from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+
+    database = tmp_path / "history-audit.db"
+    archive = HistoricalArchiveRepository(str(database))
+    payload = {"trade_id": "trade-1", "quantity": 10}
+    key = '{"trade_id":"trade-1"}'
+    archive.put_record("rs_trade", key, payload, content_hash(payload))
+    archive.put_link(
+        "rs_trade", key, "strategy_version", "strategy-a", 1, {},
+        "unresolved_source_version",
+    )
+    archive.put_link(
+        "rs_fill", "missing-fill", "unbound_record", None, None, {},
+        "archived_unbound",
+    )
+    archive.put_edge(
+        "rs_fill", "missing-fill", "rs_trade", key, "references_trade_id",
+    )
+    archive.put_edge(
+        "rs_fill", "missing-fill", "rs_trade", '{"trade_id":"missing-trade"}',
+        "references_trade_id",
+    )
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER v1_history_records_no_update")
+        connection.execute(
+            "UPDATE v1_history_records SET payload_json=? WHERE source_table='rs_trade'",
+            ('{"trade_id":"trade-1","quantity":99}',),
+        )
+        connection.commit()
+
+    report = audit_native_migration_database(str(database))
+    assert report["history_record_digest_mismatch_count"] == 1
+    assert report["orphan_history_link_count"] == 1
+    assert report["orphan_history_edge_count"] == 2
+    assert report["unresolved_history_link_count"] == 1
