@@ -7,6 +7,7 @@ import pytest
 from scripts.migrate_v1_to_v2 import (
     _backup_database,
     _resolved_distinct_paths,
+    _validate_backup_path,
     _validate_report_path,
 )
 
@@ -61,3 +62,14 @@ def test_report_path_cannot_overwrite_either_database(tmp_path):
         _validate_report_path(v1, v1, v2)
     with pytest.raises(ValueError, match="must not overwrite"):
         _validate_report_path(v2, v1, v2)
+
+def test_backup_path_cannot_overwrite_database_or_report(tmp_path):
+    v1 = tmp_path / "v1.db"
+    v2 = tmp_path / "v2.db"
+    report = tmp_path / "report.json"
+    backup = tmp_path / "v2.bak"
+
+    assert _validate_backup_path(backup, v1, v2, report) == backup.resolve()
+    for protected in (v1, v2, report):
+        with pytest.raises(ValueError, match="must differ"):
+            _validate_backup_path(protected, v1, v2, report)

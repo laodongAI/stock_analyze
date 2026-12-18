@@ -7,6 +7,7 @@ blocked until semantic and V1/V2 parity acceptance is completed.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
@@ -45,9 +46,23 @@ def _validate_report_path(output_path: str | Path, v1_path: str | Path, v2_path:
     return output
 
 
+
+def _validate_backup_path(backup_path: str | Path, v1_path: str | Path,
+                          v2_path: str | Path, report_path: str | Path) -> Path:
+    backup = Path(backup_path).expanduser().resolve()
+    protected = {
+        Path(v1_path).expanduser().resolve(),
+        Path(v2_path).expanduser().resolve(),
+        Path(report_path).expanduser().resolve(),
+    }
+    if backup in protected:
+        raise ValueError("backup path must differ from both databases and the report path")
+    return backup
+
+
 def _integrity_check(path: Path) -> list[str]:
     uri = path.as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True, timeout=30.0) as connection:
+    with closing(sqlite3.connect(uri, uri=True, timeout=30.0)) as connection:
         connection.execute("PRAGMA query_only=ON")
         return [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
 
@@ -64,9 +79,9 @@ def _backup_database(database_path: Path, backup_path: Path) -> dict[str, Any]:
 
     source_uri = database_path.as_uri() + "?mode=ro"
     try:
-        with sqlite3.connect(source_uri, uri=True, timeout=30.0) as source:
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=30.0)) as source:
             source.execute("PRAGMA query_only=ON")
-            with sqlite3.connect(str(backup_path), timeout=30.0) as destination:
+            with closing(sqlite3.connect(str(backup_path), timeout=30.0)) as destination:
                 source.backup(destination)
                 destination.commit()
         integrity = _integrity_check(backup_path)
@@ -167,11 +182,12 @@ def main(argv: list[str] | None = None) -> int:
             return_code = 0
         else:
             stamp = started.strftime("%Y%m%dT%H%M%SZ")
-            backup_path = (
-                Path(args.backup).expanduser().resolve()
+            requested_backup = (
+                Path(args.backup).expanduser()
                 if args.backup
                 else v2_path.with_name(f"{v2_path.name}.pre-v1-migration-{stamp}.bak")
             )
+            backup_path = _validate_backup_path(requested_backup, v1_path, v2_path, output)
             report["v2_backup"] = _backup_database(v2_path, backup_path)
 
             from backend.strategy_v2.application.v1_migration_runner import run_v1_migration_batch
