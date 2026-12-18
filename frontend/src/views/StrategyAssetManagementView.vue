@@ -61,6 +61,12 @@ const kinds: Array<{value:StrategyKind;label:string}> = [
  {value:"selection",label:"选债策略"},{value:"buy",label:"买入策略"},
  {value:"sell",label:"卖出策略"},{value:"risk",label:"风控策略"},
 ];
+const selectionRuleDefinitions=[
+ {key:"opening_15m_strength",label:"开盘15分钟强弱"},{key:"prior_2day_price_volume",label:"前两日K线与成交量"},
+ {key:"macd_acceleration",label:"15分钟MACD加速"},{key:"kdj_bottom_turn",label:"KDJ底部拐头"},
+ {key:"higher_high_higher_low",label:"高低点逐步抬高"},{key:"stock_bond_relative_strength",label:"正股转债联动"},
+ {key:"second_bottom_confirmation",label:"二次探底确认"},{key:"market_regime",label:"市场环境过滤"},
+];
 const visibleAssets = computed(()=>assets.value.filter(x=>!query.value || [x.name,x.asset_id,x.description].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
 const visibleElements = computed(()=>elements.value.filter(x=>!query.value || [x.name,x.element_id,x.description].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
 const visibleNodes = computed(()=>nodes.value.filter(x=>!query.value || [x.title,x.nodeId,x.description,...(x.tags||[])].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
@@ -360,6 +366,8 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
      <label>最高溢价率 %<el-input-number v-model="selectionConfig.max_premium" :min="0" :max="200"/></label>
     </div>
     <el-checkbox v-model="selectionConfig.require_stock_linkage">必须具备正股联动证据</el-checkbox>
+    <div><b>允许市场状态</b><el-checkbox-group v-model="selectionConfig.market_states"><el-checkbox value="bull">上涨</el-checkbox><el-checkbox value="range">震荡</el-checkbox><el-checkbox value="bear">下跌</el-checkbox></el-checkbox-group></div>
+    <div><b>启用评分规则</b><el-checkbox-group v-model="selectionConfig.enabled_rules"><el-checkbox v-for="rule in selectionRuleDefinitions" :key="rule.key" :value="rule.key">{{rule.label}}</el-checkbox></el-checkbox-group></div>
     <div class="policy-grid">
      <label>成交额权重<el-input-number v-model="selectionConfig.weights.amount" :min="0" :max="1" :step="0.05"/></label>
      <label>相对强弱权重<el-input-number v-model="selectionConfig.weights.relative_strength" :min="0" :max="1" :step="0.05"/></label>
@@ -369,7 +377,7 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
      <label>前两日量价权重<el-input-number v-model="selectionConfig.weights.prior_2day" :min="0" :max="1" :step="0.05"/></label>
      <label>结构权重<el-input-number v-model="selectionConfig.weights.structure" :min="0" :max="1" :step="0.05"/></label>
     </div>
-    <el-alert type="info" :closable="false" title="因子权重总和必须为100%。候选池、因子值、排除原因和最终10只名单由服务端生成并绑定行情快照。"/>
+    <el-alert type="info" :closable="false" title="因子权重总和必须为100%。候选池、因子值、排除原因和最终10只名单由服务端生成并绑定行情快照。规则开关与市场状态会进入不可变版本；未映射为可验证特征/AST的规则不能视为已具备执行等价性。"/>
    </section>
    <section v-else-if="kind==='buy'" class="policy-panel">
     <h3>买入策略参数</h3>
