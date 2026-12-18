@@ -103,18 +103,20 @@ class StrategyRuntime:
                               binding: Mapping[str, Any], version: Mapping[str, Any],
                               truth: bool | None) -> tuple[bool, str]:
         if context.bar_index is None:
-            return False, "bar_index_missing"
-        metadata = version.get("metadata", {})
-        policy = metadata.get("bar_signal_policy", {}) if isinstance(metadata, Mapping) else {}
-        policy = policy if isinstance(policy, Mapping) else {}
-        confirm_bars = policy.get("confirm_bars", 1)
-        cooldown_bars = policy.get("cooldown_bars", 0)
-        state = BarSignalState(
-            str(binding["asset_id"]), int(binding["version"]), context.symbol,
-            context.timeframe, kind,
-            scope_id=f"{context.execution_mode}:{context.account_id or 'unbound'}:{context.run_id}",
-        )
+            return (kind == "sell"), (
+                "bar_index_missing_exit_bypass" if kind == "sell" else "bar_index_missing"
+            )
         try:
+            metadata = version.get("metadata", {})
+            policy = metadata.get("bar_signal_policy", {}) if isinstance(metadata, Mapping) else {}
+            policy = policy if isinstance(policy, Mapping) else {}
+            confirm_bars = policy.get("confirm_bars", 1)
+            cooldown_bars = policy.get("cooldown_bars", 0)
+            state = BarSignalState(
+                str(binding["asset_id"]), int(binding["version"]), context.symbol,
+                context.timeframe, kind,
+                scope_id=f"{context.execution_mode}:{context.account_id or 'unbound'}:{context.run_id}",
+            )
             persisted, revision = self.bar_signal_states.load(state)
             current = persisted or state
             transition = advance_bar_signal_state(
@@ -125,9 +127,17 @@ class StrategyRuntime:
                 self.bar_signal_states.save(transition.state, expected_revision=revision)
             return transition.triggered, transition.reason
         except SignalStateConflict:
-            return False, "state_revision_conflict"
+            return (kind == "sell"), (
+                "state_revision_conflict_exit_bypass" if kind == "sell" else "state_revision_conflict"
+            )
         except (TypeError, ValueError, KeyError):
-            return False, "state_contract_invalid"
+            return (kind == "sell"), (
+                "state_contract_invalid_exit_bypass" if kind == "sell" else "state_contract_invalid"
+            )
+        except Exception:
+            return (kind == "sell"), (
+                "state_storage_unavailable_exit_bypass" if kind == "sell" else "state_storage_unavailable"
+            )
 
     def evaluate(self, context: DecisionContext) -> DecisionResult:
         def result(signal: SignalType, code: str, reason: str,
@@ -358,6 +368,7 @@ class StrategyRuntime:
                 if not confirmed:
                     state_signal = SignalType.BLOCKED if state_reason in {
                         "bar_index_missing", "state_revision_conflict", "state_contract_invalid",
+                        "state_storage_unavailable",
                     } else SignalType.HOLD
                     return result(state_signal, "BUY_BAR_" + state_reason.upper(),
                                   "买入信号尚未满足连续 Bar 确认或状态不可用",
@@ -528,7 +539,7 @@ class StrategyRuntime:
             )
             evidence["bar_signal_state"]["buy"] = buy_state_reason
             if context.bar_index is None or buy_state_reason in {
-                "state_revision_conflict", "state_contract_invalid",
+                "state_revision_conflict", "state_contract_invalid", "state_storage_unavailable",
             }:
                 return result(SignalType.BLOCKED, "BUY_BAR_STATE_UNAVAILABLE",
                               "买入连续 Bar 状态不可用，禁止新增仓位", bindings, evidence)

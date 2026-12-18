@@ -503,3 +503,22 @@ def test_buy_confirmation_does_not_advance_while_hard_risk_gate_is_blocked(tmp_p
     )
     accepted = runtime.evaluate(third)
     assert accepted.signal is SignalType.BUY
+
+
+def test_required_sell_exit_bypasses_unavailable_bar_state_storage(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+
+    class UnavailableStateRepository:
+        def load(self, state):
+            raise RuntimeError("state database unavailable")
+
+        def save(self, state, *, expected_revision):
+            raise RuntimeError("state database unavailable")
+
+    runtime = StrategyRuntime(
+        strategies, suites, bar_signal_states=UnavailableStateRepository(),
+    )
+    context = _context(snapshot, macd_hist=-0.2, position=10)
+    result = runtime.evaluate(context)
+    assert result.signal is SignalType.SELL
+    assert result.reason_code == "SELL_RULE_MATCH"
