@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pytest
+
+import backend.strategy_v2.application.same_input_replay as module
+
+
+def _inputs():
+    start = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+    return {
+        "market_snapshot": {"as_of": start.isoformat(), "prices": {"123001": 100.0}},
+        "strategy_parameters": {"selection_version": 2, "buy_version": 3},
+        "bars": [
+            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat()}
+            for i in range(2)
+        ],
+        "execution_parameters": {"fee_rate": 0.0005, "slippage_bps": 5},
+        "trade_inputs": {"starting_cash": 100000},
+        "event_inputs": {"events": []},
+        "review_settings": {"mfe_mae": True},
+        "binding": {"snapshot_id": "approved-suite-snapshot"},
+        "market_snapshot_id": "market-snapshot-1",
+    }
+
+
+def _runner_result(inputs):
+    fingerprint = module.build_replay_fingerprint(**{
+        key: inputs[key] for key in (
+            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+            "trade_inputs", "event_inputs", "review_settings",
+        )
+    })
+    return {
+        "input_fingerprint": fingerprint,
+        "bar_components": [
+            {"selection": {"suite_snapshot_id": "approved-suite-snapshot",
+                           "snapshot_id": "market-snapshot-1", "bar": i}}
+            for i in range(2)
+        ],
+        "order_events": [{
+            "order_key": "order-1", "event_sequence": 0, "side": "BUY",
+            "event": "created", "filled_quantity": 0, "remaining_quantity": 10,
+        }],
+        "fills": [{"event_key": "order-1", "quantity": 10, "price": 100, "fee": 0.5}],
+        "economic_ledger": {
+            "cash": 99000, "position_quantity": 10, "market_value": 1000,
+            "total_fees": 0.5, "net_asset_value": 99999.5, "total_pnl": -0.5,
+        },
+        "review": {"closed_trades": 0, "open_positions": 1},
+    }
+
+
+def test_same_input_replay_runs_both_engines_with_identical_frozen_input(monkeypatch):
+    captured = []
+
+    def parity(case):
+        captured.append(case)
+        return {"status": "parity", "accepted": True, "bar_count": len(case["bars"])}
+
+    monkeypatch.setattr(module, "run_full_replay_parity", parity)
+    seen = []
+
+    def runner(label):
+        def execute(inputs):
+            seen.append((label, module.sha256(inputs)))
+            return _runner_result(inputs)
+        return execute
+
+    inputs = _inputs()
+    result = module.SameInputReplayService(
+        v1_runner=runner("v1"), v2_runner=runner("v2"),
+    ).run(inputs)
+
+    assert result["status"] == "parity"
+    assert seen[0][1] == seen[1][1]
+    assert captured[0]["input_fingerprint"]["bar_sequence_hash"] == (
+        module.build_replay_fingerprint(**{
+            key: inputs[key] for key in (
+                "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+                "trade_inputs", "event_inputs", "review_settings",
+            )
+        })["bar_sequence_hash"]
+    )
+    assert all("components" in bar for bar in captured[0]["bars"])
+
+
+def test_same_input_replay_rejects_runner_fingerprint_mismatch(monkeypatch):
+    def runner(inputs):
+        result = _runner_result(inputs)
+        result["input_fingerprint"]["market_snapshot_hash"] = "0" * 64
+        return result
+
+    service = module.SameInputReplayService(v1_runner=runner, v2_runner=runner)
+    with pytest.raises(ValueError, match="V1 runner did not attest"):
+        service.run(_inputs())
+
+
+def test_same_input_replay_requires_a_component_case_for_every_bar():
+    def runner(inputs):
+        result = _runner_result(inputs)
+        result["bar_components"] = result["bar_components"][:1]
+        return result
+
+    service = module.SameInputReplayService(v1_runner=runner, v2_runner=runner)
+    with pytest.raises(ValueError, match="exactly one component case per input bar"):
+        service.run(_inputs())
+
+
+def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+        CREATE TABLE fusion_paper_order (
+            order_id TEXT PRIMARY KEY, strategy_id TEXT, strategy_version INTEGER,
+            code TEXT, side TEXT, signal_at TEXT, expires_at TEXT,
+            requested_quantity INTEGER, filled_quantity INTEGER, status TEXT, position_id TEXT
+        );
+        CREATE TABLE fusion_paper_order_event (
+            event_id TEXT, order_id TEXT, event_type TEXT, occurred_at TEXT, status TEXT,
+            requested_quantity INTEGER, filled_quantity INTEGER, remaining_quantity INTEGER,
+            reason TEXT, payload_json TEXT
+        );
+        CREATE TABLE fusion_paper_fill (
+            fill_id TEXT, order_id TEXT, bar_at TEXT, price REAL, quantity INTEGER,
+            fee REAL, slippage REAL
+        );
+        CREATE TABLE fusion_paper_no_fill (
+            no_fill_id TEXT, order_id TEXT, bar_at TEXT, reason TEXT
+        );
+        CREATE TABLE fusion_paper_position (
+            position_id TEXT, code TEXT, entry_at TEXT, entry_price REAL, quantity INTEGER,
+            entry_fee REAL, status TEXT, exit_at TEXT, exit_price REAL, exit_fee REAL,
+            realized_pnl REAL, exit_quantity INTEGER
+        );
+    """)
+    start = "2026-12-15T09:30:00+08:00"
+    conn.execute(
+        "INSERT INTO fusion_paper_order VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("o1", "strategy-a", 1, "123001", "BUY", start, "2026-12-15T10:00:00+08:00",
+         100, 100, "filled", "p1"),
+    )
+    conn.executemany(
+        "INSERT INTO fusion_paper_order_event VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            ("e1", "o1", "created", start, "pending", 100, 0, 100, "", "{}"),
+            ("e2", "o1", "partial", "2026-12-15T09:35:00+08:00", "partial", 100, 40, 60, "", "{}"),
+            ("e3", "o1", "filled", "2026-12-15T09:40:00+08:00", "filled", 100, 100, 0, "", "{}"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO fusion_paper_fill VALUES (?,?,?,?,?,?,?)",
+        [
+            ("f1", "o1", "2026-12-15T09:35:00+08:00", 100, 40, 2, 0.1),
+            ("f2", "o1", "2026-12-15T09:40:00+08:00", 101, 60, 3, 0.1),
+        ],
+    )
+    conn.execute(
+        "INSERT INTO fusion_paper_position VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("p1", "123001", start, 100.6, 100, 5, "open", None, None, 0, 0, 0),
+    )
+    start_dt = datetime.fromisoformat(start)
+    collector = module.FusionPaperReplayEvidenceCollector(lambda: conn)
+    result = collector.collect(
+        start=start_dt, end=datetime.fromisoformat("2026-12-15T11:00:00+08:00"),
+        strategy_id="strategy-a", strategy_version=1,
+    )
+
+    assert result["coverage"]["order_count"] == 1
+    assert result["coverage"]["event_count"] == 3
+    assert result["coverage"]["fill_count"] == 2
+    assert result["coverage"]["all_order_fill_totals_match"] is True
+    assert [item["quantity"] for item in result["fills"]] == [40, 60]
+    assert [item["event_sequence"] for item in result["order_events"]] == [0, 1, 2]
