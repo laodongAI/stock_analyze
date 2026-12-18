@@ -11,7 +11,7 @@ from application.ports.daily_bars import DailyBarRepository
 
 
 class IndexDailyHistoryService:
-    """Keep the established EastMoney-only index sync and local cursor semantics."""
+    """Synchronize index daily bars with ordered provider failover and cursor paging."""
 
     def __init__(
         self,
