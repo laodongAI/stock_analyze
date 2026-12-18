@@ -67,12 +67,15 @@ def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptan
     source, target = tmp_path / "v1.db", tmp_path / "v2.db"
     with sqlite3.connect(source) as db:
         db.executescript("""
+            CREATE TABLE rs_account(
+                account_id TEXT,name TEXT,cash REAL,frozen_cash REAL,created_at TEXT
+            );
             CREATE TABLE rs_order(
                 order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,code TEXT,side TEXT,
                 quantity INTEGER,status TEXT,signal_at TEXT,strategy_id TEXT,version INTEGER
             );
             CREATE TABLE rs_fill(fill_id TEXT,order_id TEXT,bar_at TEXT,quantity INTEGER,price REAL,fee REAL);
-            CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL);
+            CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL,as_of TEXT);
             CREATE TABLE rs_trade(trade_id TEXT,code TEXT,entry_at TEXT,exit_at TEXT,quantity INTEGER,pnl REAL);
         """)
     _make_v2(target)
