@@ -202,11 +202,41 @@ class V1SQLiteFrozenReplayContextBuilder:
             if key in raw_by_stamp:
                 raise ValueError("frozen bond_bars contain duplicate timestamps")
             raw_by_stamp[key] = row
+        candidate_map = snapshot.get("candidate_universe_by_timestamp")
+        if not isinstance(candidate_map, Mapping):
+            raise ValueError("frozen market_snapshot requires candidate_universe_by_timestamp for V2 selection")
+        market_snapshot_id = str(replay_input.get("market_snapshot_id") or "").strip()
+        if not market_snapshot_id:
+            raise ValueError("same-input replay requires a market_snapshot_id for candidate-universe binding")
+        from dataclasses import replace
+        enriched_contexts = []
         for context in contexts:
             key = context.bar_timestamp.astimezone(timezone.utc).isoformat()
             raw = raw_by_stamp.get(key)
             if raw is None:
                 raise ValueError("V2 context Bar is absent from the frozen bond OHLCV snapshot")
+            candidates = candidate_map.get(context.bar_timestamp.isoformat())
+            if candidates is None:
+                candidates = candidate_map.get(key)
+            if not isinstance(candidates, list) or len(candidates) < 10:
+                raise ValueError("each V2 Bar requires at least 10 frozen selection candidates")
+            seen_symbols: set[str] = set()
+            for candidate in candidates:
+                if not isinstance(candidate, Mapping):
+                    raise ValueError("candidate-universe rows must be objects")
+                symbol = str(candidate.get("symbol") or "").strip()
+                if not symbol or symbol in seen_symbols:
+                    raise ValueError("candidate-universe symbols must be non-empty and unique")
+                seen_symbols.add(symbol)
+                if not isinstance(candidate.get("factor_values"), Mapping):
+                    raise ValueError(f"candidate {symbol} is missing factor_values")
+            context = replace(
+                context,
+                market_snapshot_id=market_snapshot_id,
+                candidate_universe=tuple(dict(item) for item in candidates),
+                candidate_universe_snapshot_id=market_snapshot_id,
+            )
+            enriched_contexts.append(context)
             market_bar = context.features.get("__market_bar__")
             if not isinstance(market_bar, Mapping):
                 raise ValueError("V2 context is missing its source OHLCV market-bar evidence")
@@ -223,6 +253,7 @@ class V1SQLiteFrozenReplayContextBuilder:
             expected_revision = snapshot.get("bond_source_revision")
             if expected_revision and market_bar.get("source_revision") != expected_revision:
                 raise ValueError("V2 bond source revision differs from frozen market_snapshot")
+        contexts = tuple(enriched_contexts)
         expected_assets = snapshot.get("asset_source_revisions")
         if not isinstance(expected_assets, Mapping) or not all(
             isinstance(expected_assets.get(asset), str) and expected_assets[asset].strip()
