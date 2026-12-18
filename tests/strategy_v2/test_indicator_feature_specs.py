@@ -36,6 +36,8 @@ def test_units_and_volume_provenance_are_explicit():
     assert "decimal ratio, not percent points" in specs["change_pct"].window_semantics
     assert specs["volume_ratio"].unit == "ratio"
     assert specs["volume_ratio"].missing_policy == "unknown_if_untrusted"
+    assert "unit=手" in specs["volume_sma"].required_metadata
+    assert "mode=per_bar" in specs["volume_sma"].required_metadata
     assert "unit=手" in specs["volume_ratio"].required_metadata
 
 

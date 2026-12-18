@@ -104,7 +104,7 @@ def build_indicator_feature_specs(
       FeatureSpec("volume_sma","1.0.0",assets,("volume",),tf,
         "SMA(volume, period, min_periods=1)",(("period",volume_period),),"volume",volume_period,
         "Trailing N bars including current bar; output gated by trusted volume provenance (source allowlist: eastmoney_push2his, akshare_eastmoney_cov_min, sina_kline; unit=手; mode=per_bar; period must match request timeframe).","unknown_if_untrusted",
-        required_metadata=("source","unit","mode","period")),
+        required_metadata=("source","unit=手","mode=per_bar","period")),
       FeatureSpec("volume_ratio","1.0.0",assets,("volume",),tf,
         "volume / SMA(volume, period, min_periods=1)",(("period",volume_period),),"ratio",volume_period,
         "Current volume divided by trailing mean including current bar; source must be eastmoney_push2his, akshare_eastmoney_cov_min or sina_kline; unit=手; mode=per_bar; period must match request timeframe.",
