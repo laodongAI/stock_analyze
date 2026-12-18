@@ -189,9 +189,10 @@ class V1BondFeatureProvider:
             premium = self._tick_number(tick["premium"], "premium")
             stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
             stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
-            best_bid = self._tick_number(tick["best_bid"], "best_bid", positive=True)
-            best_ask = self._tick_number(tick["best_ask"], "best_ask", positive=True)
-            if best_bid is not None and best_ask is not None and best_ask >= best_bid:
+            best_bid = self._tick_number(tick["best_bid"], "best_bid")
+            best_ask = self._tick_number(tick["best_ask"], "best_ask")
+            if (best_bid is not None and best_ask is not None
+                    and best_bid > 0 and best_ask > 0 and best_ask >= best_bid):
                 midpoint = (best_ask + best_bid) / 2.0
                 features["bid_ask_spread_bps"] = (best_ask - best_bid) / midpoint * 10000.0
                 feature_validity["bid_ask_spread_bps"] = True

@@ -199,8 +199,14 @@ FeatureSpec 已声明输入资产范围、输入字段、请求周期、公式�
 
 ## 9. 本轮状态与未完成事项
 
-本轮完成：对当前 FeatureSpec、V1BondFeatureProvider、Provider capability、表达式类型检查、账户账本结构做源码静态核对；建立上述字段证据矩阵和实施规格。
+本轮完成：
 
-本轮未完成：未新增 FeatureSpec/节点/账户快照代码；未读取用户本机数据库；未运行 pytest、前端构建、Actions、Runner 或 Windows 回归；未验证线上 Provider 历史覆盖。
+- 新增 `days_to_maturity_calendar`，从 as_of 之前的历史债券档案到期日计算交易所本地自然日差；保留负数以表达已过期，不替换原有 `remaining_years`。
+- 新增 `bid_ask_spread_bps`，从同一历史 Tick 的 best_bid/best_ask 计算中间价基点价差；缺失、非正、交叉盘口返回 UNKNOWN，并单独记录新鲜度。
+- 将两项数值 FeatureSpec 纳入统一 FeatureSpec 清单、节点版本契约 manifest/fingerprint 和静态特征类型目录；两项 Golden Vector 均保持 pending。
+- 增加 Provider 和 FeatureSpec 测试代码，覆盖正常值、缺失/交叉盘口、报价过期和单位。
+- 未新增可执行节点，也未把这两个字段加入现有策略默认规则；需要后续基于节点目录和真实历史样例再开放。
 
-下一步：先实现 P0 中有现成历史字段支撑的剩余期限日数、赎回事件倒计时和 bid/ask 价差，前提是先核对字段单位/日期语义及 Provider 快照质量；随后再处理双低值，避免在 premium 单位未核实前固化公式。
+本轮仍未完成：未读取用户本机数据库；未运行 pytest、前端构建、Actions、Runner 或 Windows 回归；未验证线上 Provider 历史覆盖、bid/ask 历史字段非空率或数据源单位。代码已提交不代表测试通过。
+
+下一步：先在可用的只读历史数据上核实 bid/ask 覆盖率和到期日档案修订，再建立赎回事件倒计时（必须接入交易日历并区分自然日/交易日）；之后核实 premium_rate 单位再实现双低。
