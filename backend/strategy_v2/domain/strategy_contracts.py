@@ -87,7 +87,12 @@ def validate_native_contract(strategy_type: str, contract: Mapping[str, Any]) ->
         if not isinstance(filters, Mapping):
             raise StrategyContractError("选债 filters 必须是对象")
         for key, value in filters.items():
-            if value is not None:
+            if value is None:
+                continue
+            if key == "require_stock_linkage":
+                if not isinstance(value, bool):
+                    raise StrategyContractError("filters.require_stock_linkage 必须是布尔值")
+            else:
                 _finite_number(value, f"filters.{key}", minimum=0.0)
         evidence = contract.get("required_evidence")
         if not isinstance(evidence, list) or not {

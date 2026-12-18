@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
+
 
 class StrategyExpressionValidationError(ValueError):
     def __init__(self, validation: dict[str, Any]) -> None:
@@ -167,6 +169,18 @@ class StrategyCatalogService:
         if not isinstance(reason, str) or len(reason) > 240: raise ValueError("reason 必须是240字符以内的说明")
         return {"ok": True, "element": self._repository.set_element_status(element_id, status, reason)}
 
+    @staticmethod
+    def _validate_native_contract(strategy_type: str, metadata: Mapping[str, Any], expected_version: int) -> None:
+        contract = metadata.get("native_contract")
+        if contract is None:
+            return
+        if not isinstance(contract, Mapping):
+            raise ValueError("metadata.native_contract 必须是对象")
+        source = contract.get("source")
+        if not isinstance(source, Mapping) or source.get("version") != expected_version:
+            raise ValueError(f"native_contract.source.version 必须等于即将发布的版本 v{expected_version}")
+        validate_native_contract(strategy_type, contract)
+
     def create_asset(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         expression = payload.get("expression")
         if not isinstance(expression, Mapping):
@@ -178,6 +192,8 @@ class StrategyCatalogService:
         if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
         if not isinstance(payload.get("name"), str) or not isinstance(payload.get("strategy_type"), str): raise ValueError("name 和 strategy_type 必须是字符串")
         meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": element_refs}
+        self._validate_native_contract(payload["strategy_type"], meta, 1)
+        meta["validation"] = validation
         version = self._repository.create_asset(name=payload["name"], strategy_type=payload["strategy_type"], description=str(payload.get("description", "")), expression=expanded, validation=validation, metadata=meta)
         return {"ok": True, "asset": self._repository.get_asset(version["asset_id"]), "version": version}
 
@@ -191,6 +207,10 @@ class StrategyCatalogService:
         metadata = payload.get("metadata") or {}
         if not isinstance(metadata, Mapping): raise ValueError("metadata 必须是对象")
         meta = {**dict(metadata), "source_expression": dict(expression), "element_dependencies": element_refs}
+        asset = self._repository.get_asset(asset_id)
+        next_version = int(asset.get("latest_version") or 0) + 1
+        self._validate_native_contract(str(asset["strategy_type"]), meta, next_version)
+        meta["validation"] = validation
         return {"ok": True, "version": self._repository.create_version(asset_id, expression=expanded, validation=validation, metadata=meta)}
 
     def list_assets(self, *, strategy_type: str | None, limit: int, offset: int) -> dict[str, Any]:

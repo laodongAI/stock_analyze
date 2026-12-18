@@ -127,6 +127,18 @@ def rank_candidates(
             reasons.append("history_days_missing_or_invalid")
         elif filters.get("min_hist_days") is not None and history_days < float(filters["min_hist_days"]):
             reasons.append("history_below_minimum")
+        price, premium = _finite(row.get("price")), _finite(row.get("premium_pct"))
+        if filters.get("min_price") is not None:
+            if price is None: reasons.append("price_missing_or_invalid")
+            elif price < float(filters["min_price"]): reasons.append("price_below_minimum")
+        if filters.get("max_price") is not None:
+            if price is None and "price_missing_or_invalid" not in reasons: reasons.append("price_missing_or_invalid")
+            elif price is not None and price > float(filters["max_price"]): reasons.append("price_above_maximum")
+        if filters.get("max_premium") is not None:
+            if premium is None: reasons.append("premium_missing_or_invalid")
+            elif premium > float(filters["max_premium"]): reasons.append("premium_above_maximum")
+        if filters.get("require_stock_linkage") is True and not str(row.get("stock_code") or "").strip():
+            reasons.append("stock_linkage_missing")
         if reasons:
             excluded.append({"symbol": symbol, "reasons": reasons})
             continue

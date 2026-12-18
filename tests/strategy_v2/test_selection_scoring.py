@@ -98,3 +98,43 @@ def test_legacy_selection_contract_retains_exact_target_semantics():
 def test_percentile_rank_matches_average_ties_and_missing_zero():
     assert _percentile_ranks({"a": 10.0, "b": 10.0, "c": 20.0, "missing": None}) == {
         "a": 0.5, "b": 0.5, "c": 1.0, "missing": 0.0}
+
+
+
+def test_selection_scoring_applies_configured_price_premium_and_stock_linkage_filters():
+    contract = {
+        "target_count": 1,
+        "min_count": 1,
+        "max_count": 1,
+        "filters": {
+            "min_amount": 10_000_000,
+            "min_hist_days": 3,
+            "min_price": 90,
+            "max_price": 150,
+            "max_premium": 30,
+            "require_stock_linkage": True,
+        },
+        "score_factors": [{"factor": "momentum", "weight": 1.0}],
+    }
+    base = {
+        "symbol": "123001", "amount": 30_000_000, "history_days": 10,
+        "price": 120, "premium_pct": 20, "stock_code": "600000",
+        "factor_values": {"momentum": 0.8},
+    }
+    accepted = rank_candidates(contract, [base], snapshot_id="filters-ok")
+    assert accepted.selected[0]["symbol"] == "123001"
+
+    too_expensive = {**base, "price": 160}
+    result = rank_candidates(contract, [too_expensive], snapshot_id="price-high")
+    assert result.selected == ()
+    assert "price_above_maximum" in result.excluded[0]["reasons"]
+
+    too_premium = {**base, "premium_pct": 35}
+    result = rank_candidates(contract, [too_premium], snapshot_id="premium-high")
+    assert result.selected == ()
+    assert "premium_above_maximum" in result.excluded[0]["reasons"]
+
+    no_stock = {**base, "stock_code": ""}
+    result = rank_candidates(contract, [no_stock], snapshot_id="stock-link-missing")
+    assert result.selected == ()
+    assert "stock_linkage_missing" in result.excluded[0]["reasons"]

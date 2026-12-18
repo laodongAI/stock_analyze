@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, validateStrategyExpression, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord, StrategyFeatureSummary } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord } from "@/modules/strategy-v2/api";
 
 type Layer = "elements" | "strategies" | "suites";
 const layer = ref<Layer>("elements");
@@ -21,9 +21,7 @@ const elementExpression = ref<StrategyExpression | null>(null);
 const selectedElement = ref<StrategyElementSummary | null>(null);
 const elementVersions = ref<StrategyElementVersionRecord[]>([]);
 const elementEditingVersion = ref<number | null>(null);
-// 特征目录列表：使用 api 层的精确类型（valueType 为值类型联合），
-// 以便直接传给 ExpressionBuilder 的 features 属性而不产生类型冲突。
-const features = ref<StrategyFeatureSummary[]>([]);
+const features = ref<Array<{key:string;valueType:string}>>([]);
 const assets = ref<StrategyAssetSummary[]>([]);
 const suites = ref<StrategySuiteRecord[]>([]);
 const selectedNode = ref<StrategyNodeSummary | null>(null);
@@ -38,6 +36,16 @@ const assetDescription = ref("");
 const expression = ref<StrategyExpression | null>(null);
 const editingVersion = ref<number | null>(null);
 const saving = ref(false);
+const strategySourceId = ref("");
+const selectionConfig = reactive({
+ target_count:10,min_amount:20000000,min_hist_days:3,min_price:90,max_price:150,max_premium:30,
+ require_stock_linkage:true,market_states:["bull","range"] as string[],
+ enabled_rules:["opening_15m_strength","prior_2day_price_volume","macd_acceleration","kdj_bottom_turn","higher_high_higher_low","stock_bond_relative_strength","second_bottom_confirmation"] as string[],
+ weights:{amount:0.2,relative_strength:0.2,support:0.15,momentum:0.15,volume:0.1,prior_2day:0.1,structure:0.1},
+});
+const buyConfig = reactive({entry_style:"kdj_node",entry_phases:["PRE","AT","POST"] as string[],j_bottom:25,vol_ratio_min:1.25,require_above_ma20:true,require_stock_strong:true});
+const sellConfig = reactive({j_top:80,max_hold_bars:24,green_mode:"state",exit_on_index_green:"all",require_break_prev_low:true});
+const riskPolicy = reactive({max_trade_loss_pct:2,stop_loss_pct:1.5,max_single_position_pct:15,max_total_position_pct:60,max_portfolio_drawdown_pct:8,max_participation_pct:5,order_valid_minutes:3,lot_size:10});
 const suiteName = ref("");
 const suiteId = ref("");
 const migrationBusy = ref(false);
@@ -104,8 +112,42 @@ async function changeElementStatus(element:StrategyElementSummary,status:"active
   ElMessage.success("基础元素状态已更新");await load();
  }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"基础元素状态更新失败");}
 }
+function resetStrategyConfig():void{
+ Object.assign(selectionConfig,{target_count:10,min_amount:20000000,min_hist_days:3,min_price:90,max_price:150,max_premium:30,require_stock_linkage:true,market_states:["bull","range"],enabled_rules:["opening_15m_strength","prior_2day_price_volume","macd_acceleration","kdj_bottom_turn","higher_high_higher_low","stock_bond_relative_strength","second_bottom_confirmation"],weights:{amount:0.2,relative_strength:0.2,support:0.15,momentum:0.15,volume:0.1,prior_2day:0.1,structure:0.1}});
+ Object.assign(buyConfig,{entry_style:"kdj_node",entry_phases:["PRE","AT","POST"],j_bottom:25,vol_ratio_min:1.25,require_above_ma20:true,require_stock_strong:true});
+ Object.assign(sellConfig,{j_top:80,max_hold_bars:24,green_mode:"state",exit_on_index_green:"all",require_break_prev_low:true});
+ Object.assign(riskPolicy,{max_trade_loss_pct:2,stop_loss_pct:1.5,max_single_position_pct:15,max_total_position_pct:60,max_portfolio_drawdown_pct:8,max_participation_pct:5,order_valid_minutes:3,lot_size:10});
+}
+function restoreStrategyConfig(metadata:Record<string,unknown>):void{
+ resetStrategyConfig();
+ const selection=metadata.selection_config as Record<string,unknown>|undefined;
+ if(selection){Object.assign(selectionConfig,selection);if(selection.weights)selectionConfig.weights={...selectionConfig.weights,...selection.weights as Record<string,number>};}
+ const buy=metadata.buy_config as Record<string,unknown>|undefined;if(buy)Object.assign(buyConfig,buy);
+ const sell=metadata.sell_config as Record<string,unknown>|undefined;if(sell)Object.assign(sellConfig,sell);
+ const risk=metadata.risk_policy as Record<string,unknown>|undefined;if(risk)Object.assign(riskPolicy,risk);
+}
+function buildNativeContract(version:number,validation:Awaited<ReturnType<typeof validateStrategyExpression>>):Record<string,unknown>{
+ const common={schema_version:1,source:{system:"strategy_asset_management",strategy_id:strategySourceId.value,version},rule_mappings:[],parity:{exact:0,different:validation.node_dependencies.length+validation.feature_dependencies.length,unsupported:0,status:"not_proven"},required_features:[...validation.feature_dependencies],required_timeframes:[...validation.required_timeframes]};
+ if(kind.value==="selection")return {...common,contract_type:"selection_scoring",target_count:10,min_count:10,max_count:10,legacy_pool_size:300,
+  filters:{min_amount:selectionConfig.min_amount,min_hist_days:selectionConfig.min_hist_days,min_price:selectionConfig.min_price,max_price:selectionConfig.max_price,max_premium:selectionConfig.max_premium,require_stock_linkage:selectionConfig.require_stock_linkage},
+  score_factors:Object.entries(selectionConfig.weights).map(([factor,weight])=>({factor,weight})),
+  hard_filters:{enabled:true,min_avg_amount_5d:selectionConfig.min_amount,min_price_premium_pair_price:selectionConfig.max_price,min_price_premium_pair_pct:selectionConfig.max_premium,watch_price_floor:selectionConfig.min_price,watch_premium_pct:selectionConfig.max_premium},
+  ranking:{method:"weighted_percentile",order:"score_desc",tie_breakers:["amount_desc","symbol_asc"]},
+  required_evidence:["candidate_universe","factor_values","factor_scores","exclusion_reasons","selected_top_10","market_snapshot_id"]};
+ if(kind.value==="buy")return {...common,contract_type:"entry_state_machine",timeframes:["5m","15m"],phases:[...buyConfig.entry_phases],parameters:{entry_style:buyConfig.entry_style,j_bottom:buyConfig.j_bottom,vol_ratio_min:buyConfig.vol_ratio_min,require_above_ma20:buyConfig.require_above_ma20,require_stock_strong:buyConfig.require_stock_strong},tranches:[[1,"single_entry"]],states:["WAIT_WINDOW","CONFIRM","BLOCKED"],signal_bar_policy:"completed_bar_only",fill_policy:"next_executable_bar_only"};
+ if(kind.value==="sell")return {...common,contract_type:"exit_state_machine",timeframes:["5m","15m","30m"],parameters:{j_top:sellConfig.j_top,max_hold_bars:sellConfig.max_hold_bars,green_mode:sellConfig.green_mode,exit_on_index_green:sellConfig.exit_on_index_green,require_break_prev_low:sellConfig.require_break_prev_low},priority:["risk_reduction","legacy_exit_conditions"],states:["HOLD","EXIT","BLOCKED"]};
+ return {...common,contract_type:"risk_policy",limits:{max_trade_loss_pct:riskPolicy.max_trade_loss_pct,max_single_position_pct:riskPolicy.max_single_position_pct,max_total_exposure_pct:riskPolicy.max_total_position_pct,max_participation:riskPolicy.max_participation_pct/100,order_valid_minutes:riskPolicy.order_valid_minutes,lot_size:riskPolicy.lot_size},required_state_fields:["estimated_loss_pct","single_bond_position_pct","total_position_pct","participation_rate"],missing_data_policy:"block_new_entry_allow_risk_reduction"};
+}
+function strategyMetadata(validation:Awaited<ReturnType<typeof validateStrategyExpression>>,version:number):Record<string,unknown>{
+ const metadata:Record<string,unknown>={editor:"strategy-asset-management",validation,native_contract:buildNativeContract(version,validation)};
+ if(kind.value==="selection")metadata.selection_config={...selectionConfig,weights:{...selectionConfig.weights},enabled_rules:[...selectionConfig.enabled_rules],market_states:[...selectionConfig.market_states]};
+ if(kind.value==="buy")metadata.buy_config={...buyConfig,entry_phases:[...buyConfig.entry_phases]};
+ if(kind.value==="sell")metadata.sell_config={...sellConfig};
+ if(kind.value==="risk")metadata.risk_policy={...riskPolicy};
+ return metadata;
+}
 function openCreateStrategy():void{
- editorMode.value="create";selectedAsset.value=null;assetVersions.value=[];assetName.value="";assetDescription.value="";expression.value=null;editingVersion.value=null;editorVisible.value=true;
+ editorMode.value="create";selectedAsset.value=null;assetVersions.value=[];assetName.value="";assetDescription.value="";expression.value=null;editingVersion.value=null;strategySourceId.value=crypto.randomUUID();resetStrategyConfig();editorVisible.value=true;
 }
 async function openNewVersion(asset:StrategyAssetSummary):Promise<void>{
  try{
@@ -113,18 +155,33 @@ async function openNewVersion(asset:StrategyAssetSummary):Promise<void>{
   assetVersions.value=await fetchStrategyVersions(asset.asset_id);
   const latest=assetVersions.value.find(v=>v.version===asset.latest_version)??assetVersions.value[0];
   if(!latest) throw new Error("策略版本不存在");
-  editorMode.value="version";editingVersion.value=latest.version;expression.value=(latest.metadata?.source_expression as StrategyExpression | undefined) ?? latest.expression;editorVisible.value=true;
+  editorMode.value="version";editingVersion.value=latest.version;expression.value=(latest.metadata?.source_expression as StrategyExpression | undefined) ?? latest.expression;
+  const contract=latest.metadata?.native_contract as {source?:{strategy_id?:string}}|undefined;
+  strategySourceId.value=contract?.source?.strategy_id || asset.asset_id;restoreStrategyConfig(latest.metadata||{});editorVisible.value=true;
  }catch(e){ElMessage.error(e instanceof Error?e.message:"策略版本加载失败");}
 }
 async function saveStrategy():Promise<void>{
  if(!assetName.value.trim()||!expression.value){ElMessage.warning("请填写策略名称并构建有效表达式");return;}
+ if(kind.value==="selection" && Math.abs(Object.values(selectionConfig.weights).reduce((a,b)=>a+b,0)-1)>0.0001){ElMessage.warning("选债因子权重合计必须等于100%");return;}
+ if(kind.value==="buy" && !buyConfig.entry_phases.length){ElMessage.warning("买入策略至少选择一个入场相位");return;}
+ if(kind.value==="risk" && (riskPolicy.stop_loss_pct>riskPolicy.max_trade_loss_pct || riskPolicy.max_trade_loss_pct>2)){ElMessage.warning("止损比例不得高于单笔风险，单笔最大亏损不得超过2%");return;}
  saving.value=true;
  try{
+  const validation=await validateStrategyExpression(expression.value);
+  if(!validation.valid){ElMessage.error(validation.issues.map(x=>x.message).join("；")||"策略表达式静态校验未通过");return;}
+  if(kind.value==="risk"){
+   const required=["is_suspended","is_redeem_risk","bond_amount","remaining_years"];
+   const missing=required.filter(key=>!validation.feature_dependencies.includes(key));
+   if(missing.length){ElMessage.warning("风控表达式必须显式引用硬风控特征："+missing.join("、"));return;}
+  }
+  if(kind.value==="selection" && selectionConfig.target_count!==10){ElMessage.warning("选债策略必须固定选择10只");return;}
+  const nextVersion=editorMode.value==="create"?1:(editingVersion.value||0)+1;
+  const metadata=strategyMetadata(validation,nextVersion);
   if(editorMode.value==="create"){
-   const created=await createStrategyAsset({name:assetName.value.trim(),description:assetDescription.value,strategy_type:kind.value,expression:expression.value});
+   const created=await createStrategyAsset({name:assetName.value.trim(),description:assetDescription.value,strategy_type:kind.value,expression:expression.value,metadata});
    selectedAsset.value=created.asset;ElMessage.success("策略及首个不可变版本已创建");
   }else if(selectedAsset.value){
-   await createStrategyVersion(selectedAsset.value.asset_id,{expression:expression.value,metadata:{change_reason:"通过策略管理器创建的新版本",editor_parent_version:editingVersion.value}});
+   await createStrategyVersion(selectedAsset.value.asset_id,{expression:expression.value,metadata:{...metadata,change_reason:"通过策略管理器创建的新版本",editor_parent_version:editingVersion.value}});
    ElMessage.success("新策略版本已创建，历史版本保留");
   }
   editorVisible.value=false;await load();
@@ -293,6 +350,61 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
   <el-dialog v-model="editorVisible" :title="editorMode==='create'?'独立策略构建':'基于历史版本构建新策略版本'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
    <el-form label-position="top"><div class="meta-grid"><el-form-item label="策略名称"><el-input v-model="assetName" maxlength="80" :disabled="editorMode==='version'"/></el-form-item><el-form-item label="策略类别"><el-select v-model="kind" :disabled="editorMode==='version'"><el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value"/></el-select></el-form-item></div><el-form-item label="策略说明"><el-input v-model="assetDescription" type="textarea" :rows="2"/></el-form-item></el-form>
    <el-alert v-if="editorMode==='version'" type="warning" :closable="false" :title="'正在以 v'+editingVersion+' 为基准追加版本；原版本不会被修改。请确认表达式内容后保存。'"/>
+   <section v-if="kind==='selection'" class="policy-panel">
+    <h3>选债策略配置（固定选出10只）</h3>
+    <div class="policy-grid">
+     <label>最低日成交额<el-input-number v-model="selectionConfig.min_amount" :min="0" :step="1000000"/></label>
+     <label>最低历史天数<el-input-number v-model="selectionConfig.min_hist_days" :min="1" :max="250"/></label>
+     <label>最低价格<el-input-number v-model="selectionConfig.min_price" :min="1" :max="300"/></label>
+     <label>最高价格<el-input-number v-model="selectionConfig.max_price" :min="1" :max="500"/></label>
+     <label>最高溢价率 %<el-input-number v-model="selectionConfig.max_premium" :min="0" :max="200"/></label>
+    </div>
+    <el-checkbox v-model="selectionConfig.require_stock_linkage">必须具备正股联动证据</el-checkbox>
+    <div class="policy-grid">
+     <label>成交额权重<el-input-number v-model="selectionConfig.weights.amount" :min="0" :max="1" :step="0.05"/></label>
+     <label>相对强弱权重<el-input-number v-model="selectionConfig.weights.relative_strength" :min="0" :max="1" :step="0.05"/></label>
+     <label>支撑权重<el-input-number v-model="selectionConfig.weights.support" :min="0" :max="1" :step="0.05"/></label>
+     <label>动量权重<el-input-number v-model="selectionConfig.weights.momentum" :min="0" :max="1" :step="0.05"/></label>
+     <label>量能权重<el-input-number v-model="selectionConfig.weights.volume" :min="0" :max="1" :step="0.05"/></label>
+     <label>前两日量价权重<el-input-number v-model="selectionConfig.weights.prior_2day" :min="0" :max="1" :step="0.05"/></label>
+     <label>结构权重<el-input-number v-model="selectionConfig.weights.structure" :min="0" :max="1" :step="0.05"/></label>
+    </div>
+    <el-alert type="info" :closable="false" title="因子权重总和必须为100%。候选池、因子值、排除原因和最终10只名单由服务端生成并绑定行情快照。"/>
+   </section>
+   <section v-else-if="kind==='buy'" class="policy-panel">
+    <h3>买入策略参数</h3>
+    <div class="policy-grid">
+     <label>入场风格<el-select v-model="buyConfig.entry_style"><el-option label="KDJ节点" value="kdj_node"/><el-option label="超跌反弹" value="oversold_rebound"/></el-select></label>
+     <label>J值底部阈值<el-input-number v-model="buyConfig.j_bottom" :min="0" :max="50"/></label>
+     <label>量比下限<el-input-number v-model="buyConfig.vol_ratio_min" :min="0.1" :max="10" :step="0.05"/></label>
+    </div>
+    <el-checkbox-group v-model="buyConfig.entry_phases"><el-checkbox value="PRE">窗口前</el-checkbox><el-checkbox value="AT">窗口内</el-checkbox><el-checkbox value="POST">窗口后</el-checkbox></el-checkbox-group>
+    <el-checkbox v-model="buyConfig.require_above_ma20">要求站上MA20</el-checkbox><el-checkbox v-model="buyConfig.require_stock_strong">要求正股走强</el-checkbox>
+    <el-alert type="info" :closable="false" title="信号只读取已完成5m/15m Bar，成交必须落在下一可执行Bar。"/>
+   </section>
+   <section v-else-if="kind==='sell'" class="policy-panel">
+    <h3>卖出策略参数</h3>
+    <div class="policy-grid">
+     <label>J值顶部阈值<el-input-number v-model="sellConfig.j_top" :min="50" :max="100"/></label>
+     <label>最大持有Bar数<el-input-number v-model="sellConfig.max_hold_bars" :min="1" :max="500"/></label>
+     <label>指数转弱处理<el-select v-model="sellConfig.exit_on_index_green"><el-option label="全部退出" value="all"/><el-option label="分级减仓" value="partial"/></el-select></label>
+    </div>
+    <el-checkbox v-model="sellConfig.require_break_prev_low">跌破前一根5m低点时退出</el-checkbox>
+   </section>
+   <section v-else class="policy-panel">
+    <h3>风控硬约束</h3>
+    <div class="policy-grid">
+     <label>单笔最大亏损 %<el-input-number v-model="riskPolicy.max_trade_loss_pct" :min="0.1" :max="2" :step="0.1"/></label>
+     <label>止损触发比例 %<el-input-number v-model="riskPolicy.stop_loss_pct" :min="0.1" :max="riskPolicy.max_trade_loss_pct" :step="0.1"/></label>
+     <label>单债仓位上限 %<el-input-number v-model="riskPolicy.max_single_position_pct" :min="1" :max="30"/></label>
+     <label>总仓位上限 %<el-input-number v-model="riskPolicy.max_total_position_pct" :min="1" :max="80"/></label>
+     <label>组合回撤上限 %<el-input-number v-model="riskPolicy.max_portfolio_drawdown_pct" :min="1" :max="10"/></label>
+     <label>最大成交参与率 %<el-input-number v-model="riskPolicy.max_participation_pct" :min="0.1" :max="30"/></label>
+     <label>订单有效分钟<el-input-number v-model="riskPolicy.order_valid_minutes" :min="1" :max="60"/></label>
+     <label>最小交易手数<el-input-number v-model="riskPolicy.lot_size" :min="1" :max="100"/></label>
+    </div>
+    <el-alert type="warning" :closable="false" title="风控表达式还必须显式引用：停牌、强赎风险、成交额和剩余期限四类硬风控特征。"/>
+   </section>
    <ExpressionBuilder :nodes="nodes" :features="features" :elements="elements" :initial-expression="expression" @update:expression="expression=$event"/>
    <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveStrategy">校验并保存不可变版本</el-button></template>
   </el-dialog>
@@ -311,5 +423,5 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
 </template>
 
 <style scoped>
-.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mt{margin-top:14px}.migration-report{margin:12px 0}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}.report-grid>div{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.report-grid span{font-size:11px;color:var(--el-text-color-secondary)}.report-grid b{font-size:18px;font-variant-numeric:tabular-nums}@media(max-width:900px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-head{align-items:flex-start;flex-direction:column}}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr}.meta-grid{grid-template-columns:1fr}}
+.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.policy-panel{display:flex;flex-direction:column;gap:12px;margin:14px 0;padding:14px;border:1px solid var(--el-border-color);border-radius:8px}.policy-panel h3{margin:0;font-size:14px}.policy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.policy-grid label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--el-text-color-secondary)}.mt{margin-top:14px}.migration-report{margin:12px 0}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}.report-grid>div{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.report-grid span{font-size:11px;color:var(--el-text-color-secondary)}.report-grid b{font-size:18px;font-variant-numeric:tabular-nums}@media(max-width:900px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-head{align-items:flex-start;flex-direction:column}}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr} .meta-grid,.policy-grid{grid-template-columns:1fr}}
 </style>
