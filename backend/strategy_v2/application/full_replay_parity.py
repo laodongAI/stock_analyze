@@ -558,8 +558,8 @@ def _audit_fifo_reconstruction(
     expected_summary = {
         "buy_quantity": sum(item["quantity"] for item in normalized if item["side"] == "BUY"),
         "sell_quantity": sum(item["quantity"] for item in normalized if item["side"] == "SELL"),
-        "closed_quantity": sum(item[2] for item in expected_closed),
-        "open_quantity": sum(item[1] for item in expected_open),
+        "closed_quantity": sum(item[3] for item in expected_closed),
+        "open_quantity": sum(item[2] for item in expected_open),
         "closed_trade_lots": len(expected_closed),
         "open_lots": len(expected_open),
     }
