@@ -660,7 +660,11 @@ class SameInputReplayService:
             "v2_economic_ledger": v2_result.get("economic_ledger", {}),
             "v1_review": v1_result.get("review"),
             "v2_review": v2_result.get("review"),
-            "v2_fifo_reconstruction": v2_result.get("fifo_reconstruction"),
+            "v2_fifo_reconstruction": (
+                v2_result.get("fifo_reconstruction")
+                or (v2_result.get("report", {}).get("fifo_reconstruction")
+                    if isinstance(v2_result.get("report"), Mapping) else None)
+            ),
             "fingerprint_evidence": {
                 key: frozen[key] for key in (
                     "market_snapshot", "strategy_parameters", "execution_parameters",

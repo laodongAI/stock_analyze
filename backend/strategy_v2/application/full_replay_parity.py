@@ -638,13 +638,22 @@ def _audit_fifo_reconstruction(
         return {"status": "diverged", "comparable": True,
                 "reason": "FIFO reconstruction summary does not reconcile to its lot rows.",
                 "summary_differences": summary_differences}
+    storage = reconstruction.get("storage_reconciliation")
+    lot_count = reconstruction.get("storage_lot_count")
+    allocation_count = reconstruction.get("storage_allocation_count")
+    storage_status = "parity" if (
+        isinstance(storage, Mapping) and storage.get("balanced") is True
+        and storage.get("differences") in ([], None)
+        and isinstance(lot_count, int) and not isinstance(lot_count, bool) and lot_count >= 0
+        and isinstance(allocation_count, int) and not isinstance(allocation_count, bool) and allocation_count >= 0
+    ) else ("diverged" if isinstance(storage, Mapping) and storage.get("balanced") is False else "not_proven")
     return {
         "status": "parity", "comparable": True, "method": "FIFO",
-        "run_id": expected_run, "snapshot_id": snapshot_id,
-        "timeframe": expected_timeframe,
+        "run_id": expected_run, "snapshot_id": snapshot_id, "timeframe": expected_timeframe,
         "entry_fill_count": sum(item["side"] == "BUY" for item in normalized),
         "exit_fill_count": sum(item["side"] == "SELL" for item in normalized),
-        **expected_summary,
+        "storage_status": storage_status, "storage_lot_count": lot_count,
+        "storage_allocation_count": allocation_count, **expected_summary,
     }
 
 
@@ -761,7 +770,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     statuses = (
         [item["status"] for item in bar_results]
         + [selection["status"], fills["status"], orders["status"], ledgers["status"],
-           review["status"], fifo_accounting["status"]]
+           review["status"], fifo_accounting["status"], fifo_accounting.get("storage_status", "not_proven")]
     )
     overall = "parity" if statuses and set(statuses) == {"parity"} else (
         "diverged" if "diverged" in statuses else "not_proven"
@@ -790,7 +799,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "parity_bars": sum(item["status"] == "parity" for item in bar_results),
             "parity_domains": sum(status == "parity" for status in statuses),
             "total_domains": len(statuses),
-            "unproven_domains": sum(status == "insufficient_data" for status in statuses),
+            "unproven_domains": sum(status in {"insufficient_data", "not_proven"} for status in statuses),
             "diverged_domains": sum(status == "diverged" for status in statuses),
         },
         "acceptance_scope": (
@@ -800,7 +809,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "v1": "weighted_average",
             "v2": "fifo_reconstructed_from_immutable_fill_stream",
             "fifo_reconstruction_verified": fifo_accounting["status"] == "parity",
-            "fifo_lot_storage_verified": False,
+            "fifo_lot_storage_verified": fifo_accounting.get("storage_status") == "parity",
             "lot_cost_method_equivalent": False,
             "economic_outcome_comparison_only": True,
         },

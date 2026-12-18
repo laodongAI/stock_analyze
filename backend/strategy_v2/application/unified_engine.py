@@ -119,6 +119,7 @@ class UnifiedExecutionEngine:
                 account, marks, as_of=context.as_of,
                 portfolio_drawdown_pct=drawdown,
                 equity_curve_revision=curve_revision,
+                fifo_lots=self.accounts.list_position_lots(account_id),
             )
         except (TypeError, ValueError):
             account_snapshot = None

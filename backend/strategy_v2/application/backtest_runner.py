@@ -319,6 +319,7 @@ class BacktestRunner:
                     account_state, trusted_marks, as_of=context.as_of,
                     portfolio_drawdown_pct=drawdown_value,
                     equity_curve_revision=equity_curve_snapshot["curve_revision"],
+                    fifo_lots=self.accounts.list_position_lots(account["account_id"]),
                 )
                 account_state_snapshot_count += 1
                 if account_snapshot.can_increase_risk:
@@ -464,6 +465,46 @@ class BacktestRunner:
             reconciliation = self.accounts.reconcile_account(account["account_id"])
             fifo_reconciliation = self.accounts.reconcile_fifo_lots(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"], run_id=run_id)
+            fifo_lots = self.accounts.list_position_lots(account["account_id"])
+            fifo_allocations = self.accounts.list_fill_lot_allocations(account["account_id"], run_id=run_id)
+            fill_by_id = {str(fill["fill_id"]): fill for fill in fills}
+            lot_by_id = {str(lot["lot_id"]): lot for lot in fifo_lots}
+            fifo_closed_lots = []
+            for allocation in fifo_allocations:
+                lot = lot_by_id.get(str(allocation["lot_id"]))
+                entry_fill = fill_by_id.get(str(allocation["source_fill_id"]))
+                exit_fill = fill_by_id.get(str(allocation["fill_id"]))
+                if lot is None or entry_fill is None or exit_fill is None:
+                    raise ValueError("FIFO allocation is missing its immutable entry/exit fill lineage")
+                qty = int(allocation["quantity"])
+                entry_fee = float(allocation["allocated_entry_cost"]) - float(entry_fill["price"]) * qty
+                fifo_closed_lots.append({
+                    "code": str(allocation["symbol"]), "entry_fill_id": str(allocation["source_fill_id"]),
+                    "exit_fill_id": str(allocation["fill_id"]), "quantity": qty,
+                    "pnl": float(allocation["realized_pnl"]), "entry_fee": entry_fee,
+                    "exit_fee": float(allocation["allocated_exit_fee"]),
+                    "run_id": run_id, "snapshot_id": snapshot_id, "timeframe": ordered[0].timeframe,
+                })
+            fifo_open_lots = [{
+                "symbol": str(lot["symbol"]), "entry_fill_id": str(lot["source_fill_id"]),
+                "remaining_quantity": int(lot["remaining_quantity"]),
+                "remaining_cost": float(lot["unit_cost"]) * int(lot["remaining_quantity"]),
+                "run_id": run_id, "snapshot_id": snapshot_id, "timeframe": ordered[0].timeframe,
+            } for lot in fifo_lots if int(lot["remaining_quantity"]) > 0]
+            fifo_reconstruction = {
+                "method": "FIFO", "run_id": run_id, "snapshot_id": snapshot_id,
+                "timeframe": ordered[0].timeframe, "closed_trade_lots": fifo_closed_lots,
+                "open_lots": fifo_open_lots,
+                "summary": {
+                    "buy_quantity": sum(int(x["quantity"]) for x in fills if x["side"] == "BUY"),
+                    "sell_quantity": sum(int(x["quantity"]) for x in fills if x["side"] == "SELL"),
+                    "closed_quantity": sum(x["quantity"] for x in fifo_closed_lots),
+                    "open_quantity": sum(x["remaining_quantity"] for x in fifo_open_lots),
+                    "closed_trade_lots": len(fifo_closed_lots), "open_lots": len(fifo_open_lots),
+                },
+                "storage_reconciliation": fifo_reconciliation,
+                "storage_lot_count": len(fifo_lots), "storage_allocation_count": len(fifo_allocations),
+            }
             market_bar_evidence = []
             for item in ordered:
                 normalized = _normalized_market_snapshot(item)
@@ -564,6 +605,7 @@ class BacktestRunner:
                 "equity_curve": equity_curve,
                 "ledger_reconciliation": reconciliation,
                 "fifo_lot_reconciliation": fifo_reconciliation,
+                "fifo_reconstruction": fifo_reconstruction,
                 "metrics": {
                     "starting_cash": starting_cash, "final_cash": final_account["cash"],
                     "final_market_value": final_market_value, "final_equity": final_equity,
