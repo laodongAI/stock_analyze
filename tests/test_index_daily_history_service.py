@@ -152,7 +152,7 @@ def test_index_daily_history_tries_tencent_when_eastmoney_is_empty_and_sina_fail
 
 
 def test_index_daily_history_full_view_uses_exclusive_cursor_pages():
-    dates = pd.date_range("2026-05-01", periods=205, freq="D")
+    dates = pd.date_range("2026-05-24", periods=205, freq="D")
     repository = FakeIndexDailyRepository(pd.DataFrame({
         "date": dates, "open": 10.0, "high": 11.0, "low": 9.0,
         "close": 10.5, "volume": 100.0,
@@ -167,7 +167,7 @@ def test_index_daily_history_full_view_uses_exclusive_cursor_pages():
     assert rows["date"].is_monotonic_increasing
     assert rows["date"].is_unique
     assert [call[2] for call in repository.calls] == [
-        None, "2026-08-14", "2026-05-06",
+        None, "2026-09-06", "2026-05-29",
     ]
 
 
