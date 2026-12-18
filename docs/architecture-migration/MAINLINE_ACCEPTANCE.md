@@ -542,3 +542,6 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - The migration audit CLI exits with code 3 for database integrity/foreign-key/duplicate-reference failures, code 2 when technical integrity is clean but source mapping/static migration/historical linkage is still unproven, and code 0 only when every declared migration acceptance gate is proven.
+
+
+- The two-database inventory also reports V1 Fusion Paper and manual-paper account/order/event/fill/no-fill/stop tables, and V2 paper account/position/order/fill/ledger tables. This makes ledger-history row counts visible alongside the strategy-version and backtest/snapshot counts.
