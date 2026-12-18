@@ -36,9 +36,11 @@ def _case():
         {"event_key": "exit-1", "quantity": 100, "effective_price": 101.0, "fee": 5.05},
     ]
     fills_v2 = [
-        {"event_key": "entry-1", "fill_id": "buy-fill-1", "side": "BUY",
+        {"event_key": "entry-1", "fill_id": "buy-fill-1", "side": "BUY", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:05:00+00:00", "execution_sequence": 1,
          "quantity": 100, "price": 100.1, "fee": 5.005},
-        {"event_key": "exit-1", "fill_id": "sell-fill-1", "side": "SELL",
+        {"event_key": "exit-1", "fill_id": "sell-fill-1", "side": "SELL", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:10:00+00:00", "execution_sequence": 2,
          "quantity": 100, "price": 101.0, "fee": 5.05},
     ]
     order_events = [
@@ -101,6 +103,7 @@ def _case():
                 "entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
                 "quantity": 100, "run_id": "run-1",
                 "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
+                "pnl": 79.945, "entry_fee": 5.005, "exit_fee": 5.05,
             }],
             "open_lots": [],
             "summary": {
@@ -366,9 +369,9 @@ def test_full_replay_parity_detects_fifo_lot_quantity_not_reconciled_to_fills(mo
 
     assert result["fifo_accounting"]["status"] == "diverged"
     assert result["status"] == "diverged"
-    assert result["fifo_accounting"]["entry_fill_differences"]["buy-fill-1"] == {
-        "fill": 100, "lots": 99,
-    }
+    assert result["fifo_accounting"]["reason"] == (
+        "FIFO lot lineage/quantity/fee/PnL does not reconcile to the ordered fill stream."
+    )
 
 
 def test_full_replay_parity_rejects_fifo_reconstruction_from_another_snapshot(monkeypatch):

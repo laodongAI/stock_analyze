@@ -380,7 +380,7 @@ def _audit_fifo_reconstruction(
     replay_scope: Mapping[str, Any],
     snapshot_id: str,
 ) -> dict[str, Any]:
-    """Verify FIFO lot allocations against every immutable V2 fill identity."""
+    """Rebuild FIFO allocations from fills and verify the runner's lot evidence."""
     if not isinstance(reconstruction, Mapping):
         return {"status": "insufficient_data", "comparable": False,
                 "reason": "V2 runner did not return its FIFO trade reconstruction."}
@@ -400,8 +400,10 @@ def _audit_fifo_reconstruction(
     if not isinstance(closed, list) or not isinstance(opened, list) or not isinstance(summary, Mapping):
         return {"status": "insufficient_data", "comparable": False,
                 "reason": "FIFO reconstruction is missing closed/open lot arrays or summary."}
-    buy_fills: dict[str, int] = {}
-    sell_fills: dict[str, int] = {}
+
+    normalized = []
+    tied: dict[tuple[str, datetime], list[Mapping[str, Any]]] = defaultdict(list)
+    seen_fill_ids: set[str] = set()
     for fill in fills:
         if not isinstance(fill, Mapping):
             return {"status": "insufficient_data", "comparable": False,
@@ -409,71 +411,148 @@ def _audit_fifo_reconstruction(
         fill_id = fill.get("fill_id")
         quantity = fill.get("quantity")
         side = str(fill.get("side") or "").upper()
-        if not isinstance(fill_id, str) or not fill_id.strip():
+        symbol = str(fill.get("symbol") or "").strip()
+        raw_stamp = fill.get("bar_timestamp", fill.get("timestamp"))
+        try:
+            stamp = datetime.fromisoformat(str(raw_stamp).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
             return {"status": "insufficient_data", "comparable": False,
-                    "reason": "V2 FIFO verification requires a stable fill_id on every fill."}
-        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+                    "reason": "V2 FIFO verification requires an ISO-8601 timestamp for every fill."}
+        price = fill.get("effective_price", fill.get("price"))
+        fee = fill.get("fee")
+        sequence = fill.get("execution_sequence")
+        if (
+            not isinstance(fill_id, str) or not fill_id.strip() or fill_id in seen_fill_ids
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+            or side not in {"BUY", "SELL"} or not symbol
+            or stamp.tzinfo is None
+            or not isinstance(price, (int, float)) or isinstance(price, bool)
+            or not math.isfinite(float(price)) or float(price) <= 0
+            or not isinstance(fee, (int, float)) or isinstance(fee, bool)
+            or not math.isfinite(float(fee)) or float(fee) < 0
+        ):
             return {"status": "insufficient_data", "comparable": False,
-                    "reason": "V2 FIFO verification requires positive integer fill quantities."}
-        target = buy_fills if side == "BUY" else sell_fills if side == "SELL" else None
-        if target is None or fill_id in buy_fills or fill_id in sell_fills:
+                    "reason": "V2 FIFO fill identity, side, timestamp, price, fee or quantity is invalid."}
+        if sequence is not None and (
+            not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0
+        ):
             return {"status": "insufficient_data", "comparable": False,
-                    "reason": "V2 fill side or fill identity is invalid/duplicated."}
-        target[fill_id] = quantity
-    if not buy_fills or not sell_fills:
+                    "reason": "V2 FIFO execution_sequence must be a non-negative integer."}
+        seen_fill_ids.add(fill_id)
+        item = {
+            "fill_id": fill_id, "quantity": quantity, "side": side,
+            "symbol": symbol, "timestamp": stamp.astimezone(timezone.utc),
+            "price": float(price), "fee": float(fee), "execution_sequence": sequence,
+        }
+        normalized.append(item)
+        tied.setdefault((symbol, item["timestamp"]), []).append(item)
+    if not normalized or not any(item["side"] == "BUY" for item in normalized) or not any(
+        item["side"] == "SELL" for item in normalized
+    ):
         return {"status": "insufficient_data", "comparable": False,
                 "reason": "FIFO parity requires both entry and exit fills."}
-    consumed_entries: dict[str, int] = defaultdict(int)
-    consumed_exits: dict[str, int] = defaultdict(int)
+    for (symbol, stamp), same_time in tied.items():
+        if len(same_time) > 1:
+            sequences = [item["execution_sequence"] for item in same_time]
+            if any(value is None for value in sequences) or len(set(sequences)) != len(sequences):
+                return {"status": "insufficient_data", "comparable": False,
+                        "reason": f"Same-symbol fills at {stamp.isoformat()} require unique execution_sequence."}
+    normalized.sort(key=lambda item: (
+        item["timestamp"], item["symbol"],
+        item["execution_sequence"] if item["execution_sequence"] is not None else -1,
+        item["fill_id"],
+    ))
+
+    queues: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    expected_closed: list[tuple[str, str, int, float, float, float]] = []
+    for fill in normalized:
+        if fill["side"] == "BUY":
+            queues[fill["symbol"]].append({
+                "fill_id": fill["fill_id"], "remaining": fill["quantity"],
+                "unit_cost": fill["price"] + fill["fee"] / fill["quantity"],
+            })
+            continue
+        remaining = fill["quantity"]
+        while remaining:
+            if not queues[fill["symbol"]]:
+                return {"status": "diverged", "comparable": True,
+                        "reason": "V2 sell fills exceed the available FIFO entry lots."}
+            lot = queues[fill["symbol"]][0]
+            matched = min(remaining, lot["remaining"])
+            buy = next(item for item in normalized if item["fill_id"] == lot["fill_id"])
+            entry_fee = buy["fee"] * matched / buy["quantity"]
+            exit_fee = fill["fee"] * matched / fill["quantity"]
+            pnl = (fill["price"] * matched - exit_fee) - (
+                buy["price"] * matched + entry_fee
+            )
+            expected_closed.append((
+                lot["fill_id"], fill["fill_id"], matched,
+                round(pnl, 8), round(entry_fee, 8), round(exit_fee, 8),
+            ))
+            lot["remaining"] -= matched
+            remaining -= matched
+            if lot["remaining"] == 0:
+                queues[fill["symbol"]].pop(0)
+
+    actual_closed = []
     for lot in closed:
         if not isinstance(lot, Mapping):
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Closed FIFO lot evidence contains a non-object row."}
-        entry_id, exit_id, quantity = lot.get("entry_fill_id"), lot.get("exit_fill_id"), lot.get("quantity")
         if (
-            entry_id not in buy_fills or exit_id not in sell_fills
-            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
-            or lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
+            lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
             or lot.get("timeframe") != expected_timeframe
+            or not isinstance(lot.get("quantity"), int) or isinstance(lot.get("quantity"), bool)
+            or lot.get("quantity") <= 0
         ):
             return {"status": "insufficient_data", "comparable": False,
-                    "reason": "Closed FIFO lot has invalid fill lineage, quantity, or run binding."}
-        consumed_entries[str(entry_id)] += quantity
-        consumed_exits[str(exit_id)] += quantity
+                    "reason": "Closed FIFO lot has invalid run/snapshot/timeframe/quantity binding."}
+        try:
+            actual_closed.append((
+                str(lot["entry_fill_id"]), str(lot["exit_fill_id"]), int(lot["quantity"]),
+                round(float(lot["pnl"]), 8), round(float(lot["entry_fee"]), 8),
+                round(float(lot["exit_fee"]), 8),
+            ))
+        except (KeyError, TypeError, ValueError):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Closed FIFO lot is missing fill lineage or fee/PnL allocation."}
+    expected_open = sorted(
+        (lot["fill_id"], int(lot["remaining"]))
+        for symbol_lots in queues.values() for lot in symbol_lots if lot["remaining"] > 0
+    )
+    actual_open = []
     for lot in opened:
         if not isinstance(lot, Mapping):
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Open FIFO lot evidence contains a non-object row."}
-        entry_id, quantity = lot.get("entry_fill_id"), lot.get("remaining_quantity")
         if (
-            entry_id not in buy_fills
-            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
-            or lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
+            lot.get("run_id") != expected_run or lot.get("snapshot_id") != snapshot_id
             or lot.get("timeframe") != expected_timeframe
+            or not isinstance(lot.get("remaining_quantity"), int)
+            or isinstance(lot.get("remaining_quantity"), bool)
+            or lot.get("remaining_quantity") <= 0
         ):
             return {"status": "insufficient_data", "comparable": False,
-                    "reason": "Open FIFO lot has invalid entry lineage, quantity, or run binding."}
-        consumed_entries[str(entry_id)] += quantity
-    if consumed_entries != buy_fills or consumed_exits != sell_fills:
-        return {"status": "diverged", "comparable": True,
-                "reason": "FIFO lot allocations do not reconcile exactly to V2 entry/exit fills.",
-                "entry_fill_differences": {
-                    key: {"fill": buy_fills.get(key, 0), "lots": consumed_entries.get(key, 0)}
-                    for key in set(buy_fills) | set(consumed_entries)
-                    if buy_fills.get(key, 0) != consumed_entries.get(key, 0)
-                },
-                "exit_fill_differences": {
-                    key: {"fill": sell_fills.get(key, 0), "lots": consumed_exits.get(key, 0)}
-                    for key in set(sell_fills) | set(consumed_exits)
-                    if sell_fills.get(key, 0) != consumed_exits.get(key, 0)
-                }}
+                    "reason": "Open FIFO lot has invalid run/snapshot/timeframe/quantity binding."}
+        actual_open.append((str(lot.get("entry_fill_id")), int(lot["remaining_quantity"])))
+    expected_closed_sorted = sorted(expected_closed)
+    actual_closed_sorted = sorted(actual_closed)
+    if expected_closed_sorted != actual_closed_sorted or sorted(actual_open) != expected_open:
+        return {
+            "status": "diverged", "comparable": True,
+            "reason": "FIFO lot lineage/quantity/fee/PnL does not reconcile to the ordered fill stream.",
+            "expected_closed_lots": expected_closed_sorted[:200],
+            "actual_closed_lots": actual_closed_sorted[:200],
+            "expected_open_lots": expected_open[:200],
+            "actual_open_lots": sorted(actual_open)[:200],
+        }
     expected_summary = {
-        "buy_quantity": sum(buy_fills.values()),
-        "sell_quantity": sum(sell_fills.values()),
-        "closed_quantity": sum(item["quantity"] for item in closed),
-        "open_quantity": sum(item["remaining_quantity"] for item in opened),
-        "closed_trade_lots": len(closed),
-        "open_lots": len(opened),
+        "buy_quantity": sum(item["quantity"] for item in normalized if item["side"] == "BUY"),
+        "sell_quantity": sum(item["quantity"] for item in normalized if item["side"] == "SELL"),
+        "closed_quantity": sum(item[2] for item in expected_closed),
+        "open_quantity": sum(item[1] for item in expected_open),
+        "closed_trade_lots": len(expected_closed),
+        "open_lots": len(expected_open),
     }
     summary_differences = {
         key: {"expected": value, "actual": summary.get(key)}
@@ -487,12 +566,9 @@ def _audit_fifo_reconstruction(
         "status": "parity", "comparable": True, "method": "FIFO",
         "run_id": expected_run, "snapshot_id": snapshot_id,
         "timeframe": expected_timeframe,
-        "entry_fill_count": len(buy_fills), "exit_fill_count": len(sell_fills),
-        "closed_lot_count": len(closed), "open_lot_count": len(opened),
-        "buy_quantity": expected_summary["buy_quantity"],
-        "sell_quantity": expected_summary["sell_quantity"],
-        "closed_quantity": expected_summary["closed_quantity"],
-        "open_quantity": expected_summary["open_quantity"],
+        "entry_fill_count": sum(item["side"] == "BUY" for item in normalized),
+        "exit_fill_count": sum(item["side"] == "SELL" for item in normalized),
+        **expected_summary,
     }
 
 

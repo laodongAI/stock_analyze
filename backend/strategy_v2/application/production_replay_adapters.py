@@ -840,6 +840,8 @@ class V2BacktestReplayAdapter:
                 "fill_id": item.get("fill_id"), "bar_timestamp": fill_stamp.isoformat(),
                 "effective_price": float(item["price"]), "quantity": int(item["quantity"]),
                 "fee": float(item["fee"]), "side": str(item["side"]).upper(),
+                "symbol": str(item.get("symbol") or order_by_id[order_id].get("symbol") or scope.get("code") or ""),
+                "execution_sequence": fill_sequence_by_id.get(str(item.get("fill_id")), 0),
             })
         account = dict(result.account)
         contexts_by_symbol: dict[str, Any] = {}

@@ -181,7 +181,22 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
                         "order_id": "v2-order", "fill_id": "fill-v2", "timestamp": fill_at,
                         "quantity": 100, "price": 100, "fee": 5, "symbol": "123001", "side": "BUY",
                     }],
-                    "trade_reconstruction": {"closed_trades": [], "open_lots": []},
+                    "trade_reconstruction": {
+                        "method": "FIFO", "run_id": "replay-run-v2",
+                        "snapshot_id": "suite-snapshot-v2", "timeframe": "5m",
+                        "closed_trade_lots": [],
+                        "open_lots": [{
+                            "run_id": "replay-run-v2", "snapshot_id": "suite-snapshot-v2",
+                            "timeframe": "5m", "symbol": "123001",
+                            "entry_fill_id": "fill-v2", "remaining_quantity": 100,
+                            "remaining_cost": 10005.0,
+                        }],
+                        "summary": {
+                            "buy_quantity": 100, "sell_quantity": 0,
+                            "closed_quantity": 0, "open_quantity": 100,
+                            "closed_trade_lots": 0, "open_lots": 1,
+                        },
+                    },
                     "decisions": [{
                         "bar_timestamp": signal_at,
                         "evidence": {"native_decision": {"selection": {
@@ -233,6 +248,7 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
     assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["fill_count"] == 1
+    assert result["fifo_reconstruction"]["method"] == "FIFO"
     assert result["selection_events"][0]["candidate_count"] == 318
     assert len(result["selection_events"][0]["selected_codes"]) == 10
 
