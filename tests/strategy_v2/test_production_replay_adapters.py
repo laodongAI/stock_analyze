@@ -246,6 +246,8 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
         "123001", "BUY", "2026-12-15T02:00:00+00:00"
     )
     assert result["fills"][0]["event_key"] == result["order_events"][0]["order_key"]
+    assert result["fills"][0]["symbol"] == "123001"
+    assert result["fills"][0]["execution_sequence"] == 0
     assert result["economic_ledger"]["market_value"] == 10100
     assert result["review"]["fill_count"] == 1
     assert result["fifo_reconstruction"]["method"] == "FIFO"
