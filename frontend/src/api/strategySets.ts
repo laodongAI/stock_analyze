@@ -167,14 +167,6 @@ export async function stopSetsEngine(): Promise<{ ok: boolean; stopped: boolean;
 export async function runSetsBacktest(body: { strategy_ids?: string[]; versions?: Record<string, number>; window_days?: number; max_codes?: number; trigger?: string }): Promise<BacktestStatus> {
   return apiPost("/api/strategy/sets/backtest/run", body);
 }
-export interface ReplayKlineResponse { ok:boolean; code:string; day:string; times:string[]; ohlc:number[][]; volume:number[];
- indicators:{ma5:(number|null)[];ma10:(number|null)[];ma20:(number|null)[];dif:(number|null)[];dea:(number|null)[];hist:(number|null)[];kdj_k:(number|null)[];kdj_d:(number|null)[];kdj_j:(number|null)[];rsi:(number|null)[]};
- trades:Array<{entry_time:string;exit_time:string;entry_price:number;exit_price:number;ret:number}>; }
-export async function fetchBacktestReplayKline(params:{code:string;start_day:string;end_day:string;entry_time:string;exit_time:string;entry_price:number;exit_price:number;period:string}):Promise<ReplayKlineResponse>{
- const result=await apiGet<ReplayKlineResponse>("/api/backtest/replay-kline"+buildQuery(params));
- if(!result||!Array.isArray(result.times)||!Array.isArray(result.ohlc)) throw new Error("回测K线响应格式不符合契约");
- return result;
-}
 export async function fetchSetsBacktestStatus(): Promise<BacktestStatus> {
   return apiGet("/api/strategy/sets/backtest/status");
 }

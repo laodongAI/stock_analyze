@@ -31,6 +31,7 @@ const replayData = ref<ReplayKlineResponse|null>(null);
 const replayLoading = ref(false);
 const replayError = ref("");
 const activeTrade = computed(() => detail.value?.trades[selectedTradeIndex.value] ?? null);
+const replayIndicators = computed(() => { const x=replayData.value?.indicators; if(!x) return null; const n=(a:(number|null)[])=>a.map(v=>v??Number.NaN); return {...x,dif:n(x.dif),dea:n(x.dea),hist:n(x.hist),kdj_k:n(x.kdj_k),kdj_d:n(x.kdj_d),kdj_j:n(x.kdj_j)}; });
 
 const rows = computed<SetRow[]>(() => (result.value?.results.sets ?? []).map(s => ({
   ...s, key: `${s.strategy_id}@v${s.version}`,
@@ -213,7 +214,7 @@ const clock = (iso: string) => iso.slice(11, 16);
             <div v-if="replayLoading" class="replay-placeholder">正在加载行情…</div>
             <el-alert v-else-if="replayError" :title="replayError" type="warning" :closable="false"/>
             <KLineMultiPanel v-else-if="replayData" :kline="{ times: replayData.times, ohlc: replayData.ohlc, volume: replayData.volume }"
-              :indicators="replayData.indicators" :trades="activeTrade ? [{ entry_time: activeTrade.entry_at, exit_time: activeTrade.exit_at, entry_price: activeTrade.entry_price, exit_price: activeTrade.exit_price, ret: activeTrade.ret }] : []"/>
+              :indicators="replayIndicators!" :trades="activeTrade ? [{ entry_time: activeTrade.entry_at, exit_time: activeTrade.exit_at, entry_price: activeTrade.entry_price, exit_price: activeTrade.exit_price, ret: activeTrade.ret }] : []"/>
             <div v-else class="replay-placeholder">请选择右侧交易明细</div>
           </section>
           <aside class="replay-ledger"><div class="ledger-title">交易明细 · {{ detail.trades.length }}笔</div>

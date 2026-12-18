@@ -421,9 +421,15 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
         m, k, r = macd(close), kdj(frame), rsi(close, 14)
         def values(series):
             return [None if pd.isna(v) else round(float(v), 4) for v in series]
+        def align_time(raw):
+            if not raw:
+                return ""
+            target = pd.Timestamp(raw)
+            index = pd.DatetimeIndex(frame["datetime"])
+            pos = max(0, min(len(index) - 1, int(index.searchsorted(target, side="right") - 1)))
+            return index[pos].strftime("%Y-%m-%d %H:%M:%S")
         trade_marks = [{
-            "entry_time": pd.Timestamp(entry_time).strftime("%Y-%m-%d %H:%M:%S") if entry_time else "",
-            "exit_time": pd.Timestamp(exit_time).strftime("%Y-%m-%d %H:%M:%S") if exit_time else "",
+            "entry_time": align_time(entry_time), "exit_time": align_time(exit_time),
             "entry_price": float(entry_price or 0), "exit_price": float(exit_price or 0), "ret": 0,
         }]
         return {"ok": True, "source": "backtest", "code": bond_code, "period": period,
