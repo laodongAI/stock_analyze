@@ -12,7 +12,9 @@ import hashlib
 import json
 import math
 import sqlite3
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.full_replay_parity import run_full_replay_parity
@@ -109,8 +111,22 @@ def build_replay_fingerprint(
     }
 
 
+def read_only_sqlite_connection_factory(database_path: str | Path) -> Callable[[], sqlite3.Connection]:
+    """Return a dedicated read-only connection factory (never a thread-local store.connect)."""
+    resolved = Path(database_path).resolve()
+    uri = f"file:{quote(resolved.as_posix(), safe='/:')}?mode=ro"
+
+    def connect() -> sqlite3.Connection:
+        connection = sqlite3.connect(uri, uri=True, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        return connection
+
+    return connect
+
+
 class FusionPaperReplayEvidenceCollector:
-    """Read-only export of persisted Fusion Paper orders, lifecycle events and fills."""
+    """Read-only export using a dedicated connection factory, not thread-local store.connect()."""
 
     def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
         self._connection_factory = connection_factory
