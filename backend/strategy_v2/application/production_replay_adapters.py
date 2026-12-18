@@ -317,14 +317,24 @@ class LegacyV1StrategySetReplayAdapter:
         def sink(kind: str, record: dict[str, Any]) -> None:
             records.append((str(kind), dict(record)))
 
+        replay_days = sorted({
+            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+                .astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            for item in replay_input["bars"]
+        })
+        supplied_days = scope.get("days")
+        if supplied_days is not None:
+            normalized_days = {
+                item.date().isoformat() if isinstance(item, datetime)
+                else str(item)[:10]
+                for item in supplied_days
+            }
+            if normalized_days != set(replay_days):
+                raise ValueError("V1 replay_scope.days must exactly match the frozen Bar sequence dates")
         summary = replay_v1(
             dict(data_by_code), selected_sets,
             versions={strategy_id: version},
-            days=scope.get("days") or sorted({
-                datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
-                    .astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
-                for item in replay_input["bars"]
-            }),
+            days=replay_days,
             decision_timestamps=[
                 datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
                     .astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
