@@ -565,4 +565,8 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - V1 replay now accepts an exact `decision_timestamps` allow-list. The adapter retains pre-window rows for indicator warm-up but only executes on the exact frozen decision Bars; this prevents warm-up history from silently becoming additional trading sessions.
 - Added a concrete V2 context builder around the existing read-only `V1BacktestContextBuilder`. It checks every context timestamp and source OHLCV against the frozen bond bars, plus optional source-revision attestations. The production factory uses this builder by default.
 - The V2 adapter independently rejects contexts with a different Bar sequence, symbol, timeframe, run ID, snapshot ID, or non-backtest/unclosed/as-of-misaligned context. Future execution Bars must be closed and strictly later than their signal Bar.
-- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 34 test functions across four files; authored only, not executed.
+- Added five regression tests for V1 frozen-market construction, missing Bars, V2 context attestation, OHLCV divergence and default builder wiring. The targeted suite now contains 35 test functions across four files; authored only, not executed.
+
+
+- Same-input parity now requires explicit bond, stock and index OHLCV snapshots plus source revisions. The V2 SQLite context builder verifies historical stock/index mappings and all three source revisions against that frozen package; it rejects missing auxiliary evidence rather than silently comparing different market contexts.
+- The frozen-market V1 builder rejects naive timestamps instead of interpreting them as UTC.
