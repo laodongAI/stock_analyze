@@ -14,7 +14,9 @@ def _inputs():
         "market_snapshot": {"as_of": start.isoformat(), "prices": {"123001": 100.0}},
         "strategy_parameters": {"selection_version": 2, "buy_version": 3},
         "bars": [
-            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat()}
+            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat(),
+             "open": 100.0 + i, "high": 100.5 + i, "low": 99.5 + i,
+             "close": 100.2 + i, "volume": 1200.0 + 10 * i}
             for i in range(2)
         ],
         "execution_parameters": {"fee_rate": 0.0005, "slippage_bps": 5},
@@ -32,6 +34,25 @@ def _inputs():
             "start": start.isoformat(),
             "end": (start + timedelta(minutes=10)).isoformat(),
         },
+        "feature_specs": {
+            "macd_hist": {"semantic_version": "1.0.0", "implementation_version": "v2-indicators-2",
+                          "unit": "price", "warmup_bars": 35},
+        },
+        "node_contracts": {
+            "indicator.macd_hist.gt@1": {"contract_hash": "a" * 64},
+        },
+        "provider_capabilities": {
+            "provider_id": "v1_sqlite_read_only", "capability_revision": "1",
+            "history_timeframes": ["5m", "15m", "30m", "1d"],
+        },
+        "cross_asset_alignment": {
+            "alignment_id": "b" * 64, "timeframe": "5m",
+            "policy": "exact_completed_bar_no_forward_fill",
+        },
+        "runtime_versions": {
+            "indicator_service": "v2-indicators-2",
+            "strategy_engine": "v2-unified-runtime-1",
+        },
     }
 
 
@@ -40,7 +61,8 @@ def _runner_result(inputs):
         key: inputs[key] for key in (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
-            "bar_components", "replay_scope",
+            "bar_components", "replay_scope", "feature_specs", "node_contracts",
+            "provider_capabilities", "cross_asset_alignment", "runtime_versions",
         )
     })
     return {
@@ -91,7 +113,8 @@ def test_same_input_replay_runs_both_engines_with_identical_frozen_input(monkeyp
             key: inputs[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
                 "trade_inputs", "event_inputs", "review_settings", "binding",
-                "bar_components", "replay_scope",
+                "bar_components", "replay_scope", "feature_specs", "node_contracts",
+            "provider_capabilities", "cross_asset_alignment", "runtime_versions",
             )
         })["bar_sequence_hash"]
     )

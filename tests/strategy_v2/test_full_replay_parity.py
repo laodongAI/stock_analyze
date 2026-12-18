@@ -466,3 +466,42 @@ def test_fifo_parity_rejects_lifo_entry_allocation(monkeypatch):
 
     assert result["fifo_accounting"]["status"] == "diverged"
     assert result["status"] == "diverged"
+
+
+
+def test_schema_v2_fingerprint_binds_feature_node_provider_alignment_and_runtime_contracts():
+    case = _case()
+    fingerprint_evidence = {
+        "market_snapshot": {"as_of": "2026-12-15T02:00:00+00:00"},
+        "strategy_parameters": {"buy_version": 3},
+        "execution_parameters": {"fee_rate": 0.0005},
+        "trade_inputs": {"cash": 100000},
+        "event_inputs": {"events": []},
+        "review_settings": {"mfe_mae": True},
+    }
+    contract_evidence = {
+        "feature_specs": {"macd_hist": {"semantic_version": "1.0.0", "unit": "price"}},
+        "node_contracts": {"indicator.macd_hist.gt@1": {"contract_hash": "a" * 64}},
+        "provider_capabilities": {"provider_id": "eastmoney", "revision": "1"},
+        "cross_asset_alignment": {"alignment_id": "b" * 64, "mode": "exact"},
+        "runtime_versions": {"indicator_service": "v2-indicators-2"},
+    }
+    bars = [{key: value for key, value in row.items() if key != "components"} for row in case["bars"]]
+    fingerprint = {
+        "fingerprint_schema_version": 2,
+        "contract_binding_status": "complete",
+        **_fingerprint(),
+        "bar_content_hash": module._sha256(bars),
+        "feature_spec_contract_hash": module._sha256(contract_evidence["feature_specs"]),
+        "node_contract_manifest_hash": module._sha256(contract_evidence["node_contracts"]),
+        "provider_capability_hash": module._sha256(contract_evidence["provider_capabilities"]),
+        "cross_asset_alignment_hash": module._sha256(contract_evidence["cross_asset_alignment"]),
+        "runtime_versions_hash": module._sha256(contract_evidence["runtime_versions"]),
+    }
+    case["fingerprint_evidence"] = fingerprint_evidence
+    case["contract_evidence"] = contract_evidence
+    module._validate_v2_contract_fingerprint(case, fingerprint)
+
+    contract_evidence["feature_specs"]["macd_hist"]["semantic_version"] = "2.0.0"
+    with pytest.raises(ValueError, match="feature_spec_contract_hash"):
+        module._validate_v2_contract_fingerprint(case, fingerprint)

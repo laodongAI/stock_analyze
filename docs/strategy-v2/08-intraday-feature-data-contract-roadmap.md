@@ -329,3 +329,25 @@ NodeSpec 至少包括：
 - `NativeMarketFeatureProvider.build_aligned()` now provides the integrated read-only provider entry point for one timeframe across required assets.
 - Tests cover exact alignment, explicit skew tolerance, stale/forming/future bars, missing assets, as-of mismatch, price-basis mismatch, duplicate members and deterministic fingerprints.
 - This is code implementation plus test authoring; actual pytest execution remains blocked by hosted Runner failures and has not been claimed.
+
+
+## 16. 历史回放 fingerprint v2 与节点版本契约（2026-12-18）
+
+### Fingerprint v2
+- 在原有市场快照、策略参数、Bar 时间序列、执行参数、交易输入、事件输入、复盘配置、套装绑定、逐Bar组件和回放范围哈希之外，增加完整 OHLCV Bar 内容哈希。
+- 新增 FeatureSpec、Node Contract Manifest、Provider Capability、Cross-Asset Alignment 和 Runtime Versions 五组哈希。
+- V2 回放必须携带对应冻结证据；复盘比较器会重新计算证据哈希，防止只提交一组自报 hash。
+- 保留 fingerprint schema v1 的读取兼容；新 SameInputReplayService 入口要求五组合同证据非空。
+- Bar 原始行情内容与逐Bar决策组件分开哈希，禁止把 components 混入原始 Bar 载荷。
+- Golden Vector 与节点契约版本状态会进入合同证据；任何公式、单位、预热、Provider能力或时间对齐策略变化都会改变对应哈希。
+
+### Node Version Contract
+- 新增 `backend/strategy_v2/domain/node_version_contracts.py`。
+- 每个节点版本的合同哈希覆盖参数 Schema、输入/输出类型与单位、必需特征、周期、warmup、缺失策略、质量门槛、公式和 evaluator 源码哈希。
+- 节点输入逐项绑定 FeatureSpec 的 semantic_version、implementation_version、formula hash、单位、单位语义、预热和窗口规则。
+- `prev_` 与 stock/index/sector 命名空间被显式解析；无法绑定到 FeatureSpec 的非指标输入会标记 partial/not_in_feature_spec，不会假装已完成绑定。
+- `validate_node_version_reference` 在读取持久化节点引用时校验 node_id/version/contract_hash；合同变化但版本未提升时阻断。
+- ExpressionTypeChecker 的 ValidationReport 现在输出 node_contracts 和 node_contract_manifest_hash，可随不可变策略版本持久化。
+- 这些代码与测试已提交，但受 GitHub Actions Runner 无 step 的基础设施失败影响，尚未获得真实 pytest 验证。
+
+- `SQLiteStrategyRepository` 将节点合同清单及其哈希写入不可变策略版本的 dependency_json；`StrategyRuntime` 在执行前重新计算并比较合同哈希。新建 paper 执行若缺少合同清单会 BLOCK，旧版本仍允许 backtest 研究回放，但不能直接进入 paper。

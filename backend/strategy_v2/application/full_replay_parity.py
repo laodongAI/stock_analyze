@@ -29,6 +29,59 @@ _REQUIRED_FINGERPRINTS = (
     "bar_component_input_hash",
     "replay_scope_hash",
 )
+
+_REQUIRED_FINGERPRINTS_V2 = (
+    "bar_content_hash", "feature_spec_contract_hash",
+    "node_contract_manifest_hash", "provider_capability_hash",
+    "cross_asset_alignment_hash", "runtime_versions_hash",
+)
+
+
+def _validate_v2_contract_fingerprint(case: Mapping[str, Any], fingerprint: Mapping[str, Any]) -> None:
+    schema_version = fingerprint.get("fingerprint_schema_version", 1)
+    if schema_version == 1:
+        return
+    if schema_version != 2:
+        raise ValueError("unsupported replay fingerprint schema version")
+    if fingerprint.get("contract_binding_status") != "complete":
+        raise ValueError("replay fingerprint contract binding is incomplete")
+    missing = [key for key in _REQUIRED_FINGERPRINTS_V2 if not fingerprint.get(key)]
+    if missing:
+        raise ValueError(f"replay fingerprint v2 contract hashes missing: {missing}")
+    evidence = case.get("fingerprint_evidence")
+    contracts = case.get("contract_evidence")
+    if not isinstance(evidence, Mapping) or not isinstance(contracts, Mapping):
+        raise ValueError("replay fingerprint v2 requires input and contract evidence")
+    input_hashes = {
+        "market_snapshot_hash": "market_snapshot",
+        "strategy_parameters_hash": "strategy_parameters",
+        "execution_parameters_hash": "execution_parameters",
+        "trade_input_hash": "trade_inputs",
+        "event_input_hash": "event_inputs",
+        "review_settings_hash": "review_settings",
+    }
+    for hash_key, evidence_key in input_hashes.items():
+        if evidence_key not in evidence or fingerprint[hash_key] != _sha256(evidence[evidence_key]):
+            raise ValueError(f"{hash_key} does not match frozen replay input evidence")
+    contract_hashes = {
+        "feature_spec_contract_hash": "feature_specs",
+        "node_contract_manifest_hash": "node_contracts",
+        "provider_capability_hash": "provider_capabilities",
+        "cross_asset_alignment_hash": "cross_asset_alignment",
+        "runtime_versions_hash": "runtime_versions",
+    }
+    for hash_key, evidence_key in contract_hashes.items():
+        if evidence_key not in contracts or fingerprint[hash_key] != _sha256(contracts[evidence_key]):
+            raise ValueError(f"{hash_key} does not match frozen contract evidence")
+    bars = case.get("bars")
+    if not isinstance(bars, list):
+        raise ValueError("replay fingerprint v2 requires bars")
+    bar_payload = [{key: value for key, value in bar.items() if key != "components"}
+                   for bar in bars]
+    if fingerprint["bar_content_hash"] != _sha256(bar_payload):
+        raise ValueError("bar_content_hash does not match frozen OHLCV bar payload")
+
+
 _ECONOMIC_LEDGER_FIELDS = (
     "cash",
     "position_quantity",
@@ -608,6 +661,7 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     bars = case.get("bars")
     if not isinstance(bars, list) or not bars:
         raise ValueError("full replay parity requires a non-empty ordered bars list")
+    _validate_v2_contract_fingerprint(case, fingerprint)
     binding = case.get("binding")
     if not isinstance(binding, Mapping):
         raise ValueError("full replay parity requires the exact immutable suite binding")

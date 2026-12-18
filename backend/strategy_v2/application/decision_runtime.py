@@ -134,6 +134,22 @@ class StrategyRuntime:
             if version["content_hash"] != binding["content_hash"]:
                 return result(SignalType.BLOCKED, "STRATEGY_HASH_MISMATCH", f"{kind} 策略版本哈希不匹配", bindings)
             validation = self.type_checker.validate(version["expression"])
+            stored_node_contract_hash = version.get("dependencies", {}).get("node_contract_manifest_hash")
+            if stored_node_contract_hash is None and context.execution_mode != "backtest":
+                return result(
+                    SignalType.BLOCKED, "NODE_CONTRACT_BINDING_MISSING",
+                    f"{kind} 策略版本未绑定节点合同清单，必须创建带节点合同哈希的新策略版本",
+                    bindings,
+                )
+            if (stored_node_contract_hash is not None
+                    and stored_node_contract_hash != validation.node_contract_manifest_hash):
+                return result(
+                    SignalType.BLOCKED, "NODE_CONTRACT_VERSION_MISMATCH",
+                    f"{kind} 策略引用的节点合同哈希与当前注册表不一致，必须提升节点/策略版本",
+                    bindings,
+                    {"stored_node_contract_manifest_hash": stored_node_contract_hash,
+                     "current_node_contract_manifest_hash": validation.node_contract_manifest_hash},
+                )
             if not validation.valid:
                 return result(SignalType.BLOCKED, "STRATEGY_VALIDATION_FAILED", f"{kind} 策略静态校验失败", bindings,
                               {"issues": [issue.code for issue in validation.issues]})

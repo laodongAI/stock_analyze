@@ -81,12 +81,30 @@ def build_replay_fingerprint(
     binding: Mapping[str, Any],
     bar_components: Sequence[Mapping[str, Any]],
     replay_scope: Mapping[str, Any],
-) -> dict[str, str]:
+    feature_specs: Mapping[str, Any],
+    node_contracts: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+    provider_capabilities: Mapping[str, Any],
+    cross_asset_alignment: Mapping[str, Any],
+    runtime_versions: Mapping[str, Any],
+) -> dict[str, Any]:
+    contract_inputs = {
+        "feature_specs": feature_specs,
+        "node_contracts": node_contracts,
+        "provider_capabilities": provider_capabilities,
+        "cross_asset_alignment": cross_asset_alignment,
+        "runtime_versions": runtime_versions,
+    }
+    if any(not value for value in contract_inputs.values()):
+        raise ValueError("replay fingerprint requires non-empty feature, node, provider, alignment and runtime contracts")
     if not bars:
         raise ValueError("same-input replay requires at least one bar")
     timestamps = []
     previous = None
     for bar in bars:
+        if not isinstance(bar, Mapping):
+            raise ValueError("replay bars must be objects")
+        if not {"open", "high", "low", "close", "volume"}.issubset(bar):
+            raise ValueError("replay fingerprint requires complete OHLCV bars")
         stamp = bar.get("timestamp")
         parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
         if not isinstance(parsed, datetime) or parsed.tzinfo is None:
@@ -95,10 +113,15 @@ def build_replay_fingerprint(
             raise ValueError("replay bars must be strictly increasing and unique")
         previous = parsed
         timestamps.append(parsed.isoformat())
+    if any("components" in bar for bar in bars):
+        raise ValueError("replay Bar payload must not embed decision components; use bar_components")
     if len(bar_components) != len(bars):
         raise ValueError("same-input replay requires one decision component case per Bar")
     return {
+        "fingerprint_schema_version": 2,
+        "contract_binding_status": "complete",
         "market_snapshot_hash": sha256(market_snapshot),
+        "bar_content_hash": sha256(bars),
         "strategy_parameters_hash": sha256(strategy_parameters),
         "bar_sequence_hash": sha256(timestamps),
         "execution_parameters_hash": sha256(execution_parameters),
@@ -108,6 +131,11 @@ def build_replay_fingerprint(
         "suite_binding_hash": sha256(binding),
         "bar_component_input_hash": sha256(bar_components),
         "replay_scope_hash": sha256(replay_scope),
+        "feature_spec_contract_hash": sha256(feature_specs),
+        "node_contract_manifest_hash": sha256(node_contracts),
+        "provider_capability_hash": sha256(provider_capabilities),
+        "cross_asset_alignment_hash": sha256(cross_asset_alignment),
+        "runtime_versions_hash": sha256(runtime_versions),
     }
 
 
@@ -557,6 +585,8 @@ class SameInputReplayService:
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
             "market_snapshot_id", "bar_components", "replay_scope",
+            "feature_specs", "node_contracts", "provider_capabilities",
+            "cross_asset_alignment", "runtime_versions",
         )
         missing = [key for key in required if key not in replay_input]
         if missing:
@@ -565,7 +595,8 @@ class SameInputReplayService:
             key: replay_input[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
                 "trade_inputs", "event_inputs", "review_settings", "binding",
-                "bar_components", "replay_scope",
+                "bar_components", "replay_scope", "feature_specs", "node_contracts",
+                "provider_capabilities", "cross_asset_alignment", "runtime_versions",
             )
         })
         frozen = deepcopy(dict(replay_input))
@@ -628,6 +659,18 @@ class SameInputReplayService:
             "v1_review": v1_result.get("review"),
             "v2_review": v2_result.get("review"),
             "v2_fifo_reconstruction": v2_result.get("fifo_reconstruction"),
+            "fingerprint_evidence": {
+                key: frozen[key] for key in (
+                    "market_snapshot", "strategy_parameters", "execution_parameters",
+                    "trade_inputs", "event_inputs", "review_settings",
+                )
+            },
+            "contract_evidence": {
+                key: frozen[key] for key in (
+                    "feature_specs", "node_contracts", "provider_capabilities",
+                    "cross_asset_alignment", "runtime_versions",
+                )
+            },
         }
         # Decision inputs are frozen once and shared; engine outputs remain independent.
         bar_components = frozen["bar_components"]

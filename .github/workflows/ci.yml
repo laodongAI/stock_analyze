@@ -58,7 +58,11 @@ jobs:
             tests/strategy_v2/test_indicator_cache_warmup.py \
             tests/strategy_v2/test_v1_strategy_feature_provider.py \
             tests/strategy_v2/test_v1_bond_feature_provider.py \
-            tests/strategy_v2/test_legacy_feature_semantic_mapping.py 2>&1 | tee provider-feature-contract-test.log
+            tests/strategy_v2/test_legacy_feature_semantic_mapping.py \
+            tests/strategy_v2/test_node_contracts.py \
+            tests/strategy_v2/test_type_checker_repository.py \
+            tests/strategy_v2/test_same_input_replay.py \
+            tests/strategy_v2/test_full_replay_parity.py 2>&1 | tee provider-feature-contract-test.log
       - name: Run tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"

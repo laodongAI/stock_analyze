@@ -83,7 +83,7 @@ class SQLiteStrategyRepository:
             raise ValueError("策略名称不能为空，strategy_type 必须是 selection/buy/sell/risk")
         asset_id,now=str(uuid.uuid4()),self._now()
         meta=dict(metadata or {})
-        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
+        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars","node_contracts","node_contract_manifest_hash")}
         contract = meta.get("native_contract", {})
         if isinstance(contract, Mapping):
             deps["contract_dependencies"] = {

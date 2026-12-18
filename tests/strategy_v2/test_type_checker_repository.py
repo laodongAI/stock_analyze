@@ -34,6 +34,8 @@ def test_immutable_versions_and_duplicate_content(tmp_path):
  assert (first["version"],second["version"])==(1,2)
  assert first["parent_version"] is None and second["parent_version"]==1
  assert repo.get_version(aid,1)["expression"]==expr
+ assert repo.get_version(aid,1)["dependencies"]["node_contract_manifest_hash"]==c.validate(expr).node_contract_manifest_hash
+ assert repo.get_version(aid,1)["dependencies"]["node_contracts"]
  assert repo.list_assets(strategy_type="buy")[0]["asset_id"]==aid
  with pytest.raises(StrategyConflictError): repo.create_version(aid,expression=expr2,validation=c.validate(expr2).as_dict())
  with sqlite3.connect(repo.database_path) as db:
