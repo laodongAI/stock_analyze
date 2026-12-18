@@ -83,7 +83,9 @@ class StrategyRuntime:
         snapshot = context.account_state_snapshot
         if snapshot is None:
             return "账户状态快照缺失，禁止新增仓位"
-        if context.account_id and snapshot.account_id != context.account_id:
+        if not context.account_id:
+            return "决策上下文缺少账户标识，无法绑定账户状态快照"
+        if snapshot.account_id != context.account_id:
             return "账户状态快照与当前账户不匹配"
         if snapshot.as_of != context.as_of:
             return "账户状态快照与决策 as_of 不一致"
@@ -436,6 +438,14 @@ class StrategyRuntime:
             "approval_id": snapshot["approval_id"],
             "bar_timestamp": context.bar_timestamp.isoformat(),
             "as_of": context.as_of.isoformat(),
+            "account_state_snapshot": (
+                {
+                    "snapshot_id": context.account_state_snapshot.snapshot_id,
+                    "quality_status": context.account_state_snapshot.quality_status,
+                    "can_increase_risk": context.account_state_snapshot.can_increase_risk,
+                    "equity_curve_revision": context.account_state_snapshot.equity_curve_revision,
+                } if context.account_state_snapshot else None
+            ),
         }
         risk_policy = versions["risk"]["metadata"].get("risk_policy", {})
         risk_state_blockers: list[dict[str, Any]] = []

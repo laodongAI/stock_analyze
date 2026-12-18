@@ -1,0 +1,73 @@
+# 账户快照与统一决策运行时接入
+
+日期：2026-12-18  
+基线：main  
+状态：回测运行时已接入；实时模拟调用方必须提供账户快照和稳定 Bar 序号。尚未完成 FIFO lot、持久化净值曲线及本机运行验收。
+
+## 1. DecisionContext
+
+新增字段：
+
+- account_id：当前模拟账户身份；
+- account_state_snapshot：不可变 AccountStateSnapshot；
+- bar_index：同一标的/周期已完成 Bar 序列中的稳定递增序号。
+
+新增仓位前必须验证：
+
+1. 快照存在，且 account_id 与上下文完全一致；
+2. 快照 as_of 与决策 as_of 完全一致；
+3. 当前标的持仓数量、可用资金与决策上下文一致；
+4. 快照 can_increase_risk=true，可信 mark、净值回撤及曲线 revision 均完整。
+
+任一检查失败，BUY 返回 ACCOUNT_STATE_NOT_READY 或对应状态错误。卖出和减仓路径不要求账户快照通过，因此账户快照缺失不会封锁已有持仓退出；硬止损 MAX_TRADE_LOSS_EXIT 也不经过普通 Bar 确认。
+
+## 2. BacktestRunner
+
+BacktestRunner 每个已完成 Bar：
+
+- 从 V2 paper ledger 读取现金、冻结资金和持仓；
+- 使用当前 as-of Bar 更新本标的 mark；
+- 为持仓构造有来源、source_revision、price_basis 和时间戳的 mark；
+- 从同一顺序账本和运行中的权益峰值计算当前回撤；
+- 构造 AccountStateSnapshot，并把 account_id、snapshot、bar_index 注入 DecisionContext。
+
+历史回测当前只支持单一可转债标的。持有其他标的但没有同一 as_of 可信 mark 时，快照降级并禁止新增风险。
+
+当前 equity_curve_revision 是 run_id + Bar 时间戳的运行内标识。它不是独立持久化的账户净值曲线版本；跨进程实时模拟的净值曲线仓储仍待实现。
+
+## 3. StrategyRuntime 信号状态
+
+StrategyRuntime 默认将 SQLiteBarSignalStateRepository 指向策略仓储使用的 V2 数据库。每个信号状态按：
+
+strategy asset_id + 精确 version + symbol + timeframe + signal kind
+
+隔离。策略版本 metadata 可声明：
+
+```json
+{
+  "bar_signal_policy": {
+    "confirm_bars": 2,
+    "cooldown_bars": 3
+  }
+}
+```
+
+未声明时默认 confirm_bars=1、cooldown_bars=0，保持单 Bar 信号语义。运行时按已完成 Bar 的稳定 bar_index 推进状态；FALSE/UNKNOWN 打断连续确认，缺失序号重置连续计数，重复/乱序 Bar 不推进。状态通过 SQLite BEGIN IMMEDIATE + expected_revision CAS 持久化；并发 revision 冲突时阻断新增仓位。
+
+表达式策略每个 Bar 都推进 buy/sell 三值状态。原生策略根据统一原生决策 action 推进对应状态；HOLD/其他动作重置候选确认。紧急止损退出绕过 cooldown/确认门槛。
+
+## 4. 尚未完成与限制
+
+- 实时模拟的上下文生产方必须提供 account_state_snapshot、account_id 和 bar_index；缺失账户快照会阻止 BUY，不影响必要退出。
+- 实时账户净值曲线和持久化回撤 revision 尚未接入，因此没有可靠曲线证据时实时 BUY 应保持关闭。
+- 当前持仓快照浮盈亏仍是平均成本毛浮盈亏，不是 FIFO lot 费用后净盈亏。
+- 尚未建立逐笔 FIFO lot 开仓时间、入场费用分摊、卖出分配和已实现盈亏审计链。
+- 尚未执行 pytest、前端构建、Actions 或 Windows 本机回归；本文记录的是代码接入与静态审查，不是运行验收。
+
+## 5. 下一阶段
+
+1. 增加 paper_position_lots 与 fill-lot allocation，提供 FIFO 开仓时间和费用分摊，并从历史 fills 可重复重建。
+2. 建立 append-only account equity snapshots，持久化每个 as_of 的净值、峰值、回撤和数据质量，替代临时 revision。
+3. 将账户快照构建器接入实时模拟上下文生产方，明确 mark 源、价格口径、最大延迟和恢复策略。
+4. 对连续确认/cooldown 完成跨进程并发、重启恢复、重复 Bar、缺失 Bar、版本隔离和回放 fingerprint 测试。
+5. 以上证据通过后再按 selection/buy/sell/risk 开放特征。

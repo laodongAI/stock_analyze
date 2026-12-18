@@ -73,3 +73,4 @@ V2 当前仅为第一阶段基础切片，不代表完整策略构建、套装�
 - [V1 行情、特征与成交约束审计](06-v1-market-data-execution-audit.md)
 - [可转债基础元素扩展与四类策略模板审计](14-convertible-bond-feature-expansion-audit.md)
 - [账户状态快照与跨 Bar 信号状态机](15-account-state-and-bar-state.md)
+- [账户快照与统一决策运行时接入](16-runtime-account-signal-integration.md)
