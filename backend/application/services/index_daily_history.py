@@ -84,5 +84,32 @@ class IndexDailyHistoryService:
             "index", code, before_text, int(limit),
         )
 
+    def fetch_history(self, code: str, page_size: int = 1000) -> pd.DataFrame:
+        """Compatibility full-history view assembled from bounded cursor pages.
+
+        Synchronize once, then walk older rows with an exclusive date cursor.
+        This preserves the historical DataFrame-returning API without issuing
+        an unbounded database read.
+        """
+        size = max(100, min(int(page_size), 5000))
+        page = self.fetch_page(code, size)
+        if page.empty:
+            return page
+        pages = [page]
+        while len(page) == size:
+            cursor = pd.Timestamp(page["date"].min())
+            page = self.repository.load_daily_page(
+                "index", code, cursor.strftime("%Y-%m-%d"), size,
+            )
+            if page.empty:
+                break
+            pages.append(page)
+        combined = pd.concat(pages, ignore_index=True)
+        return (
+            combined.drop_duplicates("date")
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+
 
 __all__ = ["IndexDailyHistoryService"]
