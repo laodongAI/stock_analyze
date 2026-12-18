@@ -893,7 +893,8 @@ class SQLitePaperAccountRepository:
                                market_value: float | None,
                                marks: Mapping[str, Mapping[str, Any]],
                                source_revision: str) -> dict[str, Any]:
-        if not account_id or not isinstance(as_of, datetime) or as_of.tzinfo is None:
+        if (not account_id or not isinstance(as_of, datetime)
+                or as_of.tzinfo is None or as_of.utcoffset() is None):
             raise ValueError("account_id and timezone-aware as_of are required")
         values = (cash, frozen_cash)
         if any(not isinstance(v, (int, float)) or isinstance(v, bool)
