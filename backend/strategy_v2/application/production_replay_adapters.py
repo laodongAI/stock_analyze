@@ -96,6 +96,8 @@ class LegacyV1StrategySetReplayAdapter:
             and int(record.get("version", version)) == version
         ]
         last_fill_timestamp: dict[str, str] = {}
+        order_events = []
+        sequence: dict[str, int] = defaultdict(int)
         for kind, record in matching:
             if kind == "fill":
                 order_id = (record.get("detail") or {}).get("order_id")
@@ -104,9 +106,7 @@ class LegacyV1StrategySetReplayAdapter:
                         record.get("bar_end") or record.get("bar_at"),
                         naive_zone=ZoneInfo("Asia/Shanghai"),
                     ) or ""
-        order_events = []
-        sequence: dict[str, int] = defaultdict(int)
-        for kind, record in matching:
+                continue
             if kind != "order":
                 continue
             order_id = str(record.get("order_id") or "")
@@ -293,6 +293,9 @@ class V2BacktestReplayAdapter:
                     status = str(payload.get("order_status") or ("filled" if remaining == 0 else "partial"))
                     label = status
                     last_bar_stamp = stamp or last_bar_stamp
+                elif event_type == "ORDER_BAR_PROCESSED":
+                    last_bar_stamp = payload.get("bar_timestamp") or last_bar_stamp
+                    continue
                 elif event_type in {"ORDER_CANCELLED", "ORDER_EXPIRED"}:
                     remaining = int(payload.get("remaining_quantity", order.get("remaining_quantity", 0)))
                     filled = requested - remaining
