@@ -30,7 +30,7 @@ def _runner_result(inputs):
     fingerprint = module.build_replay_fingerprint(**{
         key: inputs[key] for key in (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-            "trade_inputs", "event_inputs", "review_settings",
+            "trade_inputs", "event_inputs", "review_settings", "binding",
         )
     })
     return {
@@ -80,7 +80,7 @@ def test_same_input_replay_runs_both_engines_with_identical_frozen_input(monkeyp
         module.build_replay_fingerprint(**{
             key: inputs[key] for key in (
                 "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-                "trade_inputs", "event_inputs", "review_settings",
+                "trade_inputs", "event_inputs", "review_settings", "binding",
             )
         })["bar_sequence_hash"]
     )
