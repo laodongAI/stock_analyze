@@ -23,6 +23,21 @@ from backend.strategy_v2.application.same_input_replay import (
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 
 
+def _parse_aware_timestamp(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("replay Bar timestamp is invalid") from exc
+    else:
+        raise ValueError("replay Bar timestamp must be a datetime or ISO-8601 string")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("replay Bar timestamp must be timezone-aware")
+    return parsed
+
+
 class FrozenMarketSnapshotV1DataBuilder:
     """Build V1 CodeData only from the immutable OHLCV payload in market_snapshot.
 
@@ -45,7 +60,7 @@ class FrozenMarketSnapshotV1DataBuilder:
         if not isinstance(candidate_map, Mapping):
             raise ValueError("market_snapshot requires candidate_universe_by_timestamp for exact top-10 selection")
         for bar in replay_input.get("bars", []):
-            stamp = datetime.fromisoformat(bar["timestamp"].replace("Z", "+00:00"))
+            stamp = _parse_aware_timestamp(bar["timestamp"])
             utc_key = stamp.astimezone(timezone.utc).isoformat()
             candidates = candidate_map.get(bar["timestamp"]) or candidate_map.get(utc_key)
             if not isinstance(candidates, list) or len(candidates) < 10:
@@ -120,7 +135,7 @@ class FrozenMarketSnapshotV1DataBuilder:
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         expected_stamps = [
-            pd.Timestamp(item["timestamp"]).tz_convert("Asia/Shanghai").tz_localize(None)
+            pd.Timestamp(_parse_aware_timestamp(item["timestamp"])).tz_convert("Asia/Shanghai").tz_localize(None)
             for item in replay_input["bars"]
         ]
         decision = bond[bond["datetime"].isin(expected_stamps)]
@@ -184,7 +199,7 @@ class V1SQLiteFrozenReplayContextBuilder:
         if not code or not timeframe or not run_id or not snapshot_id:
             raise ValueError("frozen V2 context builder requires code, timeframe, run_id and snapshot_id")
         timestamps = [
-            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+            _parse_aware_timestamp(item["timestamp"])
             if isinstance(item["timestamp"], str) else item["timestamp"]
             for item in replay_input["bars"]
         ]
@@ -209,7 +224,7 @@ class V1SQLiteFrozenReplayContextBuilder:
         for row in raw_rows:
             if not isinstance(row, Mapping) or not isinstance(row.get("datetime"), str):
                 raise ValueError("frozen bond_bars require timezone-aware datetime fields")
-            raw_stamp = datetime.fromisoformat(row["datetime"].replace("Z", "+00:00"))
+            raw_stamp = _parse_aware_timestamp(row["datetime"])
             if raw_stamp.tzinfo is None or raw_stamp.utcoffset() is None:
                 raise ValueError("frozen bond_bars timestamps must be timezone-aware")
             key = raw_stamp.astimezone(timezone.utc).isoformat()
@@ -593,8 +608,7 @@ class V2BacktestReplayAdapter:
         if not isinstance(contexts, (list, tuple)) or not contexts:
             raise ValueError("V2 context builder must return a non-empty ordered context sequence")
         expected_timestamps = [
-            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
-            if isinstance(item["timestamp"], str) else item["timestamp"]
+            _parse_aware_timestamp(item["timestamp"])
             for item in replay_input["bars"]
         ]
         actual_timestamps = [item.bar_timestamp for item in contexts]
