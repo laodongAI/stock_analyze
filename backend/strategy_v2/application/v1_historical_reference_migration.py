@@ -240,23 +240,51 @@ def import_v1_historical_records(
                 "invalid_strategy_reference_fields": invalid_strategy_reference_fields,
             })
 
-    # Preserve relational edges that are explicit in V1's ledger schema.
+    # Preserve and reconcile every explicit trade_id relation in V1's ledger.
+    # Missing targets must be reported; silently omitting a dangling edge would
+    # make an incomplete historical graph look like a fully archived one.
     by_id = {}
     for table in ("rs_trade", "rs_fill", "rs_order", "rs_position"):
         if table not in table_names:
             continue
         _, records, pks = _rows(conn, table)
         by_id[table] = {str(row.get(pks[0])): row for row in records}
+    result_by_identity = {
+        (item["source_table"], item["source_key"]): item for item in results
+    }
     for table in ("rs_fill", "rs_order", "rs_position"):
-        if table not in by_id:
+        if table not in table_names:
             continue
         _, records, pks = _rows(conn, table)
         for record in records:
+            source_key = canonical_json({column: record.get(column) for column in pks})
+            relationship = None
             trade_id = record.get("trade_id")
-            if trade_id and str(trade_id) in by_id.get("rs_trade", {}):
-                key = canonical_json({column: record.get(column) for column in pks})
-                archive.put_edge(table, key, "rs_trade", canonical_json({"trade_id": str(trade_id)}),
-                                 "references_trade_id")
+            required = table in {"rs_fill", "rs_position"}
+            if trade_id is None or not str(trade_id).strip():
+                if required:
+                    relationship = {
+                        "field": "trade_id", "target_table": "rs_trade",
+                        "status": "missing_required_reference",
+                    }
+            elif str(trade_id) not in by_id.get("rs_trade", {}):
+                relationship = {
+                    "field": "trade_id", "target_table": "rs_trade",
+                    "target_key": canonical_json({"trade_id": str(trade_id)}),
+                    "status": "unresolved_target",
+                }
+            else:
+                target_key = canonical_json({"trade_id": str(trade_id)})
+                archive.put_edge(
+                    table, source_key, "rs_trade", target_key, "references_trade_id",
+                )
+                relationship = {
+                    "field": "trade_id", "target_table": "rs_trade",
+                    "target_key": target_key, "status": "linked",
+                }
+            result = result_by_identity.get((table, source_key))
+            if result is not None and relationship is not None:
+                result.setdefault("history_relationships", []).append(relationship)
 
     return {
         "source_record_count": len(results),
