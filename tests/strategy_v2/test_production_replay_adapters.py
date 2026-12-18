@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pandas as pd
+
+import backend.strategy_v2.application.production_replay_adapters as adapters
+from backend.strategy_v2.application.same_input_replay import build_replay_fingerprint
+
+
+def _inputs():
+    start = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+    scope = {
+        "code": "123001", "timeframe": "5m",
+        "start": start.isoformat(), "end": (start + timedelta(minutes=10)).isoformat(),
+        "strategy_id": "strategy-a", "strategy_version": 2,
+        "run_id": "replay-run-v2",
+    }
+    return {
+        "market_snapshot": {"as_of": start.isoformat(), "close": 100},
+        "strategy_parameters": {"strategy_id": "strategy-a", "version": 2},
+        "bars": [
+            {"timestamp": start.isoformat()},
+            {"timestamp": (start + timedelta(minutes=5)).isoformat()},
+        ],
+        "execution_parameters": {"fee_rate": 0.0005, "slippage_bps": 5},
+        "trade_inputs": {"starting_cash": 20000, "account_name": "same-input-test"},
+        "event_inputs": {"events": []},
+        "review_settings": {"mfe_mae": True},
+        "binding": {"snapshot_id": "suite-snapshot-v2"},
+        "market_snapshot_id": "market-snapshot-1",
+        "bar_components": [
+            {name: {"suite_snapshot_id": "suite-snapshot-v2",
+                    "snapshot_id": "market-snapshot-1", "bar_index": index}
+             for name in ("selection", "buy", "sell", "risk", "execution")}
+            for index in range(2)
+        ],
+        "replay_scope": scope,
+    }
+
+
+def _fingerprint(inputs):
+    return build_replay_fingerprint(**{
+        key: inputs[key] for key in (
+            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+            "trade_inputs", "event_inputs", "review_settings", "binding",
+            "bar_components", "replay_scope",
+        )
+    })
+
+
+def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stream(monkeypatch):
+    inputs = _inputs()
+    strategy = SimpleNamespace(strategy_id="strategy-a")
+    data = {"123001": SimpleNamespace(frame=pd.DataFrame({"close": [100.0, 101.0]}))}
+
+    def fake_replay(data_by_code, sets, **kwargs):
+        sink = kwargs["sink"]
+        sink("order", {
+            "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
+            "code": "123001", "side": "BUY", "quantity": 100, "filled": 0,
+            "status": "pending", "signal_at": "2026-12-15 09:30:00", "reason": "entry",
+        })
+        for index, (qty, filled, bar_end) in enumerate([
+            (40, 40, "2026-12-15 09:35:00"),
+            (60, 100, "2026-12-15 09:40:00"),
+        ]):
+            sink("fill", {
+                "strategy_id": "strategy-a", "version": 2, "side": "BUY",
+                "detail": {"order_id": "o1"}, "bar_end": bar_end,
+                "price": 100 + index, "quantity": qty, "fee": 2.5,
+                "fill_id": f"f{index + 1}",
+            })
+            sink("order", {
+                "strategy_id": "strategy-a", "version": 2, "order_id": "o1",
+                "code": "123001", "side": "BUY", "quantity": 100, "filled": filled,
+                "status": "filled" if filled == 100 else "pending",
+                "signal_at": "2026-12-15 09:30:00", "reason": "entry",
+            })
+        sink("account", {"strategy_id": "strategy-a", "version": 2, "cash": 8995})
+        sink("position", {
+            "strategy_id": "strategy-a", "version": 2, "position_id": "p1",
+            "code": "123001", "quantity": 100, "status": "open",
+        })
+        return {"sets": [{"strategy_id": "strategy-a", "trades": [], "metrics": {"trades": 0}}]}
+
+    monkeypatch.setattr(adapters, "replay_v1", fake_replay)
+    adapter = adapters.LegacyV1StrategySetReplayAdapter(
+        data_builder=lambda _: data,
+        strategy_set_resolver=lambda _: [strategy],
+    )
+    result = adapter(inputs)
+
+    assert result["input_fingerprint"] == _fingerprint(inputs)
+    assert [item["filled_quantity"] for item in result["order_events"]] == [0, 40, 100]
+    assert [item["quantity"] for item in result["fills"]] == [40, 60]
+    assert result["economic_ledger"]["position_quantity"] == 100
+    assert result["economic_ledger"]["market_value"] == 10100
+
+
+def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
+    inputs = _inputs()
+    signal_at = "2026-12-15T02:00:00+00:00"
+    fill_at = "2026-12-15T02:05:00+00:00"
+
+    class Runner:
+        def __init__(self):
+            self.kwargs = None
+
+        def run(self, **kwargs):
+            self.kwargs = kwargs
+            return SimpleNamespace(
+                report={
+                    "orders": [{
+                        "order_id": "v2-order", "quantity": 100, "remaining_quantity": 0,
+                        "side": "BUY", "signal_timestamp": signal_at, "status": "filled",
+                    }],
+                    "execution_events": [
+                        {"event_type": "ORDER_SUBMITTED", "reference_id": "v2-order",
+                         "payload": {"signal_timestamp": signal_at}},
+                        {"event_type": "ORDER_BAR_PROCESSED", "reference_id": "v2-order",
+                         "payload": {"bar_timestamp": fill_at}},
+                        {"event_type": "FILL_RECORDED", "reference_id": "fill-v2",
+                         "payload": {"order_id": "v2-order", "fill_timestamp": fill_at,
+                                     "remaining_quantity": 0, "order_status": "filled"}},
+                    ],
+                    "fills": [{
+                        "order_id": "v2-order", "fill_id": "fill-v2", "timestamp": fill_at,
+                        "quantity": 100, "price": 100, "fee": 5, "symbol": "123001", "side": "BUY",
+                    }],
+                    "trade_reconstruction": {"closed_trades": [], "open_lots": []},
+                    "metrics": {"fill_count": 1, "fees": 5},
+                    "blockers": [],
+                    "status": "blocked",
+                    "report_id": "report-1", "report_hash": "hash-1",
+                },
+                account={
+                    "cash": 9995,
+                    "positions": [{"symbol": "123001", "quantity": 100}],
+                },
+            )
+
+    runner = Runner()
+    contexts = [SimpleNamespace(symbol="123001", features={"bond_price": 101.0})]
+    adapter = adapters.V2BacktestReplayAdapter(
+        runner=runner,
+        context_builder=lambda _: (contexts, {}),
+    )
+    result = adapter(inputs)
+
+    assert result["input_fingerprint"] == _fingerprint(inputs)
+    assert runner.kwargs["run_id"] == "replay-run-v2"
+    assert [item["status"] for item in result["order_events"]] == ["open", "filled"]
+    assert result["fills"][0]["event_key"] == "v2-order"
+    assert result["economic_ledger"]["market_value"] == 10100
+    assert result["review"]["trade_reconstruction"]["open_lots"] == []
