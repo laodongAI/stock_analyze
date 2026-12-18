@@ -79,7 +79,7 @@ class MarketDataSyncService:
                 if last >= expected:
                     return local
             cooldown_at = self.gap_cooldown.get(gap_key)
-            if (last is not None and cooldown_at is not None
+            if (cooldown_at is not None
                     and self.monotonic() - cooldown_at < self.gap_cooldown_seconds):
                 return local
             if last is None:
