@@ -235,3 +235,51 @@ def test_nested_strategy_reference_without_version_is_reported():
     assert _invalid_strategy_reference_fields("rs_backtest", record) == [
         "results_json.experiments[0]"
     ]
+
+
+def test_dangling_trade_id_is_reported_and_blocks_historical_relationship_acceptance(
+    tmp_path, monkeypatch,
+):
+    import sqlite3
+    from backend.strategy_v2.application.v1_migration_runner import (
+        _reconcile_historical_links,
+    )
+
+    old = getattr(store._local, "conn", None)
+    if old is not None:
+        old.close()
+        delattr(store._local, "conn")
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "dangling-v1.db"))
+    strategy_set_store.ensure_schema()
+    source = store.connect()
+    source.execute(
+        """INSERT INTO rs_fill(
+            fill_id,source,strategy_id,version,trade_id,code,side,stage,
+            signal_at,bar_at,bar_end,price,reference_price,quantity,fee,
+            reason,detail_json,day
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("dangling-fill", "paper", "missing-strategy", 1, "missing-trade",
+         "123001", "BUY", "probe", "2026-12-01 09:30:00",
+         "2026-12-01 09:35:00", "2026-12-01 09:40:00",
+         100.0, 100.0, 10, 0.1, "fixture", "{}", "2026-12-01"),
+    )
+    source.commit()
+
+    history = import_v1_historical_records(
+        str(tmp_path / "dangling-v2.db"),
+    )
+    result = next(row for row in history["results"] if row["source_table"] == "rs_fill")
+    assert result["history_relationships"] == [{
+        "field": "trade_id",
+        "target_table": "rs_trade",
+        "target_key": '{"trade_id":"missing-trade"}',
+        "status": "unresolved_target",
+    }]
+    reconciliation = _reconcile_historical_links(history)
+    assert reconciliation["unresolved_history_relationship_count"] == 1
+    assert reconciliation["all_historical_relationships_resolved"] is False
+
+    connection = getattr(store._local, "conn", None)
+    if connection is not None:
+        connection.close()
+        delattr(store._local, "conn")
