@@ -226,9 +226,15 @@ class LegacyV1StrategySetReplayAdapter:
             dict(data_by_code), selected_sets,
             versions={strategy_id: version},
             days=scope.get("days") or sorted({
-                pd.Timestamp(item["timestamp"]).tz_convert("Asia/Shanghai").date().isoformat()
+                datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+                    .astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
                 for item in replay_input["bars"]
             }),
+            decision_timestamps=[
+                datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+                    .astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+                for item in replay_input["bars"]
+            ],
             source="same_input_parity",
             sink=sink,
             selection_mod=selection_mod,
