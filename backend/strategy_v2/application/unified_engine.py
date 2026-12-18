@@ -131,7 +131,7 @@ class UnifiedExecutionEngine:
                     / float(curve["equity"]) * 100.0
                 )
             else:
-                risk_state["single_bond_position_pct"] = None
+                risk_state["single_bond_position_pct"] = 0.0 if current_quantity == 0 else None
             risk_state["total_position_pct"] = (
                 float(curve["market_value"]) / float(curve["equity"]) * 100.0
                 if curve.get("market_value") is not None else None

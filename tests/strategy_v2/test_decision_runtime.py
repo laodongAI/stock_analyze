@@ -194,6 +194,7 @@ def test_unified_engine_uses_next_bar_and_paper_ledger(tmp_path) -> None:
         future_bars=[ExecutionBar(next_time, 100, 101, 99, 100, 1000, volume_trusted=True, status_trusted=True, limits_trusted=True, limit_up=120, limit_down=80)],
         order_quantity=20, participation_rate=1, slippage_bps=0, fee_rate=0)
     assert result.decision.signal is SignalType.BUY
+    assert result.decision.evidence["risk_state_blockers"] == []
     assert result.execution is not None and result.execution.fills[0].timestamp > context.bar_timestamp
     assert result.order is not None and result.order["status"] == "filled"
     assert result.fills[0]["timestamp"] == next_time.isoformat()
