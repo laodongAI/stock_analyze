@@ -34,7 +34,9 @@ python -m pytest `
   tests/strategy_v2/test_v1_strategy_lab_migration.py `
   tests/strategy_v2/test_rs_native_ledger_mapping.py `
   tests/strategy_v2/test_full_replay_parity.py `
-  tests/strategy_v2/test_same_input_replay.py
+  tests/strategy_v2/test_same_input_replay.py `
+  tests/strategy_v2/test_production_replay_adapters.py `
+  tests/strategy_v2/test_execution_and_paper_ledger.py
 
 if ($LASTEXITCODE -ne 0) { throw "Migration tests failed; do not migrate the databases." }
 
