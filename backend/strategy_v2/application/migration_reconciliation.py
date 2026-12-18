@@ -1,0 +1,198 @@
+"""Read-only reconciliation audit for the separate V1 and V2 SQLite databases."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any, Mapping
+from urllib.parse import quote
+
+
+_SOURCE_HISTORY_TABLES = (
+    "fusion_strategy_version", "rs_order", "rs_fill", "rs_position",
+    "selection_snapshot", "strategy_ledger",
+)
+_TARGET_HISTORY_TABLES = (
+    "strategy_assets", "strategy_versions", "strategy_suites",
+    "strategy_suite_versions", "suite_snapshots", "strategy_backtest_runs",
+    "strategy_backtest_run_events", "strategy_backtest_decision_evidence",
+    "paper_orders", "paper_fills", "paper_ledger_events",
+)
+_SOURCE_ID_KEYS = {
+    "legacy_source_id", "source_strategy_id", "legacy_strategy_id",
+    "migration_source_id", "source_id", "legacy_id",
+}
+_SOURCE_VERSION_KEYS = {"legacy_version", "source_version", "legacy_strategy_version"}
+
+
+def _connect_readonly(path: Path) -> sqlite3.Connection:
+    resolved = path.resolve()
+    uri = f"file:{quote(resolved.as_posix(), safe='/:')}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only=ON")
+    return connection
+
+
+def _table_names(connection: sqlite3.Connection) -> list[str]:
+    return [
+        row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+    ]
+
+
+def _row_counts(connection: sqlite3.Connection, tables: list[str]) -> dict[str, int]:
+    result = {}
+    for table in tables:
+        escaped = table.replace('"', '""')
+        result[table] = int(connection.execute(f'SELECT COUNT(*) FROM "{escaped}"').fetchone()[0])
+    return result
+
+
+def _integrity(connection: sqlite3.Connection) -> dict[str, Any]:
+    integrity = [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
+    foreign_keys = [
+        {
+            "table": str(row[0]), "rowid": row[1],
+            "parent": str(row[2]), "fkid": int(row[3]),
+        }
+        for row in connection.execute("PRAGMA foreign_key_check")
+    ]
+    return {
+        "integrity_check": integrity,
+        "foreign_key_violations": foreign_keys,
+        "integrity_ok": integrity == ["ok"] and not foreign_keys,
+    }
+
+
+def _json_columns(connection: sqlite3.Connection, table: str) -> list[str]:
+    escaped = table.replace('"', '""')
+    columns = [row["name"] for row in connection.execute(f'PRAGMA table_info("{escaped}")')]
+    return [
+        column for column in columns
+        if column.lower().endswith(("_json", "_payload", "_metadata", "_definition"))
+        or column.lower() in {"metadata", "payload", "definition"}
+    ]
+
+
+def _walk_source_refs(value: Any, refs: list[tuple[str, str | None]]) -> None:
+    if isinstance(value, Mapping):
+        source_id = next((value.get(key) for key in _SOURCE_ID_KEYS if value.get(key) is not None), None)
+        if source_id is not None:
+            source_version = next(
+                (value.get(key) for key in _SOURCE_VERSION_KEYS if value.get(key) is not None), None
+            )
+            refs.append((str(source_id), None if source_version is None else str(source_version)))
+        for child in value.values():
+            _walk_source_refs(child, refs)
+    elif isinstance(value, list):
+        for child in value:
+            _walk_source_refs(child, refs)
+
+
+def _target_source_references(connection: sqlite3.Connection, tables: list[str]) -> dict[str, Any]:
+    references: list[tuple[str, str | None]] = []
+    scanned_rows = 0
+    scanned_columns = []
+    for table in tables:
+        json_columns = _json_columns(connection, table)
+        if not json_columns:
+            continue
+        escaped_table = table.replace('"', '""')
+        escaped_columns = ",".join(f'"{column.replace(chr(34), chr(34)*2)}"' for column in json_columns)
+        for row in connection.execute(f'SELECT {escaped_columns} FROM "{escaped_table}"'):
+            scanned_rows += 1
+            for raw in row:
+                if not isinstance(raw, str) or not raw:
+                    continue
+                try:
+                    parsed = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                _walk_source_refs(parsed, references)
+        scanned_columns.extend(f"{table}.{column}" for column in json_columns)
+    counts: dict[tuple[str, str | None], int] = {}
+    for reference in references:
+        counts[reference] = counts.get(reference, 0) + 1
+    duplicates = [
+        {"source_id": key[0], "source_version": key[1], "reference_count": count}
+        for key, count in sorted(counts.items()) if count > 1
+    ]
+    return {
+        "references": [
+            {"source_id": key[0], "source_version": key[1], "reference_count": count}
+            for key, count in sorted(counts.items())
+        ],
+        "duplicate_source_references": duplicates,
+        "scanned_json_rows": scanned_rows,
+        "scanned_json_columns": sorted(set(scanned_columns)),
+    }
+
+
+def audit_strategy_migration_databases(
+    v1_database: str | Path,
+    v2_database: str | Path,
+) -> dict[str, Any]:
+    """Audit two distinct database files without modifying either database.
+
+    This report does not infer that a source row was migrated merely because a
+    target row exists. Proven source-to-target mapping requires explicit source
+    identifiers in target metadata or a migration ledger.
+    """
+    v1_path, v2_path = Path(v1_database), Path(v2_database)
+    if v1_path.resolve() == v2_path.resolve():
+        raise ValueError("V1 and V2 must remain separate SQLite database files")
+    if not v1_path.is_file() or not v2_path.is_file():
+        raise FileNotFoundError("both V1 and V2 SQLite database files must exist")
+
+    with _connect_readonly(v1_path) as v1, _connect_readonly(v2_path) as v2:
+        v1_tables, v2_tables = _table_names(v1), _table_names(v2)
+        v1_counts, v2_counts = _row_counts(v1, v1_tables), _row_counts(v2, v2_tables)
+        v1_integrity, v2_integrity = _integrity(v1), _integrity(v2)
+        source_counts = {name: v1_counts[name] for name in _SOURCE_HISTORY_TABLES if name in v1_counts}
+        target_counts = {name: v2_counts[name] for name in _TARGET_HISTORY_TABLES if name in v2_counts}
+        migration_tables = [name for name in v2_tables if "migration" in name.lower() or "import_ledger" in name.lower()]
+        migration_counts = {name: v2_counts[name] for name in migration_tables}
+        source_refs = _target_source_references(v2, v2_tables)
+        source_version_count = source_counts.get("fusion_strategy_version")
+        has_source_refs = bool(source_refs["references"])
+        has_migration_ledger = bool(migration_tables)
+        return {
+            "schema_version": 1,
+            "read_only": True,
+            "databases": {
+                "v1": {"path": str(v1_path.resolve()), "table_count": len(v1_tables),
+                       "row_counts": v1_counts, **v1_integrity},
+                "v2": {"path": str(v2_path.resolve()), "table_count": len(v2_tables),
+                       "row_counts": v2_counts, **v2_integrity},
+            },
+            "source_history_counts": source_counts,
+            "target_history_counts": target_counts,
+            "migration_ledger_counts": migration_counts,
+            "source_reference_audit": source_refs,
+            "acceptance": {
+                "separate_database_files": True,
+                "v1_integrity_ok": v1_integrity["integrity_ok"],
+                "v2_integrity_ok": v2_integrity["integrity_ok"],
+                "foreign_keys_clean": (
+                    not v1_integrity["foreign_key_violations"]
+                    and not v2_integrity["foreign_key_violations"]
+                ),
+                "migration_ledger_present": has_migration_ledger,
+                "source_version_rows_identified": source_version_count is not None,
+                "source_to_target_mapping_proven": has_source_refs and has_migration_ledger,
+                "duplicate_source_references_absent": not source_refs["duplicate_source_references"],
+                "historical_references_proven": False,
+            },
+            "limitations": [
+                "This audit is read-only and never merges the V1 and V2 databases.",
+                "Source/target row-count equality is not proof of semantic migration.",
+                "Historical combo, snapshot, order, fill and review linkage requires explicit source IDs and a complete migration ledger.",
+                "Static PRESETS and strategy_lab definitions are code assets and are not counted as database rows.",
+                "Current order/account/position rows do not reconstruct historical point-in-time state without append-only events.",
+            ],
+        }
+
+
+__all__ = ["audit_strategy_migration_databases"]
