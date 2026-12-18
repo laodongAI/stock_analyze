@@ -396,7 +396,7 @@ class LegacyV1StrategySetReplayAdapter:
             records.append((str(kind), dict(record)))
 
         replay_days = sorted({
-            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+            _parse_aware_timestamp(item["timestamp"])
                 .astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
             for item in replay_input["bars"]
         })
@@ -414,7 +414,7 @@ class LegacyV1StrategySetReplayAdapter:
             versions={strategy_id: version},
             days=replay_days,
             decision_timestamps=[
-                datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+                _parse_aware_timestamp(item["timestamp"])
                     .astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
                 for item in replay_input["bars"]
             ],
