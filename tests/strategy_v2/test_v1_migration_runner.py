@@ -91,4 +91,5 @@ def test_historical_reference_reconciliation_fails_closed_on_malformed_bindings(
     })
 
     assert result["invalid_strategy_reference_field_count"] == 1
+    assert result["by_source_table"]["rs_event"]["invalid_strategy_reference_fields"] == 1
     assert result["all_explicit_references_linked"] is False

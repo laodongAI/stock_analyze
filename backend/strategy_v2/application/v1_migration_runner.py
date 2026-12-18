@@ -77,11 +77,13 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
         counts = by_table.setdefault(table, {
             "records": 0, "linked": 0, "unresolved": 0, "unbound": 0,
             "invalid_json_reference_fields": 0,
+            "invalid_strategy_reference_fields": 0,
         })
         counts["records"] += 1
         malformed_fields = list(record.get("invalid_json_reference_fields", []))
         malformed_strategy_fields = list(record.get("invalid_strategy_reference_fields", []))
         if malformed_strategy_fields:
+            counts["invalid_strategy_reference_fields"] += len(malformed_strategy_fields)
             invalid_strategy_refs.append({
                 "source_table": table,
                 "source_key": record["source_key"],
