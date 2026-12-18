@@ -472,16 +472,25 @@ class LegacyV1StrategySetReplayAdapter:
             filled = int(record.get("filled") or 0)
             if requested <= 0 or filled < 0 or filled > requested:
                 raise ValueError("V1 persisted order snapshot has invalid requested/filled quantity")
-            stamp = last_fill_timestamp.get(order_id) or _aware_timestamp(
+            stamp = _aware_timestamp(
+                record.get("event_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
+            ) or last_fill_timestamp.get(order_id) or _aware_timestamp(
                 record.get("signal_at"), naive_zone=ZoneInfo("Asia/Shanghai"),
             )
+            raw_status = str(record.get("status") or "pending").lower()
+            if raw_status == "pending" and filled == 0:
+                event_label, status = "created", "open"
+            elif raw_status == "pending" and filled > 0:
+                event_label, status = "partial", "partial"
+            else:
+                event_label, status = raw_status, raw_status
             order_events.append({
                 "order_key": canonical_order_keys[order_id],
                 "event_sequence": sequence[order_id],
                 "bar_timestamp": stamp,
                 "side": str(record.get("side") or "").upper(),
-                "event": str(record.get("status") or "pending"),
-                "status": str(record.get("status") or "pending"),
+                "event": event_label,
+                "status": status,
                 "requested_quantity": requested,
                 "filled_quantity": filled,
                 "remaining_quantity": requested - filled,
