@@ -279,7 +279,7 @@ def test_frozen_market_snapshot_v1_builder_preserves_warmup_but_bounds_future_da
     payload["bars"] = [{"timestamp": item.astimezone(timezone.utc).isoformat()} for item in window]
     payload["market_snapshot"] = {
         "code": "123001", "bar_minutes": 5, "stock_code": "600000",
-        "index_code": "399006", "candidate_universe_by_timestamp": _candidate_map(payload["bars"]), "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
+        "index_code": "399006", "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "bond-rev", "stock": "stock-rev", "index": "index-rev"},
         "bond_bars": rows(stamps), "stock_bars": rows(stamps),
         "index_bars": rows(stamps), "execution_bars": rows(stamps),
@@ -316,7 +316,7 @@ def test_frozen_market_snapshot_v1_builder_rejects_missing_frozen_bar():
                        {"timestamp": stamps[-1].astimezone(timezone.utc).isoformat()}]
     payload["market_snapshot"] = {
         "code": "123001", "bar_minutes": 5, "stock_code": "600000",
-        "index_code": "399006",
+        "index_code": "399006", "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "bond-rev", "stock": "stock-rev", "index": "index-rev"},
         "bond_bars": rows, "stock_bars": rows, "index_bars": rows,
         "execution_bars": rows,
@@ -437,6 +437,7 @@ def test_frozen_market_snapshot_v1_builder_rejects_naive_bar_timestamps():
     }
     payload["market_snapshot"] = {
         "code": "123001", "stock_code": "600000", "index_code": "399006",
+        "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "b", "stock": "s", "index": "i"},
         "bond_bars": [row], "stock_bars": [row], "index_bars": [row],
         "execution_bars": [row],
