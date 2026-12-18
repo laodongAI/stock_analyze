@@ -73,3 +73,22 @@ def test_archive_only_legacy_trading_kind_cannot_count_as_fully_migrated(tmp_pat
     if conn is not None:
         conn.close()
         delattr(store._local, "conn")
+
+
+def test_historical_reference_reconciliation_fails_closed_on_malformed_bindings():
+    from backend.strategy_v2.application.v1_migration_runner import (
+        _reconcile_historical_links,
+    )
+
+    result = _reconcile_historical_links({
+        "results": [{
+            "source_table": "rs_event",
+            "source_key": "event-1",
+            "strategy_links": [{"role": "unbound_record", "status": "archived_unbound"}],
+            "invalid_json_reference_fields": [],
+            "invalid_strategy_reference_fields": ["version"],
+        }]
+    })
+
+    assert result["invalid_strategy_reference_field_count"] == 1
+    assert result["all_explicit_references_linked"] is False

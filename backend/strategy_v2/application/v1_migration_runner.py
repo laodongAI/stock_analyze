@@ -207,6 +207,8 @@ def run_v1_migration_batch(
     all_accounted = (
         not missing and not digest_mismatches
         and not history_missing_records and not history_digest_mismatches
+        and history_manifest_count == history_expected
+        and len(history["results"]) == history_expected
         and not unaccounted_statuses
         and accounted_statuses == strategy_reconciliation["expected"]
         and int(source.get("legacy_typed_strategy", {}).get("orphan_definition_count", 0)) == 0
@@ -229,6 +231,11 @@ def run_v1_migration_batch(
             "manifested_strategy_sources": len(manifest_statuses),
             "history_expected": history_expected,
             "history_manifested": history_manifest_count,
+            "history_result_count": len(history["results"]),
+            "history_count_reconciled": (
+                history_manifest_count == history_expected
+                and len(history["results"]) == history_expected
+            ),
             "imported_blocked": imported,
             "deduplicated_alias": aliases,
             "excluded": excluded,
