@@ -16,7 +16,7 @@ def _fingerprint():
             "market_snapshot_hash", "strategy_parameters_hash",
             "bar_sequence_hash", "execution_parameters_hash",
             "trade_input_hash", "event_input_hash", "review_settings_hash",
-            "suite_binding_hash", "bar_component_input_hash",
+            "suite_binding_hash", "bar_component_input_hash", "replay_scope_hash",
         )
     }
 
@@ -55,7 +55,10 @@ def _case():
     }
     fingerprint = _fingerprint()
     binding = {"snapshot_id": "suite-snapshot-1"}
+    replay_scope = {"code": "123001", "timeframe": "5m", "start": start.isoformat(),
+                    "end": (start + timedelta(minutes=5)).isoformat()}
     fingerprint["suite_binding_hash"] = module._sha256(binding)
+    fingerprint["replay_scope_hash"] = module._sha256(replay_scope)
     fingerprint["bar_component_input_hash"] = module._sha256(
         [item["components"] for item in bars]
     )
@@ -68,6 +71,7 @@ def _case():
     ).hexdigest()
     return {
         "binding": binding,
+        "replay_scope": replay_scope,
         "market_snapshot_id": "market-snapshot-1",
         "input_fingerprint": fingerprint,
         "bars": bars,
