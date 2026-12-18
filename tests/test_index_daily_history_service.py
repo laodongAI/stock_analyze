@@ -167,7 +167,7 @@ def test_index_daily_history_full_view_uses_exclusive_cursor_pages():
     assert rows["date"].is_monotonic_increasing
     assert rows["date"].is_unique
     assert [call[2] for call in repository.calls] == [
-        None, "2026-09-06", "2026-05-29",
+        None, None, "2026-09-06", "2026-05-29",
     ]
 
 
