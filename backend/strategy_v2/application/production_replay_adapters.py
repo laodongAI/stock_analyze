@@ -395,7 +395,6 @@ def create_production_same_input_replay_service(
     v2_backtest_runner: BacktestRunner,
     v2_context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
     evidence_collector: FusionPaperReplayEvidenceCollector | None = None,
-    v1_review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     v2_order_sizer: Callable[[Any], int | None] | None = None,
     review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
 ) -> SameInputReplayService:
@@ -404,7 +403,7 @@ def create_production_same_input_replay_service(
         v1_runner=LegacyV1StrategySetReplayAdapter(
             data_builder=v1_data_builder,
             strategy_set_resolver=v1_strategy_set_resolver,
-            review_builder=review_builder or v1_review_builder,
+            review_builder=review_builder,
         ),
         v2_runner=V2BacktestReplayAdapter(
             runner=v2_backtest_runner,
