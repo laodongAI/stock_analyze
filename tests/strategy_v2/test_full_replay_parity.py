@@ -383,3 +383,86 @@ def test_full_replay_parity_rejects_fifo_reconstruction_from_another_snapshot(mo
 
     assert result["fifo_accounting"]["status"] == "insufficient_data"
     assert result["status"] == "not_proven"
+
+
+
+def test_fifo_parity_enforces_oldest_entry_fill_consumption_order(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_fills"] = [
+        {"event_key": "buy-1", "fill_id": "buy-fill-1", "side": "BUY", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:05:00+00:00", "execution_sequence": 1,
+         "quantity": 10, "price": 100, "fee": 1},
+        {"event_key": "buy-2", "fill_id": "buy-fill-2", "side": "BUY", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:10:00+00:00", "execution_sequence": 2,
+         "quantity": 10, "price": 102, "fee": 1.02},
+        {"event_key": "sell-1", "fill_id": "sell-fill-1", "side": "SELL", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:15:00+00:00", "execution_sequence": 3,
+         "quantity": 15, "price": 105, "fee": 1.575},
+    ]
+    case["v2_fifo_reconstruction"] = {
+        "method": "FIFO", "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+        "timeframe": "5m",
+        "closed_trade_lots": [
+            {"entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
+             "quantity": 10, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+             "timeframe": "5m", "pnl": 47.95, "entry_fee": 1, "exit_fee": 1.05},
+            {"entry_fill_id": "buy-fill-2", "exit_fill_id": "sell-fill-1",
+             "quantity": 5, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+             "timeframe": "5m", "pnl": 13.965, "entry_fee": 0.51, "exit_fee": 0.525},
+        ],
+        "open_lots": [{
+            "entry_fill_id": "buy-fill-2", "remaining_quantity": 5,
+            "remaining_cost": 510.51, "run_id": "run-1",
+            "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
+        }],
+        "summary": {
+            "buy_quantity": 20, "sell_quantity": 15, "closed_quantity": 15,
+            "open_quantity": 5, "closed_trade_lots": 2, "open_lots": 1,
+        },
+    }
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["fifo_accounting"]["status"] == "parity"
+    assert result["fifo_accounting"]["closed_trade_lots"] == 2
+    assert result["fifo_accounting"]["open_lots"] == 1
+
+
+def test_fifo_parity_rejects_lifo_entry_allocation(monkeypatch):
+    _patch_combo(monkeypatch)
+    case = _case()
+    case["v2_fills"] = [
+        {"event_key": "buy-1", "fill_id": "buy-fill-1", "side": "BUY", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:05:00+00:00", "execution_sequence": 1,
+         "quantity": 10, "price": 100, "fee": 1},
+        {"event_key": "buy-2", "fill_id": "buy-fill-2", "side": "BUY", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:10:00+00:00", "execution_sequence": 2,
+         "quantity": 10, "price": 102, "fee": 1.02},
+        {"event_key": "sell-1", "fill_id": "sell-fill-1", "side": "SELL", "symbol": "123001",
+         "bar_timestamp": "2026-12-15T02:15:00+00:00", "execution_sequence": 3,
+         "quantity": 15, "price": 105, "fee": 1.575},
+    ]
+    fifo = case["v2_fifo_reconstruction"]
+    fifo["closed_trade_lots"] = [
+        {"entry_fill_id": "buy-fill-2", "exit_fill_id": "sell-fill-1",
+         "quantity": 10, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+         "timeframe": "5m", "pnl": 28.93, "entry_fee": 1.02, "exit_fee": 1.05},
+        {"entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
+         "quantity": 5, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
+         "timeframe": "5m", "pnl": 23.975, "entry_fee": 0.5, "exit_fee": 0.525},
+    ]
+    fifo["open_lots"] = [{
+        "entry_fill_id": "buy-fill-1", "remaining_quantity": 5,
+        "remaining_cost": 500.5, "run_id": "run-1",
+        "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
+    }]
+    fifo["summary"] = {
+        "buy_quantity": 20, "sell_quantity": 15, "closed_quantity": 15,
+        "open_quantity": 5, "closed_trade_lots": 2, "open_lots": 1,
+    }
+
+    result = module.run_full_replay_parity(case)
+
+    assert result["fifo_accounting"]["status"] == "diverged"
+    assert result["status"] == "diverged"

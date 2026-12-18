@@ -517,7 +517,8 @@ def _audit_fifo_reconstruction(
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Closed FIFO lot is missing fill lineage or fee/PnL allocation."}
     expected_open = sorted(
-        (lot["fill_id"], int(lot["remaining"]))
+        (lot["fill_id"], int(lot["remaining"]),
+         round(float(lot["unit_cost"]) * int(lot["remaining"]), 8))
         for symbol_lots in queues.values() for lot in symbol_lots if lot["remaining"] > 0
     )
     actual_open = []
@@ -534,7 +535,14 @@ def _audit_fifo_reconstruction(
         ):
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Open FIFO lot has invalid run/snapshot/timeframe/quantity binding."}
-        actual_open.append((str(lot.get("entry_fill_id")), int(lot["remaining_quantity"])))
+        try:
+            remaining_cost = round(float(lot["remaining_cost"]), 8)
+        except (KeyError, TypeError, ValueError):
+            return {"status": "insufficient_data", "comparable": False,
+                    "reason": "Open FIFO lot is missing its remaining cost basis."}
+        actual_open.append((
+            str(lot.get("entry_fill_id")), int(lot["remaining_quantity"]), remaining_cost,
+        ))
     expected_closed_sorted = sorted(expected_closed)
     actual_closed_sorted = sorted(actual_closed)
     if expected_closed_sorted != actual_closed_sorted or sorted(actual_open) != expected_open:
