@@ -27,7 +27,7 @@ def _inputs():
         "execution_parameters": {"fee_rate": 0.0005, "slippage_bps": 5},
         "trade_inputs": {"starting_cash": 20000, "account_name": "same-input-test"},
         "event_inputs": {"events": []},
-        "review_settings": {"mfe_mae": True},
+        "review_settings": {"mfe_mae": True, "review_builder_id": "review-v1-v2-v1"},
         "binding": {"snapshot_id": "suite-snapshot-v2"},
         "market_snapshot_id": "market-snapshot-1",
         "bar_components": [
