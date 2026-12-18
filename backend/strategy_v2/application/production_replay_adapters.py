@@ -79,9 +79,18 @@ class LegacyV1StrategySetReplayAdapter:
             raise ValueError("V1 replay scope requires a fingerprinted positive selection_mod")
         if not execution.get("cost_scale") or not execution.get("v1_cost_model_id"):
             raise ValueError("V1 replay requires fingerprinted cost_scale and v1_cost_model_id")
-        data_by_code = self._data_builder(replay_input)
-        if not isinstance(data_by_code, Mapping) or not data_by_code:
-            raise ValueError("V1 data builder returned an empty data_by_code mapping")
+        expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
+        if expected_fingerprint != _fingerprint(replay_input):
+            raise ValueError("V1 adapter received a mutated replay input fingerprint")
+        built = self._data_builder(replay_input)
+        if (
+            not isinstance(built, Mapping)
+            or built.get("input_fingerprint") != expected_fingerprint
+            or not isinstance(built.get("data_by_code"), Mapping)
+            or not built["data_by_code"]
+        ):
+            raise ValueError("V1 data builder must attest to the exact replay fingerprint and return data_by_code")
+        data_by_code = built["data_by_code"]
         strategy_sets = self._strategy_set_resolver(replay_input)
         selected_sets = [item for item in strategy_sets if item.strategy_id == strategy_id]
         if len(selected_sets) != 1:
@@ -212,7 +221,7 @@ class LegacyV1StrategySetReplayAdapter:
             if self._review_builder else None
         )
         return {
-            "input_fingerprint": _fingerprint(replay_input),
+            "input_fingerprint": expected_fingerprint,
             "order_events": order_events,
             "fills": fills,
             "economic_ledger": economic_ledger,
@@ -252,7 +261,16 @@ class V2BacktestReplayAdapter:
             raise ValueError("V2 replay binding requires the approved suite snapshot_id")
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("V2 replay scope requires a unique run_id")
-        contexts, future_bars = self._context_builder(replay_input)
+        expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
+        if expected_fingerprint != _fingerprint(replay_input):
+            raise ValueError("V2 adapter received a mutated replay input fingerprint")
+        built = self._context_builder(replay_input)
+        if (
+            not isinstance(built, tuple) or len(built) != 3
+            or built[2] != expected_fingerprint
+        ):
+            raise ValueError("V2 context builder must return contexts, future bars and the exact replay fingerprint")
+        contexts, future_bars, _attested_fingerprint = built
         trade = replay_input["trade_inputs"]
         execution = replay_input["execution_parameters"]
         if not execution.get("execution_model_id"):
@@ -409,7 +427,7 @@ class V2BacktestReplayAdapter:
             if self._review_builder else None
         )
         return {
-            "input_fingerprint": _fingerprint(replay_input),
+            "input_fingerprint": expected_fingerprint,
             "order_events": order_events,
             "fills": fills,
             "economic_ledger": economic_ledger,
