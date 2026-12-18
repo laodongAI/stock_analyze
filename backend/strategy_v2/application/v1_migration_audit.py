@@ -505,10 +505,21 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
         )
     }
 
-    conn.close()
-
+    # The legacy typed-strategy tables also live in the V1 file. Query them
+    # through the same read-only connection instead of calling a repository
+    # facade whose ensure_schema() mutates the source database.
     from stock_analysis import strategy_repository as v2_repository
-    target_versions = v2_repository.list_all_versions(limit=limit)
+    if "strategy_definition_version" in tables:
+        version_rows = conn.execute(
+            """SELECT strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at
+               FROM strategy_definition_version
+               ORDER BY strategy_id,version LIMIT ?""",
+            (max(1, min(int(limit), 20000)),),
+        ).fetchall()
+        target_versions = [v2_repository._decode(row) for row in version_rows]
+    else:
+        target_versions = []
+    conn.close()
     target_kinds = Counter(str(row.get("kind") or "unknown") for row in target_versions)
 
     # The backend.strategy_v2 repository is a distinct native target from the
