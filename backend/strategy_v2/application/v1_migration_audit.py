@@ -299,6 +299,10 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                     else:
                         status = "invalid_alias_target"
                         invalid_alias += 1
+                elif status == "archived_only_blocked":
+                    # Unsupported legacy kinds are still fully accounted for as
+                    # immutable raw history, but are not native executable assets.
+                    archived_only += 1
                 elif status.startswith("excluded_"):
                     excluded += 1
                 else:
@@ -309,10 +313,11 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                 "manifest_status": manifest_status,
                 "alias_validated": status == "deduplicated_alias",
             })
-        accounted = imported + aliases + excluded
+        accounted = imported + aliases + archived_only + excluded
         report[family] = {
             "source_total": len(records), "imported_count": imported,
-            "alias_count": aliases, "excluded_count": excluded,
+            "alias_count": aliases, "archived_only_blocked_count": archived_only,
+            "excluded_count": excluded,
             "missing_count": missing, "digest_mismatch_count": mismatched,
             "unknown_status_count": unknown,
             "invalid_alias_count": invalid_alias,

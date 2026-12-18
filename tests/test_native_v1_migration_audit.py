@@ -291,3 +291,33 @@ def test_legacy_history_inventory_reports_invalid_json_fields():
         "reason": "invalid_source_json",
     }]
     connection.close()
+
+
+
+def test_archived_only_blocked_source_is_accounted_without_becoming_native_import():
+    from backend.strategy_v2.application.v1_migration_audit import (
+        _source_manifest_reconciliation,
+    )
+
+    families = {
+        "legacy_typed_strategy": [
+            {"strategy_id": "legacy_combo", "version": 1, "source_digest": "combo-digest"},
+        ],
+    }
+    manifest = [{
+        "source_family": "legacy_typed_strategy",
+        "source_id": "legacy_combo",
+        "source_version": 1,
+        "source_digest": "combo-digest",
+        "status": "archived_only_blocked",
+        "targets": {},
+    }]
+
+    report = _source_manifest_reconciliation(families, manifest)
+    family = report["legacy_typed_strategy"]
+    assert family["source_total"] == 1
+    assert family["imported_count"] == 0
+    assert family["archived_only_blocked_count"] == 1
+    assert family["accounted_count"] == 1
+    assert family["unaccounted_count"] == 0
+    assert family["unknown_status_count"] == 0
