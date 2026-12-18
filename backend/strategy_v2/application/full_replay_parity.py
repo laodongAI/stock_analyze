@@ -1,0 +1,357 @@
+"""End-to-end same-input V1/V2 replay parity over bars, orders, fills and review.
+
+This orchestrator uses the production per-bar decision parity adapters, then
+compares persisted order/fill evidence and economic account outcomes. V1's
+weighted-average ledger and V2's FIFO lots remain distinct accounting methods;
+the comparison is on economic outcomes, not lot presentation.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime
+import hashlib
+import json
+import math
+from typing import Any, Mapping, Sequence
+
+from backend.strategy_v2.application.combo_parity import run_combo_execution_parity
+
+
+_REQUIRED_FINGERPRINTS = (
+    "market_snapshot_hash",
+    "strategy_parameters_hash",
+    "bar_sequence_hash",
+    "execution_parameters_hash",
+    "trade_input_hash",
+    "event_input_hash",
+    "review_settings_hash",
+)
+_ECONOMIC_LEDGER_FIELDS = (
+    "cash",
+    "position_quantity",
+    "market_value",
+    "total_fees",
+    "net_asset_value",
+    "total_pnl",
+)
+
+
+def _canonical(value: Any) -> str:
+    def normalize(item: Any) -> Any:
+        if item is None or isinstance(item, (str, int, bool)):
+            return item
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("parity evidence contains a non-finite number")
+            return round(item, 10)
+        if isinstance(item, datetime):
+            if item.tzinfo is None:
+                raise ValueError("parity evidence timestamps must be timezone-aware")
+            return item.isoformat()
+        if isinstance(item, Mapping):
+            return {str(key): normalize(val) for key, val in sorted(item.items(), key=lambda pair: str(pair[0]))}
+        if isinstance(item, (list, tuple)):
+            return [normalize(val) for val in item]
+        if hasattr(item, "item"):
+            return normalize(item.item())
+        raise TypeError(f"unsupported parity evidence type: {type(item).__name__}")
+
+    return json.dumps(normalize(value), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _compare_order_lifecycle(
+    v1_events: Sequence[Mapping[str, Any]],
+    v2_events: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    def project(rows: Sequence[Mapping[str, Any]], side: str) -> list[dict[str, Any]]:
+        projected = []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError(f"{side} order lifecycle evidence must contain objects")
+            key = row.get("order_key")
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError(f"{side} order lifecycle evidence requires stable order_key")
+            sequence = row.get("event_sequence", 0)
+            if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
+                raise ValueError(f"{side} order event_sequence must be a non-negative integer")
+            projected.append({
+                "order_key": key,
+                "event_sequence": sequence,
+                "side": str(row.get("side") or "").upper(),
+                "event": str(row.get("event") or row.get("status") or "").lower(),
+                "filled_quantity": int(row.get("filled_quantity") or 0),
+                "remaining_quantity": int(row.get("remaining_quantity") or 0),
+                "cancel_reason": row.get("cancel_reason"),
+            })
+        return sorted(projected, key=lambda item: (item["order_key"], item["event_sequence"]))
+
+    left, right = project(v1_events, "V1"), project(v2_events, "V2")
+    if not left or not right:
+        return {
+            "status": "insufficient_data",
+            "comparable": False,
+            "v1_event_count": len(left),
+            "v2_event_count": len(right),
+        }
+    differences = []
+    for index in range(max(len(left), len(right))):
+        a = left[index] if index < len(left) else None
+        b = right[index] if index < len(right) else None
+        if a != b:
+            differences.append({"index": index, "v1": a, "v2": b})
+    return {
+        "status": "parity" if not differences else "diverged",
+        "comparable": True,
+        "v1_event_count": len(left),
+        "v2_event_count": len(right),
+        "difference_count": len(differences),
+        "differences": differences[:200],
+        "v1": left,
+        "v2": right,
+    }
+
+
+def _aggregate_fills(rows: Sequence[Mapping[str, Any]], side: str) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"quantity": 0, "amount": 0.0, "fee": 0.0, "partial_fill_count": 0}
+    )
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError(f"{side} fill evidence must contain objects")
+        key = row.get("event_key")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"{side} fill evidence requires stable event_key")
+        quantity = row.get("quantity")
+        price = row.get("effective_price", row.get("price"))
+        fee = row.get("fee", 0.0)
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+            raise ValueError(f"{side} fill quantity must be a positive integer")
+        if (not isinstance(price, (int, float)) or isinstance(price, bool)
+                or not math.isfinite(float(price)) or float(price) <= 0):
+            raise ValueError(f"{side} fill price must be finite and positive")
+        if (not isinstance(fee, (int, float)) or isinstance(fee, bool)
+                or not math.isfinite(float(fee)) or float(fee) < 0):
+            raise ValueError(f"{side} fill fee must be finite and non-negative")
+        item = grouped[key]
+        item["quantity"] += quantity
+        item["amount"] += quantity * float(price)
+        item["fee"] += float(fee)
+        item["partial_fill_count"] += 1
+    for item in grouped.values():
+        item["effective_price"] = item["amount"] / item["quantity"]
+        del item["amount"]
+    return dict(grouped)
+
+
+def _compare_fills(
+    v1_fills: Sequence[Mapping[str, Any]],
+    v2_fills: Sequence[Mapping[str, Any]],
+    *,
+    price_tolerance: float,
+    fee_tolerance: float,
+) -> dict[str, Any]:
+    left = _aggregate_fills(v1_fills, "V1")
+    right = _aggregate_fills(v2_fills, "V2")
+    if not left or not right:
+        return {
+            "status": "insufficient_data",
+            "comparable": False,
+            "v1_fill_event_count": len(left),
+            "v2_fill_event_count": len(right),
+        }
+    differences = []
+    for key in sorted(set(left) | set(right)):
+        a, b = left.get(key), right.get(key)
+        if a is None or b is None:
+            differences.append({"event_key": key, "v1": a, "v2": b, "kind": "missing_event"})
+            continue
+        delta_price = abs(a["effective_price"] - b["effective_price"])
+        delta_fee = abs(a["fee"] - b["fee"])
+        if (
+            a["quantity"] != b["quantity"]
+            or delta_price > price_tolerance
+            or delta_fee > fee_tolerance
+        ):
+            differences.append({
+                "event_key": key,
+                "quantity": {"v1": a["quantity"], "v2": b["quantity"]},
+                "effective_price": {
+                    "v1": round(a["effective_price"], 8),
+                    "v2": round(b["effective_price"], 8),
+                    "delta": round(delta_price, 8),
+                },
+                "fee": {
+                    "v1": round(a["fee"], 8),
+                    "v2": round(b["fee"], 8),
+                    "delta": round(delta_fee, 8),
+                },
+                "partial_fill_count": {
+                    "v1": a["partial_fill_count"], "v2": b["partial_fill_count"],
+                },
+            })
+    return {
+        "status": "parity" if not differences else "diverged",
+        "comparable": True,
+        "v1_fill_event_count": len(left),
+        "v2_fill_event_count": len(right),
+        "v1_partial_fill_count": sum(item["partial_fill_count"] for item in left.values()),
+        "v2_partial_fill_count": sum(item["partial_fill_count"] for item in right.values()),
+        "difference_count": len(differences),
+        "differences": differences[:200],
+        "tolerances": {"effective_price": price_tolerance, "fee": fee_tolerance},
+    }
+
+
+def _compare_economic_ledgers(v1: Mapping[str, Any], v2: Mapping[str, Any]) -> dict[str, Any]:
+    missing = {
+        side: [field for field in _ECONOMIC_LEDGER_FIELDS if field not in ledger]
+        for side, ledger in (("v1", v1), ("v2", v2))
+    }
+    if any(missing.values()):
+        return {"status": "insufficient_data", "comparable": False, "missing_fields": missing}
+    differences = {}
+    for field in _ECONOMIC_LEDGER_FIELDS:
+        a, b = v1[field], v2[field]
+        if (not isinstance(a, (int, float)) or isinstance(a, bool)
+                or not isinstance(b, (int, float)) or isinstance(b, bool)
+                or not math.isfinite(float(a)) or not math.isfinite(float(b))):
+            raise ValueError(f"economic ledger field {field} must be finite numeric")
+        tolerance = 1e-6 if field == "position_quantity" else 0.01
+        if abs(float(a) - float(b)) > tolerance:
+            differences[field] = {
+                "v1": float(a), "v2": float(b),
+                "delta": float(b) - float(a), "tolerance": tolerance,
+            }
+    return {
+        "status": "parity" if not differences else "diverged",
+        "comparable": True,
+        "difference_count": len(differences),
+        "differences": differences,
+        "accounting_methods": {
+            "v1": "weighted_average",
+            "v2": "fifo",
+            "lot_cost_method_claimed_equivalent": False,
+        },
+        "compared_fields": list(_ECONOMIC_LEDGER_FIELDS),
+    }
+
+
+def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
+    """Compare a complete frozen replay across decisions, lifecycle, fills and review."""
+    if not isinstance(case, Mapping):
+        raise TypeError("full replay parity case must be a mapping")
+    fingerprint = case.get("input_fingerprint")
+    if not isinstance(fingerprint, Mapping):
+        raise ValueError("full replay parity requires an input_fingerprint")
+    missing = [key for key in _REQUIRED_FINGERPRINTS if not fingerprint.get(key)]
+    if missing:
+        raise ValueError(f"full replay parity fingerprint missing: {missing}")
+    bars = case.get("bars")
+    if not isinstance(bars, list) or not bars:
+        raise ValueError("full replay parity requires a non-empty ordered bars list")
+    binding = case.get("binding")
+    market_snapshot_id = case.get("market_snapshot_id")
+    if not isinstance(market_snapshot_id, str) or not market_snapshot_id.strip():
+        raise ValueError("full replay parity requires one frozen market_snapshot_id")
+
+    timestamps = []
+    bar_results = []
+    for index, bar in enumerate(bars):
+        if not isinstance(bar, Mapping):
+            raise ValueError("each replay bar must be an object")
+        stamp = bar.get("timestamp")
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if isinstance(stamp, str) else stamp
+        if not isinstance(parsed, datetime) or parsed.tzinfo is None:
+            raise ValueError("replay bar timestamps must be timezone-aware")
+        if timestamps and parsed <= timestamps[-1]:
+            raise ValueError("replay bars must be strictly increasing and unique")
+        timestamps.append(parsed)
+        components = bar.get("components")
+        if not isinstance(components, Mapping):
+            raise ValueError(f"replay bar {index} is missing per-domain component cases")
+        result = run_combo_execution_parity({
+            "binding": binding,
+            "market_snapshot_id": market_snapshot_id,
+            "components": components,
+        })
+        bar_results.append({
+            "timestamp": parsed.isoformat(),
+            "status": result["status"],
+            "input_fingerprint": result["input_fingerprint"],
+            "summary": result["summary"],
+            "components": result["components"],
+        })
+
+    fills = _compare_fills(
+        case.get("v1_fills") or [], case.get("v2_fills") or [],
+        price_tolerance=float(case.get("price_tolerance", 1e-6)),
+        fee_tolerance=float(case.get("fee_tolerance", 0.01)),
+    )
+    orders = _compare_order_lifecycle(
+        case.get("v1_order_events") or [], case.get("v2_order_events") or [],
+    )
+    ledgers = _compare_economic_ledgers(
+        case.get("v1_economic_ledger") or {}, case.get("v2_economic_ledger") or {},
+    )
+    v1_review, v2_review = case.get("v1_review"), case.get("v2_review")
+    if not isinstance(v1_review, Mapping) or not isinstance(v2_review, Mapping):
+        review = {"status": "insufficient_data", "comparable": False}
+    else:
+        differences = v1_review != v2_review
+        review = {
+            "status": "diverged" if differences else "parity",
+            "comparable": True,
+            "v1_sha256": _sha256(v1_review),
+            "v2_sha256": _sha256(v2_review),
+            "v1": dict(v1_review),
+            "v2": dict(v2_review),
+        }
+
+    statuses = (
+        [item["status"] for item in bar_results]
+        + [fills["status"], orders["status"], ledgers["status"], review["status"]]
+    )
+    overall = "parity" if statuses and set(statuses) == {"parity"} else (
+        "diverged" if "diverged" in statuses else "not_proven"
+    )
+    return {
+        "domain": "full_replay",
+        "status": overall,
+        "accepted": overall == "parity",
+        "same_input": True,
+        "input_fingerprint": dict(fingerprint),
+        "input_fingerprint_sha256": _sha256(dict(fingerprint)),
+        "market_snapshot_id": market_snapshot_id,
+        "bar_count": len(bar_results),
+        "first_bar": timestamps[0].isoformat(),
+        "last_bar": timestamps[-1].isoformat(),
+        "bar_decisions": bar_results,
+        "orders": orders,
+        "fills": fills,
+        "economic_ledger": ledgers,
+        "review": review,
+        "summary": {
+            "bar_decisions": len(bar_results),
+            "parity_bars": sum(item["status"] == "parity" for item in bar_results),
+            "parity_domains": sum(status == "parity" for status in statuses),
+            "total_domains": len(statuses),
+            "unproven_domains": sum(status == "insufficient_data" for status in statuses),
+            "diverged_domains": sum(status == "diverged" for status in statuses),
+        },
+        "acceptance_scope": (
+            "same_input_multibar_decisions_order_lifecycle_partial_fills_economic_ledger_and_review"
+        ),
+        "accounting_semantics": {
+            "v1": "weighted_average",
+            "v2": "fifo",
+            "lot_cost_method_equivalent": False,
+            "economic_outcome_comparison_only": True,
+        },
+    }
+
+
+__all__ = ["run_full_replay_parity"]
