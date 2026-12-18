@@ -590,3 +590,12 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 
 
 - Cross-engine lifecycle timestamps are normalized to UTC before event comparison. This preserves identity when V1 emits Asia/Shanghai wall-clock timestamps and V2 emits UTC timestamps for the same completed Bar. A regression fixture covers the equivalent +08:00/+00:00 sequence.
+
+
+## 2026-12-18 — V1 order lifecycle event timestamps
+
+- V1 Session now emits an explicit `event_at` for order creation/upgrade, partial fill, fill completion, cancellation and expiry. The replay adapter prefers this timestamp over the original signal timestamp.
+- V1 lifecycle states are normalized to the same event vocabulary as V2: pending with zero fills -> `created/open`; pending with fills -> `partial/partial`; terminal states retain their explicit status.
+- A fully completed V1 fill now emits one terminal order snapshot rather than an intermediate zero-remaining pending snapshot followed by a terminal duplicate.
+- Both V1 and V2 adapters reject fills that occur at or before their signal Bar or after the final frozen replay Bar.
+- The adapter fixture now includes three decision Bars so its two partial fills are both inside the declared replay window. Runner allocation remains unavailable: the latest Ubuntu, Windows and minimal probe jobs still have no execution steps.
