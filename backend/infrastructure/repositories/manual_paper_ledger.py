@@ -497,14 +497,17 @@ class ManualPaperLedgerRepository:
         """Advance a stop cursor monotonically under a write lock."""
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
-        try:            conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT status,last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop_id,)
             ).fetchone()
             if not row or row[0] not in ("active","triggered"):
                 conn.rollback()
                 return False
-            if row[1] and str(row[1]) >= str(bar_at):                conn.rollback()                return False
+            if row[1] and str(row[1]) >= str(bar_at):
+                conn.rollback()
+                return False
             conn.execute(
                 "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
                 (bar_at,now,stop_id),
