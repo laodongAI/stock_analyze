@@ -142,9 +142,18 @@ def build_node_version_contract(
                 None, None, None, None, None, (), (), (), None, (),
             ))
             continue
+        binding_status = "bound"
+        if asset_scope is not None and asset_scope not in spec.asset_scope:
+            binding_status = "asset_scope_mismatch"
+        expected_unit = definition.input_units.get(input_key)
+        if expected_unit and expected_unit != spec.unit:
+            binding_status = "unit_mismatch"
+        expected_type = definition.feature_input_types.get(input_key)
+        if expected_type and expected_type != spec.output_type:
+            binding_status = "type_mismatch"
         bindings.append(NodeFeatureBinding(
             input_key=input_key, feature_id=feature_id, asset_scope=asset_scope,
-            series_offset=offset, binding_status="bound",
+            series_offset=offset, binding_status=binding_status,
             semantic_version=spec.semantic_version,
             implementation_version=spec.implementation_version,
             formula_hash=_canonical_hash(spec.formula),
