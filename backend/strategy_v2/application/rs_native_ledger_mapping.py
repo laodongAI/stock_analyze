@@ -34,7 +34,7 @@ REQUIRED_COLUMNS = {
     },
     "paper_fills": {
         "fill_id", "order_id", "timestamp", "quantity", "price", "fee",
-        "idempotency_key",
+        "idempotency_key", "execution_sequence",
     },
     "paper_positions": {
         "account_id", "symbol", "quantity", "frozen_quantity", "average_price",
@@ -216,13 +216,19 @@ def build_rs_native_ledger_mapping_plan(
                 ).fetchone()[0])
                 if plan["source_table"] in source else 0
             )
-        # V2's current paper_positions table stores one aggregate average price,
-        # not immutable FIFO acquisition lots. Never certify FIFO mapping here.
-        fifo_table_present = "paper_position_lots" in target
-        fifo_ready = fifo_table_present and {
-            "account_id", "symbol", "source_fill_id", "acquired_at",
-            "original_quantity", "remaining_quantity", "unit_cost",
-        }.issubset(set(target["paper_position_lots"]["columns"]))
+        # V2 reconstructs FIFO lots from immutable fills; it does not need a
+        # mutable lot table. The persisted execution sequence and immutability
+        # triggers are the required chronology/evidence contract.
+        fill_target_columns = set(target.get("paper_fills", {}).get("columns", []))
+        immutable_fill_triggers = {
+            str(row[0]) for row in target_connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='paper_fills'"
+            ).fetchall()
+        }
+        fifo_ready = (
+            "execution_sequence" in fill_target_columns
+            and {"paper_fills_no_update", "paper_fills_no_delete"}.issubset(immutable_fill_triggers)
+        )
         return {
             "source_database": str(Path(v1_database_path).expanduser().resolve()),
             "target_database": str(Path(v2_database_path).expanduser().resolve()),
@@ -230,18 +236,30 @@ def build_rs_native_ledger_mapping_plan(
             "target_schema": {key: target.get(key) for key in TARGET_TABLES + ("paper_position_lots",)},
             "mappings": plans,
             "fill_order_link_coverage": fill_link_coverage,
-            "fifo_lot_storage": {
+            "fifo_reconstruction": {
                 "status": "available" if fifo_ready else "not_available",
-                "table_present": fifo_table_present,
+                "execution_sequence_column": "execution_sequence" in fill_target_columns,
+                "immutable_fill_triggers": sorted(immutable_fill_triggers),
+                "method": "rebuild_round_trips_from_immutable_fills",
                 "reason": None if fifo_ready else (
-                    "V2 aggregate paper_positions is not a FIFO lot ledger; "
-                    "do not import RS fills as native FIFO fills until lot storage exists."
+                    "FIFO replay requires a persisted fill execution_sequence and immutable paper_fills triggers."
                 ),
+                "position_display_cost": "aggregate_average_price",
             },
-            "native_mapping_ready": all(
+            "schema_mapping_ready": all(
                 item["status"] == "schema_candidate_only"
                 for item in plans if item["target_table"] is not None
             ) and fifo_ready,
+            "native_mapping_ready": (
+                all(item["status"] == "schema_candidate_only"
+                    for item in plans if item["target_table"] is not None)
+                and fifo_ready
+                and all(next(item["source_row_count"] for item in plans
+                             if item["source_table"] == table) > 0
+                        for table in ("rs_account", "rs_order", "rs_fill", "rs_position"))
+                and fill_link_coverage["linked"] == fill_link_coverage["total"]
+                and fill_link_coverage["total"] > 0
+            ),
             "writes_performed": False,
             "execution_enabled": False,
             "acceptance": False,

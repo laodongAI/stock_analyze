@@ -17,8 +17,13 @@ def _make_v2(path):
                 signal_timestamp TEXT,strategy_version TEXT,limit_price REAL,fee_rate REAL,created_at TEXT
             );
             CREATE TABLE paper_fills(
-                fill_id TEXT,order_id TEXT,timestamp TEXT,quantity INTEGER,price REAL,fee REAL,idempotency_key TEXT
+                fill_id TEXT,order_id TEXT,timestamp TEXT,quantity INTEGER,price REAL,fee REAL,
+                idempotency_key TEXT,execution_sequence INTEGER
             );
+            CREATE TRIGGER paper_fills_no_update BEFORE UPDATE ON paper_fills
+                BEGIN SELECT RAISE(ABORT,'immutable'); END;
+            CREATE TRIGGER paper_fills_no_delete BEFORE DELETE ON paper_fills
+                BEGIN SELECT RAISE(ABORT,'immutable'); END;
             CREATE TABLE paper_positions(
                 account_id TEXT,symbol TEXT,quantity INTEGER,frozen_quantity INTEGER,average_price REAL
             );
@@ -58,7 +63,7 @@ def test_rs_native_mapping_plan_reports_real_schema_gaps_without_writing(tmp_pat
     fill = next(item for item in result["mappings"] if item["source_table"] == "rs_fill")
     assert fill["status"] == "blocked_fill_order_link_unproven"
     assert result["fill_order_link_coverage"]["missing_order_reference"] == 1
-    assert result["fifo_lot_storage"]["status"] == "not_available"
+    assert result["fifo_reconstruction"]["status"] == "available"
     assert source.read_bytes() == before_source
     assert target.read_bytes() == before_target
 
@@ -90,6 +95,7 @@ def test_rs_native_mapping_plan_marks_schema_candidate_but_not_semantic_acceptan
     assert next(item for item in result["mappings"] if item["source_table"] == "rs_trade")[
         "status"
     ] == "archive_only_round_trip_record"
+    assert result["schema_mapping_ready"] is True
     assert result["native_mapping_ready"] is False
     assert result["acceptance"] is False
 
@@ -172,3 +178,26 @@ def test_rs_fill_trade_id_is_never_mistaken_for_order_id(tmp_path):
     assert result["fill_order_link_coverage"]["linked"] == 0
     assert result["fill_order_link_coverage"]["missing_order_reference"] == 1
     assert result["mappings"][2]["status"] == "blocked_fill_order_link_unproven"
+
+
+
+def test_rs_native_mapping_plan_requires_immutable_sequenced_v2_fills_for_fifo(tmp_path):
+    source, target = tmp_path / "v1.db", tmp_path / "v2.db"
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            CREATE TABLE rs_account(account_id TEXT,name TEXT,cash REAL,frozen_cash REAL,created_at TEXT);
+            CREATE TABLE rs_order(
+                order_id TEXT,account_id TEXT,run_id TEXT,snapshot_id TEXT,code TEXT,side TEXT,
+                quantity INTEGER,filled_quantity INTEGER,remaining_quantity INTEGER,status TEXT,signal_at TEXT,
+                created_at TEXT,strategy_id TEXT,version INTEGER,limit_price REAL,fee_rate REAL
+            );
+            CREATE TABLE rs_fill(fill_id TEXT,order_id TEXT,bar_at TEXT,quantity INTEGER,price REAL,fee REAL);
+            CREATE TABLE rs_position(account_id TEXT,code TEXT,quantity INTEGER,average_cost REAL,as_of TEXT);
+        """)
+    _make_v2(target)
+
+    result = build_rs_native_ledger_mapping_plan(source, target)
+
+    assert result["fifo_reconstruction"]["status"] == "available"
+    assert result["fifo_reconstruction"]["method"] == "rebuild_round_trips_from_immutable_fills"
+    assert result["fifo_reconstruction"]["position_display_cost"] == "aggregate_average_price"
