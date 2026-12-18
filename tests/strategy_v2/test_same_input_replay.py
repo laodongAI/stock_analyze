@@ -386,3 +386,35 @@ def test_same_input_service_attaches_persisted_fusion_and_manual_evidence(monkey
     assert result["captured_evidence"]["manual_paper"]["lifecycle_events"][0]["order_key"] == "manual-order"
     assert captured[0]["v1_order_events"][0]["order_key"] == "persisted-order"
     assert captured[0]["v1_fills"][0]["event_key"] == "persisted-order"
+
+
+
+def test_fusion_paper_order_event_stream_is_database_immutable():
+    from backend.infrastructure.repositories.fusion_paper_ledger import SCHEMA
+
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(SCHEMA)
+    conn.execute(
+        """INSERT INTO fusion_paper_order
+           (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+            signal_at,expires_at,requested_quantity,filled_quantity,status,position_id,
+            signal_key,side,created_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("immutable-o", "strategy-a", 1, "123001", "bull", "base",
+         "2026-12-15T01:30:00+00:00", "2026-12-15T02:00:00+00:00",
+         100, 0, "pending", None, "signal-1", "BUY",
+         "2026-12-15T01:30:00+00:00", "2026-12-15T01:30:00+00:00"),
+    )
+    conn.execute(
+        """INSERT INTO fusion_paper_order_event
+           (event_id,order_id,event_type,occurred_at,status,requested_quantity,
+            filled_quantity,remaining_quantity,reason,payload_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        ("event-1", "immutable-o", "created", "2026-12-15T01:30:00+00:00",
+         "pending", 100, 0, 100, "", "{}"),
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute("UPDATE fusion_paper_order_event SET status='filled' WHERE event_id='event-1'")
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        conn.execute("DELETE FROM fusion_paper_order_event WHERE event_id='event-1'")
