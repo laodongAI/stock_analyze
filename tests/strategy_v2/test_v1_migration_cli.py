@@ -23,6 +23,7 @@ def test_v2_backup_is_consistent_and_integrity_checked(tmp_path):
 
     assert result["verified"] is True
     assert result["integrity_check"] == ["ok"]
+    assert result["foreign_key_violations"] == []
     with sqlite3.connect(backup) as db:
         assert db.execute("SELECT value FROM sample").fetchone()[0] == "before-migration"
 

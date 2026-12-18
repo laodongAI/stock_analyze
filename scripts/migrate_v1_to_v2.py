@@ -10,7 +10,6 @@ import argparse
 from contextlib import closing
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -67,6 +66,17 @@ def _integrity_check(path: Path) -> list[str]:
         return [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
 
 
+
+def _foreign_key_violations(path: Path) -> list[dict[str, Any]]:
+    uri = path.as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=30.0)) as connection:
+        connection.execute("PRAGMA query_only=ON")
+        return [
+            {"table": str(row[0]), "rowid": row[1], "parent": str(row[2]), "fkid": int(row[3])}
+            for row in connection.execute("PRAGMA foreign_key_check")
+        ]
+
+
 def _backup_database(database_path: Path, backup_path: Path) -> dict[str, Any]:
     """Create a consistent SQLite online backup; never overwrite a prior backup."""
     database_path = database_path.resolve()
@@ -85,9 +95,12 @@ def _backup_database(database_path: Path, backup_path: Path) -> dict[str, Any]:
                 source.backup(destination)
                 destination.commit()
         integrity = _integrity_check(backup_path)
-        if integrity != ["ok"]:
+        foreign_keys = _foreign_key_violations(backup_path)
+        if integrity != ["ok"] or foreign_keys:
             backup_path.unlink(missing_ok=True)
-            raise RuntimeError(f"V2 backup integrity check failed: {integrity}")
+            raise RuntimeError(
+                f"V2 backup checks failed: integrity={integrity}, foreign_keys={foreign_keys}"
+            )
     except Exception:
         if backup_path.exists():
             backup_path.unlink()
@@ -97,6 +110,7 @@ def _backup_database(database_path: Path, backup_path: Path) -> dict[str, Any]:
         "path": str(backup_path),
         "size_bytes": backup_path.stat().st_size,
         "integrity_check": integrity,
+        "foreign_key_violations": foreign_keys,
         "verified": True,
     }
 
@@ -158,8 +172,15 @@ def main(argv: list[str] | None = None) -> int:
         report["databases"] = {"v1_source": str(v1_path), "v2_target": str(v2_path)}
         report["source_integrity_before"] = _integrity_check(v1_path)
         report["target_integrity_before"] = _integrity_check(v2_path)
-        if report["source_integrity_before"] != ["ok"] or report["target_integrity_before"] != ["ok"]:
-            raise RuntimeError("database integrity check failed; migration was not started")
+        report["source_foreign_key_violations_before"] = _foreign_key_violations(v1_path)
+        report["target_foreign_key_violations_before"] = _foreign_key_violations(v2_path)
+        if (
+            report["source_integrity_before"] != ["ok"]
+            or report["target_integrity_before"] != ["ok"]
+            or report["source_foreign_key_violations_before"]
+            or report["target_foreign_key_violations_before"]
+        ):
+            raise RuntimeError("database integrity/foreign-key check failed; migration was not started")
 
         # The migration adapters resolve the V1 source through the legacy store
         # module. Point that read-only source seam at the explicitly supplied DB.
@@ -199,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
             report["target_inventory_after"] = after.get("v2_target_inventory", {})
             report["source_integrity_after"] = _integrity_check(v1_path)
             report["target_integrity_after"] = _integrity_check(v2_path)
+            report["source_foreign_key_violations_after"] = _foreign_key_violations(v1_path)
+            report["target_foreign_key_violations_after"] = _foreign_key_violations(v2_path)
 
             reconciliation = migration.get("reconciliation", {})
             source_accounted = bool(reconciliation.get("all_sources_accounted"))
@@ -207,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
             integrity_ok = (
                 report["source_integrity_after"] == ["ok"]
                 and report["target_integrity_after"] == ["ok"]
+                and not report["source_foreign_key_violations_after"]
+                and not report["target_foreign_key_violations_after"]
             )
             report["acceptance"] = {
                 "source_records_accounted": source_accounted,
