@@ -25,6 +25,7 @@ _REQUIRED_FINGERPRINTS = (
     "trade_input_hash",
     "event_input_hash",
     "review_settings_hash",
+    "suite_binding_hash",
 )
 _ECONOMIC_LEDGER_FIELDS = (
     "cash",
