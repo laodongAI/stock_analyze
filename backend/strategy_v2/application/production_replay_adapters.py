@@ -340,7 +340,7 @@ class V2BacktestReplayAdapter:
         for order_id, order in order_by_id.items():
             stable_key = canonical_order_key(
                 order.get("symbol") or order.get("code"), order.get("side"),
-                order.get("signal_timestamp"),
+                order.get("signal_timestamp"), naive_zone=None,
             )
             if stable_key in canonical_key_owners and canonical_key_owners[stable_key] != order_id:
                 raise ValueError("V2 replay has ambiguous duplicate orders for the same instrument/side/Bar")
