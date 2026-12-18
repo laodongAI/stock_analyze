@@ -1,6 +1,6 @@
 # Mainline migration acceptance and database migration plan
 
-**Baseline:** `main` at `ce94ae7f639f49e502b091fceb138bccdd0ee5ee` (2026-12-18).
+**Baseline:** `main` at `ddd48be5acaa572a98cb5655a17a1c54d877818d` (2026-12-18).
 
 
 This document is an acceptance ledger, not a claim that migration is complete.
@@ -251,10 +251,11 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   synchronization, no full-history reads in page mode, three-provider contract
   checks, V1 point-in-time context construction, V2 decision-runtime gates,
   backtest-run evidence persistence and V1/V2 execution-adapter parity.
-- Remaining provider gap: the index daily-history path still relies on a
-  single AkShare reader; unlike index minute history, it has no verified
-  Sina/Tencent fallback chain. This remains an explicit item for the next
-  provider audit, not an assumed equivalent capability.
+- Remaining provider gap: index daily-history has two single-source paths:
+  `IndexDailyHistoryService` reads EastMoney, while the legacy
+  `bonds.fetch_index_daily` path uses the AKShare Sina endpoint. Neither path
+  has a verified cross-provider fallback chain. This remains an explicit item
+  for the next provider audit, not an assumed equivalent capability.
 - CI was retried after the ledger and market-data commits. Latest runs
   `50196932535` (Ubuntu backend/frontend) and `50196932439` (Windows)
   completed with failure conclusions, but their jobs again report
@@ -302,3 +303,45 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   actual migration reconciliation, full backend/frontend regression and
   same-input V1/V2 execution parity remain unverified. Do not clean legacy
   implementation directories or declare migration acceptance.
+
+## 12. Runtime, API, pagination and parity review (2026-12-18)
+
+- V2 backtest service coverage includes server-built execution contexts,
+  preflight-block persistence, environment/database failure categories,
+  research-only snapshots, out-of-sample freeze checks and completed-report
+  review handoff. The point-in-time context builder has regression coverage
+  for provenance, missing mappings, malformed market ticks/profile history,
+  risk resolver failures and finite risk-state validation.
+- Decision-runtime tests cover exact approved snapshots, partial valid
+  snapshots, unknown risk, unclosed bars, next-executable-bar fills, paper
+  ledger integration, single-trade loss gates, exits under unavailable
+  selection/opening state, native-contract gates and candidate-pool snapshot
+  identity.
+- Important parity boundary: current real V1/V2 execution parity tests compare
+  one bar's executable quantity, price and fee, plus a volume-provenance
+  divergence case. They explicitly do not claim multi-bar order-lifecycle
+  equivalence. A same-input end-to-end V1/V2 decision/backtest comparison
+  (selection, signal, next-bar fill, partial fills, fees, FIFO/weighted-average
+  accounting and review outputs) is still missing.
+- K-line pagination tests cover primary-key keyset cursors, daily cursor pages,
+  15-minute aggregation, bounded initial synchronization, no full-history read
+  in page mode and no full-history fallback for large gaps. Market-data provider
+  contract tests cover the three registered adapters and normalized bars.
+- FastAPI query declarations in the inspected V1 backtest and V2 routers use
+  explicit defaults or required parameters; no recurrence of the earlier
+  Query default issue was found in those files. V1 route services are
+  composed through `app.dependencies`; V2 service wiring is through the
+  strategy composition root. These source checks do not replace startup/API
+  smoke tests.
+- Provider behavior remains incomplete for index daily history as noted above.
+  Empty provider windows now have a cooldown, but full provider-failure,
+  failover-order and stale-data behavior still needs executable tests across
+  bond, stock and index daily/minute paths.
+- Latest mainline Actions runs `50198063752` (Ubuntu backend/frontend) and
+  `50198063869` (Windows) still have no runner allocation or executed steps.
+  No pytest, frontend build, Windows startup, API smoke or database-backed
+  parity test has run in this environment.
+- Do not treat source-level regression additions as test passes. Keep
+  `server`, `stock_analysis` and `strategy_v2` implementation directories
+  intact until a real runner and the actual Windows database copies are
+  available and every release gate in section 6 passes.
