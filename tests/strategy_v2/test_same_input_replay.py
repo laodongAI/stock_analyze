@@ -23,6 +23,11 @@ def _inputs():
         "review_settings": {"mfe_mae": True},
         "binding": {"snapshot_id": "approved-suite-snapshot"},
         "market_snapshot_id": "market-snapshot-1",
+        "replay_scope": {
+            "code": "123001", "timeframe": "5m",
+            "start": start.isoformat(),
+            "end": (start + timedelta(minutes=10)).isoformat(),
+        },
     }
 
 
