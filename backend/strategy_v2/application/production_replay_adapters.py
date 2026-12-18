@@ -129,6 +129,92 @@ class FrozenMarketSnapshotV1DataBuilder:
         }
 
 
+class V1SQLiteFrozenReplayContextBuilder:
+    """Use the production read-only V1 context builder and attest it to frozen OHLCV.
+
+    This makes the V2 runner consume server-built contexts from the existing V1
+    market database while proving every bond OHLCV value against the exact
+    immutable market_snapshot supplied to the V1 adapter.
+    """
+
+    def __init__(self, context_builder: Any) -> None:
+        self._context_builder = context_builder
+
+    def __call__(self, replay_input: Mapping[str, Any]) -> tuple[Any, Any, dict[str, str]]:
+        import math
+
+        scope = replay_input["replay_scope"]
+        snapshot = replay_input["market_snapshot"]
+        code = str(scope.get("code") or snapshot.get("code") or "").strip()
+        timeframe = str(scope.get("timeframe") or "").strip()
+        run_id = str(scope.get("run_id") or "").strip()
+        snapshot_id = str(replay_input["binding"].get("snapshot_id") or "").strip()
+        if not code or not timeframe or not run_id or not snapshot_id:
+            raise ValueError("frozen V2 context builder requires code, timeframe, run_id and snapshot_id")
+        timestamps = [
+            datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+            if isinstance(item["timestamp"], str) else item["timestamp"]
+            for item in replay_input["bars"]
+        ]
+        if any(item.tzinfo is None or item.utcoffset() is None for item in timestamps):
+            raise ValueError("frozen V2 replay timestamps must be timezone-aware")
+        if timestamps != sorted(set(timestamps)):
+            raise ValueError("frozen V2 replay timestamps must be strictly increasing and unique")
+        built = self._context_builder.build(
+            bond_code=code, timeframe=timeframe,
+            start=timestamps[0], end=timestamps[-1],
+            run_id=run_id, snapshot_id=snapshot_id,
+            index_code=scope.get("index_code"),
+        )
+        contexts = tuple(built.contexts)
+        future_bars = built.future_bars_by_timestamp
+        if tuple(item.bar_timestamp for item in contexts) != tuple(timestamps):
+            raise ValueError("V1 SQLite context builder did not return the exact frozen Bar sequence")
+        raw_rows = snapshot.get("bond_bars")
+        if not isinstance(raw_rows, list) or not raw_rows:
+            raise ValueError("frozen market_snapshot requires bond_bars for V2 OHLCV attestation")
+        raw_by_stamp: dict[str, Mapping[str, Any]] = {}
+        for row in raw_rows:
+            if not isinstance(row, Mapping) or not isinstance(row.get("datetime"), str):
+                raise ValueError("frozen bond_bars require timezone-aware datetime fields")
+            raw_stamp = datetime.fromisoformat(row["datetime"].replace("Z", "+00:00"))
+            if raw_stamp.tzinfo is None or raw_stamp.utcoffset() is None:
+                raise ValueError("frozen bond_bars timestamps must be timezone-aware")
+            key = raw_stamp.astimezone(timezone.utc).isoformat()
+            if key in raw_by_stamp:
+                raise ValueError("frozen bond_bars contain duplicate timestamps")
+            raw_by_stamp[key] = row
+        for context in contexts:
+            key = context.bar_timestamp.astimezone(timezone.utc).isoformat()
+            raw = raw_by_stamp.get(key)
+            if raw is None:
+                raise ValueError("V2 context Bar is absent from the frozen bond OHLCV snapshot")
+            market_bar = context.features.get("__market_bar__")
+            if not isinstance(market_bar, Mapping):
+                raise ValueError("V2 context is missing its source OHLCV market-bar evidence")
+            if market_bar.get("timestamp") != context.bar_timestamp.isoformat():
+                raise ValueError("V2 context source-bar timestamp does not match its decision Bar")
+            for field in ("open", "high", "low", "close", "volume"):
+                expected, actual = raw.get(field), market_bar.get(field)
+                if (
+                    not isinstance(expected, (int, float)) or isinstance(expected, bool)
+                    or not isinstance(actual, (int, float)) or isinstance(actual, bool)
+                    or not math.isclose(float(expected), float(actual), rel_tol=0, abs_tol=1e-9)
+                ):
+                    raise ValueError(f"V2 context {field} differs from frozen market_snapshot OHLCV")
+            expected_revision = snapshot.get("bond_source_revision")
+            if expected_revision and market_bar.get("source_revision") != expected_revision:
+                raise ValueError("V2 bond source revision differs from frozen market_snapshot")
+        expected_assets = snapshot.get("asset_source_revisions")
+        if isinstance(expected_assets, Mapping):
+            for context in contexts:
+                actual_assets = context.features.get("__meta__", {}).get("asset_source_revisions", {})
+                for asset, revision in expected_assets.items():
+                    if actual_assets.get(asset) != revision:
+                        raise ValueError(f"V2 {asset} source revision differs from frozen market_snapshot")
+        return contexts, future_bars, _fingerprint(replay_input)
+
+
 def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
     return build_replay_fingerprint(**{
         key: inputs[key] for key in (
@@ -680,6 +766,7 @@ def create_production_same_input_replay_service(
 
 __all__ = [
     "FrozenMarketSnapshotV1DataBuilder",
+    "V1SQLiteFrozenReplayContextBuilder",
     "LegacyV1StrategySetReplayAdapter",
     "V2BacktestReplayAdapter",
     "create_production_same_input_replay_service",
