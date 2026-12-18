@@ -264,10 +264,12 @@ def test_full_replay_parity_detects_top10_selection_divergence(monkeypatch):
     assert result["selection"]["status"] == "diverged"
 
 
-def test_full_replay_parity_rejects_partial_top10_selection_evidence(monkeypatch):
+def test_full_replay_parity_does_not_prove_partial_top10_selection_evidence(monkeypatch):
     _patch_combo(monkeypatch)
     case = _case()
     case["v1_selection_events"][0]["selected_codes"] = ["123001"]
 
-    with pytest.raises(ValueError, match="exactly 10"):
-        module.run_full_replay_parity(case)
+    result = module.run_full_replay_parity(case)
+
+    assert result["status"] == "not_proven"
+    assert result["selection"]["status"] == "insufficient_data"
