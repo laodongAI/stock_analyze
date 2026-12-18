@@ -217,3 +217,46 @@ def test_historical_link_reconciliation_blocks_malformed_json_payloads():
         "columns": ["results_json"],
     }]
     assert result["all_explicit_references_linked"] is False
+
+
+
+def test_historical_reference_resolves_archive_only_typed_strategy_without_native_asset():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _resolve_strategy_targets,
+    )
+
+    class Manifest:
+        def get(self, family, strategy_id, version):
+            if (family, strategy_id, version) == ("legacy_typed_strategy", "legacy-combo", 2):
+                return {
+                    "status": "archived_only_blocked",
+                    "targets": {},
+                    "source_digest": "legacy-digest",
+                }
+            return None
+
+    targets, family, digest = _resolve_strategy_targets(
+        Manifest(), "legacy-combo", 2, "strategy_definition_version",
+    )
+    assert targets == {"archive_only": True}
+    assert family == "legacy_typed_strategy"
+    assert digest == "legacy-digest"
+
+
+def test_historical_link_reconciliation_counts_archive_only_links_as_resolved():
+    result = _reconcile_historical_links({
+        "results": [{
+            "source_table": "rs_run_config",
+            "source_key": '{"run_id":"run-archive-only"}',
+            "strategy_links": [{
+                "role": "strategy_version", "strategy_id": "legacy-combo",
+                "version": 2, "source_family": "legacy_typed_strategy",
+                "status": "archived_only_linked",
+            }],
+        }],
+    })
+    assert result["linked_reference_count"] == 1
+    assert result["native_linked_reference_count"] == 0
+    assert result["archived_only_reference_count"] == 1
+    assert result["unresolved_reference_count"] == 0
+    assert result["all_explicit_references_linked"] is True

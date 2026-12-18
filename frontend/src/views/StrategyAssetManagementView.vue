@@ -312,6 +312,8 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
      <div><span>去重别名</span><b>{{migrationSummary.reconciliation.deduplicated_alias}}</b></div>
      <div><span>仅归档阻断</span><b>{{migrationSummary.reconciliation.archived_only_blocked}}</b></div>
      <div><span>排除记录</span><b>{{migrationSummary.reconciliation.excluded}}</b></div>
+     <div><span>已解析引用（含仅归档）</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.linked_reference_count}}</b></div>
+     <div><span>仅归档引用</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.archived_only_reference_count}}</b></div>
      <div><span>未解析策略引用</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.unresolved_reference_count}}</b></div>
      <div><span>未绑定历史记录</span><b>{{migrationSummary.reconciliation.historical_link_reconciliation.unbound_record_count}}</b></div>
     </div>

@@ -216,6 +216,8 @@ export interface V1MigrationBatchSummary {
     missing_history_records: number;
     historical_link_reconciliation: {
       linked_reference_count: number;
+      native_linked_reference_count: number;
+      archived_only_reference_count: number;
       unresolved_reference_count: number;
       unbound_record_count: number;
       all_explicit_references_linked: boolean;

@@ -70,13 +70,13 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
 
 def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
     """Expose every unresolved strategy-version binding instead of hiding it in archive counts."""
-    linked, unresolved, unbound, invalid_json, invalid_strategy_refs = [], [], [], [], []
+    linked, archived_only, unresolved, unbound, invalid_json, invalid_strategy_refs = [], [], [], [], [], []
     linked_relationships, unresolved_relationships = [], []
     by_table: dict[str, dict[str, int]] = {}
     for record in history.get("results", []):
         table = str(record["source_table"])
         counts = by_table.setdefault(table, {
-            "records": 0, "linked": 0, "unresolved": 0, "unbound": 0,
+            "records": 0, "linked": 0, "archived_only_linked": 0, "unresolved": 0, "unbound": 0,
             "invalid_json_reference_fields": 0,
             "invalid_strategy_reference_fields": 0,
         })
@@ -121,6 +121,9 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
             if status == "linked":
                 linked.append(detail)
                 counts["linked"] += 1
+            elif status == "archived_only_linked":
+                archived_only.append(detail)
+                counts["archived_only_linked"] += 1
             elif status == "unresolved_source_version":
                 unresolved.append(detail)
                 counts["unresolved"] += 1
@@ -128,7 +131,10 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
                 unbound.append(detail)
                 counts["unbound"] += 1
     return {
-        "linked_reference_count": len(linked),
+        "linked_reference_count": len(linked) + len(archived_only),
+        "native_linked_reference_count": len(linked),
+        "archived_only_reference_count": len(archived_only),
+        "archived_only_references": archived_only,
         "unresolved_reference_count": len(unresolved),
         "unbound_record_count": len(unbound),
         "invalid_json_reference_field_count": sum(

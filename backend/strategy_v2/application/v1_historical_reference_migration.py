@@ -159,6 +159,8 @@ def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
         entry = ledger.get("legacy_typed_strategy", strategy_id, version)
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
             return entry["targets"], "legacy_typed_strategy", entry["source_digest"]
+        if entry and entry["status"] == "archived_only_blocked":
+            return {"archive_only": True}, "legacy_typed_strategy", entry["source_digest"]
         return None, "legacy_typed_strategy", None
     # RS ledgers and selection snapshots are produced by the StrategySet
     # workflow. Do not fall through to a different strategy family when IDs
@@ -174,6 +176,8 @@ def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
         entry = ledger.get(family, strategy_id, version)
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
             return entry["targets"], family, entry["source_digest"]
+        if entry and entry["status"] == "archived_only_blocked":
+            return {"archive_only": True}, family, entry["source_digest"]
     return None, "unresolved", None
 
 
@@ -221,7 +225,10 @@ def import_v1_historical_records(
             links = []
             for strategy_id, version, role in link_refs:
                 targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version, table)
-                status = "linked" if targets else "unresolved_source_version"
+                status = (
+                    "archived_only_linked" if targets and targets.get("archive_only") is True
+                    else "linked" if targets else "unresolved_source_version"
+                )
                 reason = "" if targets else (
                     f"No imported V1 strategy manifest for {strategy_id}@v{version}; "
                     "raw history is archived and remains queryable."
