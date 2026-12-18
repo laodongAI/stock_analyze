@@ -25,6 +25,9 @@ def open_v1_source_readonly(database_path: str | None = None) -> sqlite3.Connect
         isolation_level=None,
     )
     connection.execute("PRAGMA query_only=ON")
+    # Pin a single SQLite read snapshot so counts, rows and references cannot
+    # observe different commits while the live V1 application is still running.
+    connection.execute("BEGIN")
     return connection
 
 
