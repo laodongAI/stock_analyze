@@ -418,3 +418,22 @@ def test_fusion_paper_order_event_stream_is_database_immutable():
         conn.execute("UPDATE fusion_paper_order_event SET status='filled' WHERE event_id='event-1'")
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         conn.execute("DELETE FROM fusion_paper_order_event WHERE event_id='event-1'")
+
+
+
+def test_read_only_evidence_connection_factory_never_opens_a_writable_store(tmp_path):
+    database = tmp_path / "evidence.db"
+    with sqlite3.connect(database) as writer:
+        writer.execute("CREATE TABLE evidence(value TEXT)")
+        writer.execute("INSERT INTO evidence VALUES ('kept')")
+    factory = module.read_only_sqlite_connection_factory(database)
+    first = factory()
+    second = factory()
+    try:
+        assert first.execute("SELECT value FROM evidence").fetchone()[0] == "kept"
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            first.execute("INSERT INTO evidence VALUES ('blocked')")
+        assert first is not second
+    finally:
+        first.close()
+        second.close()
