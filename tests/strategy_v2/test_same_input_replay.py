@@ -129,6 +129,11 @@ def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
         CREATE TABLE fusion_paper_no_fill (
             no_fill_id TEXT, order_id TEXT, bar_at TEXT, reason TEXT
         );
+        CREATE TABLE fusion_paper_event (
+            event_id TEXT,event_type TEXT,code TEXT,strategy_id TEXT,strategy_version INTEGER,
+            occurred_at TEXT,market_regime TEXT,signal_score REAL,price REAL,quantity INTEGER,
+            amount REAL,pnl REAL,reason TEXT,payload_json TEXT
+        );
         CREATE TABLE fusion_paper_position (
             position_id TEXT, code TEXT, entry_at TEXT, entry_price REAL, quantity INTEGER,
             entry_fee REAL, status TEXT, exit_at TEXT, exit_price REAL, exit_fee REAL,
@@ -157,6 +162,10 @@ def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
         ],
     )
     conn.execute(
+        "INSERT INTO fusion_paper_event VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("d1", "signal", "123001", "strategy-a", 1, start, "bull", 0.8, 100, 100, 10000, None, "buy signal", "{}"),
+    )
+    conn.execute(
         "INSERT INTO fusion_paper_position VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         ("p1", "123001", start, 100.6, 100, 5, "open", None, None, 0, 0, 0),
     )
@@ -171,5 +180,7 @@ def test_fusion_paper_collector_exports_order_lifecycle_and_partial_fills():
     assert result["coverage"]["event_count"] == 3
     assert result["coverage"]["fill_count"] == 2
     assert result["coverage"]["all_order_fill_totals_match"] is True
+    assert len(result["decision_events"]) == 1
+    assert result["decision_events"][0]["payload"] == {}
     assert [item["quantity"] for item in result["fills"]] == [40, 60]
     assert [item["event_sequence"] for item in result["order_events"]] == [0, 1, 2]
