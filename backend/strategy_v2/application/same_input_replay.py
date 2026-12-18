@@ -55,6 +55,7 @@ def build_replay_fingerprint(
     event_inputs: Mapping[str, Any],
     review_settings: Mapping[str, Any],
     binding: Mapping[str, Any],
+    bar_components: Sequence[Mapping[str, Any]],
 ) -> dict[str, str]:
     if not bars:
         raise ValueError("same-input replay requires at least one bar")
@@ -69,6 +70,8 @@ def build_replay_fingerprint(
             raise ValueError("replay bars must be strictly increasing and unique")
         previous = parsed
         timestamps.append(parsed.isoformat())
+    if len(bar_components) != len(bars):
+        raise ValueError("same-input replay requires one decision component case per Bar")
     return {
         "market_snapshot_hash": sha256(market_snapshot),
         "strategy_parameters_hash": sha256(strategy_parameters),
@@ -78,6 +81,7 @@ def build_replay_fingerprint(
         "event_input_hash": sha256(event_inputs),
         "review_settings_hash": sha256(review_settings),
         "suite_binding_hash": sha256(binding),
+        "bar_component_input_hash": sha256(bar_components),
     }
 
 
@@ -484,16 +488,11 @@ class SameInputReplayService:
             "v1_review": v1_result.get("review"),
             "v2_review": v2_result.get("review"),
         }
-        # Attach the production five-domain per-bar cases to the exact same bars.
-        v1_bar_cases = v1_result.get("bar_components")
-        v2_bar_cases = v2_result.get("bar_components")
-        if not isinstance(v1_bar_cases, list) or not isinstance(v2_bar_cases, list):
-            raise ValueError("both replay runners must return ordered per-bar parity component inputs")
-        if len(v1_bar_cases) != len(case["bars"]) or len(v2_bar_cases) != len(case["bars"]):
-            raise ValueError("each replay runner must return exactly one component case per input bar")
-        if v1_bar_cases != v2_bar_cases:
-            raise ValueError("V1/V2 runners must provide identical per-bar parity component inputs")
-        for index, components in enumerate(v1_bar_cases):
+        # Decision inputs are frozen once and shared; engine outputs remain independent.
+        bar_components = frozen["bar_components"]
+        if not isinstance(bar_components, list) or len(bar_components) != len(case["bars"]):
+            raise ValueError("same-input replay requires exactly one shared component case per Bar")
+        for index, components in enumerate(bar_components):
             if not isinstance(components, Mapping):
                 raise ValueError(f"bar component case {index} must be an object")
             case["bars"][index]["components"] = components
