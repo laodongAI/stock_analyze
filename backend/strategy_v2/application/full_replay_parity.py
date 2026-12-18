@@ -221,6 +221,14 @@ def _compare_selection_evidence(
             "reason": "incomplete top-10 selection evidence",
             "incomplete_evidence": incomplete[:100],
         }
+    missing_counterparts = [stamp for stamp in left if stamp not in right]
+    if missing_counterparts:
+        return {
+            "status": "insufficient_data", "comparable": False,
+            "v1_snapshot_count": len(left), "v2_snapshot_count": len(right),
+            "reason": "V2 is missing selection snapshots at V1 selection timestamps",
+            "missing_v2_timestamps": sorted(missing_counterparts),
+        }
     differences = []
     # V1's selection pool is refreshed at its configured daily selection Bar;
     # V2 may evaluate the same frozen universe at every decision Bar. Compare
