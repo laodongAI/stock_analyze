@@ -191,10 +191,12 @@ def audit_strategy_migration_databases(
             for item in source_refs["references"]
         }
         unmapped_source_keys = (
-            sorted(source_keys - target_ref_keys) if source_keys is not None else None
+            sorted(source_keys - target_ref_keys, key=lambda item: (item[0], item[1] or ""))
+            if source_keys is not None else None
         )
         unknown_target_refs = (
-            sorted(target_ref_keys - source_keys) if source_keys is not None else None
+            sorted(target_ref_keys - source_keys, key=lambda item: (item[0], item[1] or ""))
+            if source_keys is not None else None
         )
         has_migration_ledger = bool(migration_tables) and sum(migration_counts.values()) > 0
         source_to_target_mapping_proven = (
