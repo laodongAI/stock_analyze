@@ -58,6 +58,16 @@ class FrozenMarketSnapshotV1DataBuilder:
             required_columns = {"open", "high", "low", "close", "volume"}
             if time_column is None or not required_columns.issubset(result.columns):
                 raise ValueError(f"market_snapshot.{field} requires timestamp and OHLCV fields")
+            for raw_stamp in result[time_column].tolist():
+                try:
+                    parsed_stamp = (
+                        raw_stamp if isinstance(raw_stamp, datetime)
+                        else datetime.fromisoformat(str(raw_stamp).replace("Z", "+00:00"))
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"market_snapshot.{field} contains invalid Bar timestamps") from exc
+                if parsed_stamp.tzinfo is None or parsed_stamp.utcoffset() is None:
+                    raise ValueError(f"market_snapshot.{field} timestamps must be timezone-aware")
             stamps = pd.to_datetime(result[time_column], errors="coerce", utc=True)
             if stamps.isna().any():
                 raise ValueError(f"market_snapshot.{field} contains invalid Bar timestamps")
