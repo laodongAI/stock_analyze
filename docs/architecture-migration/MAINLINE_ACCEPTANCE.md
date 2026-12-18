@@ -440,3 +440,14 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   Ubuntu CI `50200097590`, and Windows `50200097548`. The minimal probe
   again completed with both hosted jobs at `runner_id=0`, empty runner names,
   and no steps; the CI jobs likewise did not execute.
+
+
+- Index daily failover now also rejects a provider window that contains bars
+  but does not reach the latest expected trading date; the service continues
+  to the next provider instead of treating stale history as a successful sync.
+  Added a regression test for stale EastMoney data falling through to Sina.
+- Latest source commit `db81400fccd79c3a73a0445b593d9dd3643b9b3b` triggered
+  probe `50200360859`, Ubuntu CI `50200360928` and Windows CI
+  `50200360989`. All jobs again have `runner_id=0`, empty runner names and
+  no steps. Re-running the minimal probe on the preceding main commit did not
+  change that outcome.
