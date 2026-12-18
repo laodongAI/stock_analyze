@@ -19,11 +19,11 @@ _TARGET_HISTORY_TABLES = (
     "strategy_backtest_run_events", "strategy_backtest_decision_evidence",
     "paper_orders", "paper_fills", "paper_ledger_events",
 )
-_SOURCE_ID_KEYS = {
+_SOURCE_ID_KEYS = (
     "legacy_source_id", "source_strategy_id", "legacy_strategy_id",
     "migration_source_id", "source_id", "legacy_id",
-}
-_SOURCE_VERSION_KEYS = {"legacy_version", "source_version", "legacy_strategy_version"}
+)
+_SOURCE_VERSION_KEYS = ("legacy_version", "source_version", "legacy_strategy_version")
 
 
 def _connect_readonly(path: Path) -> sqlite3.Connection:
@@ -113,6 +113,33 @@ def _source_version_keys(connection: sqlite3.Connection) -> tuple[set[tuple[str,
     }, {"id_column": id_column, "version_column": version_column}
 
 
+def _migration_ledger_keys(
+    connection: sqlite3.Connection, tables: list[str],
+) -> tuple[set[tuple[str, str | None]], list[dict[str, str]]]:
+    keys: set[tuple[str, str | None]] = set()
+    schemas = []
+    for table in tables:
+        escaped = table.replace('"', '""')
+        columns = {row["name"] for row in connection.execute(f'PRAGMA table_info("{escaped}")')}
+        id_column = next(
+            (name for name in ("source_id", "legacy_source_id", "source_strategy_id", "legacy_strategy_id")
+             if name in columns), None,
+        )
+        version_column = next(
+            (name for name in ("source_version", "legacy_version", "strategy_version", "version")
+             if name in columns), None,
+        )
+        if id_column is None or version_column is None:
+            continue
+        id_sql = '"' + id_column.replace('"', '""') + '"'
+        version_sql = '"' + version_column.replace('"', '""') + '"'
+        for row in connection.execute(f'SELECT {id_sql},{version_sql} FROM "{escaped}"'):
+            keys.add((str(row[0]), None if row[1] is None else str(row[1])))
+        schemas.append({"table": table, "source_id_column": id_column,
+                        "source_version_column": version_column})
+    return keys, schemas
+
+
 def _target_source_references(connection: sqlite3.Connection, tables: list[str]) -> dict[str, Any]:
     references: list[tuple[str, str | None]] = []
     scanned_rows = 0
@@ -136,19 +163,19 @@ def _target_source_references(connection: sqlite3.Connection, tables: list[str])
                 found: list[tuple[str, str | None]] = []
                 _walk_source_refs(parsed, found)
                 row_references.update(found)
-            references.extend(sorted(row_references))
+            references.extend(sorted(row_references, key=lambda item: (item[0], item[1] or "")))
         scanned_columns.extend(f"{table}.{column}" for column in json_columns)
     counts: dict[tuple[str, str | None], int] = {}
     for reference in references:
         counts[reference] = counts.get(reference, 0) + 1
     duplicates = [
         {"source_id": key[0], "source_version": key[1], "reference_count": count}
-        for key, count in sorted(counts.items()) if count > 1
+        for key, count in sorted(counts.items(), key=lambda item: (item[0][0], item[0][1] or "")) if count > 1
     ]
     return {
         "references": [
             {"source_id": key[0], "source_version": key[1], "reference_count": count}
-            for key, count in sorted(counts.items())
+            for key, count in sorted(counts.items(), key=lambda item: (item[0][0], item[0][1] or ""))
         ],
         "duplicate_source_references": duplicates,
         "unique_source_reference_count": len(counts),
@@ -198,11 +225,14 @@ def audit_strategy_migration_databases(
             sorted(target_ref_keys - source_keys, key=lambda item: (item[0], item[1] or ""))
             if source_keys is not None else None
         )
+        ledger_keys, ledger_key_schemas = _migration_ledger_keys(v2, migration_tables)
         has_migration_ledger = bool(migration_tables) and sum(migration_counts.values()) > 0
+        ledger_mapping_complete = source_keys is not None and ledger_keys == source_keys
         source_to_target_mapping_proven = (
-            source_keys is not None
+            bool(source_keys)
             and not unmapped_source_keys
             and not unknown_target_refs
+            and ledger_mapping_complete
             and has_migration_ledger
             and not source_refs["duplicate_source_references"]
         )
@@ -223,6 +253,8 @@ def audit_strategy_migration_databases(
                 "source_key_columns": source_key_columns,
                 "unmapped_source_versions": unmapped_source_keys,
                 "unknown_target_source_references": unknown_target_refs,
+                "migration_ledger_key_schemas": ledger_key_schemas,
+                "migration_ledger_mapping_complete": ledger_mapping_complete,
             },
             "acceptance": {
                 "separate_database_files": True,
