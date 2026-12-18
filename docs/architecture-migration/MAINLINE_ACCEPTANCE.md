@@ -1,6 +1,6 @@
 # Mainline migration acceptance and database migration plan
 
-**Baseline:** `main` at `ddd48be5acaa572a98cb5655a17a1c54d877818d` (2026-12-18).
+**Baseline:** `main` at `85563ead2268f4da2d3c435f16b783ee1e7f127b` (2026-12-18).
 
 
 This document is an acceptance ledger, not a claim that migration is complete.
@@ -251,11 +251,11 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   synchronization, no full-history reads in page mode, three-provider contract
   checks, V1 point-in-time context construction, V2 decision-runtime gates,
   backtest-run evidence persistence and V1/V2 execution-adapter parity.
-- Remaining provider gap: index daily-history has two single-source paths:
-  `IndexDailyHistoryService` reads EastMoney, while the legacy
-  `bonds.fetch_index_daily` path uses the AKShare Sina endpoint. Neither path
-  has a verified cross-provider fallback chain. This remains an explicit item
-  for the next provider audit, not an assumed equivalent capability.
+- At this audit point, index daily-history had two single-source paths; the
+  `IndexDailyHistoryService` path has since gained EastMoney -> Sina -> Tencent
+  fallback. The legacy `bonds.fetch_index_daily` compatibility path still uses
+  only the AKShare Sina endpoint and has not yet been consolidated into that
+  Application service.
 - CI was retried after the ledger and market-data commits. Latest runs
   `50196932535` (Ubuntu backend/frontend) and `50196932439` (Windows)
   completed with failure conclusions, but their jobs again report
@@ -333,10 +333,13 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   composed through `app.dependencies`; V2 service wiring is through the
   strategy composition root. These source checks do not replace startup/API
   smoke tests.
-- Provider behavior remains incomplete for index daily history as noted above.
-  Empty provider windows now have a cooldown, but full provider-failure,
-  failover-order and stale-data behavior still needs executable tests across
-  bond, stock and index daily/minute paths.
+- Index daily K-line synchronization now tries EastMoney -> Sina -> Tencent,
+  filters fallback data to the requested date window, and retains local bars if
+  all providers fail. Regression tests cover EastMoney exception, empty response,
+  Sina failure and Tencent fallback. The legacy `bonds.fetch_index_daily` path
+  remains a single-source compatibility path. Empty minute windows now have a
+  cooldown, but full provider-failure, failover-order and stale-data behavior
+  still needs executable tests across bond, stock and index daily/minute paths.
 - Latest mainline Actions runs `50198063752` (Ubuntu backend/frontend) and
   `50198063869` (Windows) still have no runner allocation or executed steps.
   No pytest, frontend build, Windows startup, API smoke or database-backed
@@ -345,3 +348,18 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
   `server`, `stock_analysis` and `strategy_v2` implementation directories
   intact until a real runner and the actual Windows database copies are
   available and every release gate in section 6 passes.
+## 13. Index daily failover follow-up (2026-12-18)
+
+- `IndexDailyHistoryService` now accepts an ordered fallback list and tries
+  EastMoney first, then Sina, then Tencent. Empty or malformed provider windows
+  are treated as failed attempts; returned fallback bars are normalized and
+  restricted to the requested date interval. If every source fails, existing
+  local bars are retained.
+- The Application composition root wires the Sina and Tencent Infrastructure
+  adapters for index daily K-line history. Tests cover EastMoney exception,
+  empty EastMoney response, Sina exception, and Tencent success. These tests
+  have not executed because Actions jobs still receive no runner.
+- The separate legacy `bonds.fetch_index_daily(code)` function still calls the
+  AKShare Sina endpoint directly. It remains to be consolidated or given the
+  same failover policy; do not claim all index daily paths have equivalent
+  resilience.
