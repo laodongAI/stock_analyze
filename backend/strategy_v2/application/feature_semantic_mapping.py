@@ -11,7 +11,7 @@ from typing import Literal
 
 from backend.strategy_v2.indicators.feature_specs import (
     FeatureSpec,
-    build_indicator_feature_specs,
+    build_all_feature_specs,
 )
 from backend.strategy_v2.domain.builtin_nodes import build_builtin_registry
 from backend.strategy_v2.application.native_feature_catalog import NATIVE_EVALUATOR_FEATURES
@@ -244,7 +244,7 @@ def build_native_catalog_feature_mappings(
     feature_specs: tuple[FeatureSpec, ...] | None = None,
 ) -> tuple[NativeCatalogFeatureMapping, ...]:
     """Account for every native evaluator feature without guessing derived aliases."""
-    specs = {item.feature_id: item for item in (feature_specs or build_indicator_feature_specs())}
+    specs = {item.feature_id: item for item in (feature_specs or build_all_feature_specs())}
     rows = []
     for key, item in sorted(NATIVE_EVALUATOR_FEATURES.items()):
         feature_id = None
@@ -288,7 +288,7 @@ def build_builtin_node_contract_report(
     feature_specs: tuple[FeatureSpec, ...] | None = None,
 ) -> dict[str, object]:
     """Compare every published built-in node input with its FeatureSpec contract."""
-    specs = {item.feature_id: item for item in (feature_specs or build_indicator_feature_specs())}
+    specs = {item.feature_id: item for item in (feature_specs or build_all_feature_specs())}
     registry = build_builtin_registry()
     indicator_inputs = []
     non_indicator_inputs = []

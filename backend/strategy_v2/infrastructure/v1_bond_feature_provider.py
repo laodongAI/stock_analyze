@@ -132,12 +132,19 @@ class V1BondFeatureProvider:
                 features["remaining_years"] = (expiry - as_of_local).total_seconds() / (365.25 * 86400)
                 feature_validity["remaining_years"] = True
                 feature_units["remaining_years"] = "year"
+                features["days_to_maturity_calendar"] = (expiry.date() - as_of_local.date()).days
+                feature_validity["days_to_maturity_calendar"] = True
+                feature_units["days_to_maturity_calendar"] = "calendar_day"
             except ValueError:
                 features["remaining_years"] = None
                 feature_validity["remaining_years"] = False
+                features["days_to_maturity_calendar"] = None
+                feature_validity["days_to_maturity_calendar"] = False
         else:
             features["remaining_years"] = None
             feature_validity["remaining_years"] = False
+            features["days_to_maturity_calendar"] = None
+            feature_validity["days_to_maturity_calendar"] = False
 
         if event_rows:
             latest_event = event_rows[0]
@@ -182,6 +189,16 @@ class V1BondFeatureProvider:
             premium = self._tick_number(tick["premium"], "premium")
             stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
             stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
+            best_bid = self._tick_number(tick["best_bid"], "best_bid", positive=True)
+            best_ask = self._tick_number(tick["best_ask"], "best_ask", positive=True)
+            if best_bid is not None and best_ask is not None and best_ask >= best_bid:
+                midpoint = (best_ask + best_bid) / 2.0
+                features["bid_ask_spread_bps"] = (best_ask - best_bid) / midpoint * 10000.0
+                feature_validity["bid_ask_spread_bps"] = True
+            else:
+                features["bid_ask_spread_bps"] = None
+                feature_validity["bid_ask_spread_bps"] = False
+            feature_units["bid_ask_spread_bps"] = "bps"
             features["bond_amount"] = amount
             feature_validity["bond_amount"] = amount is not None
             feature_units["bond_amount"] = "CNY"
@@ -195,7 +212,10 @@ class V1BondFeatureProvider:
                 features[key] = None
                 feature_validity[key] = False
             features.update({"bond_price": None, "premium_rate": None,
-                             "stock_code": None, "stock_price": None, "stock_chg": None})
+                             "stock_code": None, "stock_price": None, "stock_chg": None,
+                             "bid_ask_spread_bps": None})
+            feature_validity["bid_ask_spread_bps"] = False
+            feature_units["bid_ask_spread_bps"] = "bps"
 
         revision_payload = {
             "profile": profile_revision,
@@ -215,8 +235,12 @@ class V1BondFeatureProvider:
                 # Technical indicators are derived from the completed bond Bar,
                 # not from the independently sampled live/fundamental Tick.
                 feature_fresh[key] = bool(indicator_metadata.get("fresh") is True)
+        feature_fresh["days_to_maturity_calendar"] = bool(
+            profile_ok and feature_validity.get("days_to_maturity_calendar") is True
+        )
         for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
-                    "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg"):
+                    "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg",
+                    "bid_ask_spread_bps"):
             feature_fresh[key] = bool(tick_fresh and feature_validity.get(key) is True)
         metadata = {
             **dict(indicator_metadata),

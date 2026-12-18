@@ -167,3 +167,61 @@ def test_bond_provider_requires_exact_known_redemption_status(
     assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is expected_validity
     if not expected_validity:
         assert features["__meta__"]["validity"] == "degraded"
+
+
+def test_bond_provider_emits_calendar_maturity_and_quote_spread_with_units(tmp_path):
+    path = tmp_path / "bond-derived.db"
+    _database(path)
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata(),
+    )
+    assert features["days_to_maturity_calendar"] == 730
+    assert features["bid_ask_spread_bps"] == pytest.approx(20.0)
+    meta = features["__meta__"]
+    assert meta["feature_units"]["days_to_maturity_calendar"] == "calendar_day"
+    assert meta["feature_units"]["bid_ask_spread_bps"] == "bps"
+    assert meta["feature_validity"]["days_to_maturity_calendar"] is True
+    assert meta["feature_validity"]["bid_ask_spread_bps"] is True
+    assert meta["feature_fresh"]["days_to_maturity_calendar"] is True
+    assert meta["feature_fresh"]["bid_ask_spread_bps"] is True
+
+
+@pytest.mark.parametrize(
+    "best_bid,best_ask",
+    [(None, 100.1), (99.9, None), (100.2, 100.1), (0, 100.1)],
+)
+def test_bond_provider_marks_invalid_or_crossed_quotes_unknown(
+    tmp_path, best_bid, best_ask,
+):
+    path = tmp_path / "invalid-quotes.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE market_tick SET best_bid=?,best_ask=? WHERE code='123001'",
+            (best_bid, best_ask),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata(),
+    )
+    assert features["bid_ask_spread_bps"] is None
+    assert features["__meta__"]["feature_validity"]["bid_ask_spread_bps"] is False
+
+
+def test_bond_provider_quote_spread_is_stale_when_tick_exceeds_age_limit(tmp_path):
+    path = tmp_path / "stale-quotes.db"
+    _database(path, tick_time="2026-04-01T09:57:00+08:00")
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path), max_tick_age_seconds=120).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata(),
+    )
+    assert features["bid_ask_spread_bps"] == pytest.approx(20.0)
+    assert features["__meta__"]["feature_validity"]["bid_ask_spread_bps"] is True
+    assert features["__meta__"]["feature_fresh"]["bid_ask_spread_bps"] is False

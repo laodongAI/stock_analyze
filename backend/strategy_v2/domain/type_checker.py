@@ -56,6 +56,7 @@ DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
     "stock_chg": NUMBER, "stock_change_pct": NUMBER, "bond_change_pct": NUMBER,
     "market_regime": STRING, "bond_rating": STRING, "remaining_years": NUMBER,
     "is_suspended": BOOL, "is_redeem_risk": BOOL,
+    "days_to_maturity_calendar": NUMBER, "bid_ask_spread_bps": NUMBER,
 }
 
 # Prior-bar values are explicit features for causal crossover/slope nodes.

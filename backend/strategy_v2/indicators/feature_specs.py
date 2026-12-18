@@ -129,4 +129,40 @@ def build_indicator_feature_specs(
     return tuple(replace(spec, golden_vector_id="indicator-core-ohlcv-v1") for spec in out)
 
 
-__all__=["FeatureSpec","build_indicator_feature_specs"]
+
+def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
+    """Contracts for point-in-time bond profile and quote-derived numeric features."""
+    periods = ("1m", "5m", "15m", "30m", "60m", "1d", "daily")
+    return (
+        FeatureSpec(
+            "days_to_maturity_calendar", "1.0.0", ("bond",),
+            ("bond_profile_history.expire_date", "decision.as_of"),
+            periods,
+            "(expire_date - exchange_local_as_of_date).days",
+            (), "calendar_day", 1,
+            "Signed natural-calendar-day difference between the historical profile expiry date and the exchange-local as_of date; expiry date is selected only from profile rows observed at or before as_of.",
+            "unknown", requires_completed_bar=False,
+            unit_semantics="calendar days; zero means the exchange-local as_of date is the maturity date; negative values indicate a past maturity date.",
+        ),
+        FeatureSpec(
+            "bid_ask_spread_bps", "1.0.0", ("bond",),
+            ("market_tick.best_bid", "market_tick.best_ask", "market_tick.ts"),
+            periods,
+            "(best_ask - best_bid) / ((best_ask + best_bid) / 2) * 10000",
+            (), "bps", 1,
+            "Same historical market_tick quote snapshot only; both sides must be positive and best_ask must be greater than or equal to best_bid; freshness is independently gated by max_tick_age_seconds.",
+            "unknown", requires_completed_bar=False,
+            unit_semantics="basis points of the bid/ask midpoint; 1 bps = 0.01%.",
+        ),
+    )
+
+
+def build_all_feature_specs() -> tuple[FeatureSpec, ...]:
+    """Return indicator and point-in-time bond specs used by node manifests."""
+    return (*build_indicator_feature_specs(), *build_point_in_time_bond_feature_specs())
+
+
+__all__ = [
+    "FeatureSpec", "build_indicator_feature_specs",
+    "build_point_in_time_bond_feature_specs", "build_all_feature_specs",
+]

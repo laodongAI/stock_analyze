@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 from backend.strategy_v2.domain.node_registry import NodeDefinition, NodeRegistry
 from backend.strategy_v2.indicators.feature_specs import (
     FeatureSpec,
-    build_indicator_feature_specs,
+    build_all_feature_specs,
 )
 
 
@@ -172,7 +172,7 @@ def build_node_version_contract(
     feature_specs: Sequence[FeatureSpec] | None = None,
 ) -> NodeVersionContract:
     specs = {item.feature_id: item for item in (
-        feature_specs or build_indicator_feature_specs()
+        feature_specs or build_all_feature_specs()
     )}
     bindings = tuple(
         _build_feature_binding(
