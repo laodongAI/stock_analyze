@@ -12,6 +12,7 @@ from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.account_state import build_account_state_snapshot
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
@@ -84,6 +85,18 @@ def _approved_snapshot(tmp_path, *, buy_confirm_bars=1, buy_cooldown_bars=0):
 
 def _context(snapshot, *, macd_hist=0.2, position=0, timestamp=None, bar_index=0):
     timestamp = timestamp or datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)
+    account = {
+        "account_id": "fixture-account", "cash": 10000, "frozen_cash": 0,
+        "positions": ([{"symbol": "123001", "quantity": position,
+                        "frozen_quantity": 0, "average_price": 100}] if position else []),
+    }
+    marks = ({"123001": {"price": 100, "timestamp": timestamp,
+                         "source": "fixture", "source_revision": "fixture-v1",
+                         "price_basis": "raw"}} if position else {})
+    account_snapshot = build_account_state_snapshot(
+        account, marks, as_of=timestamp, portfolio_drawdown_pct=2,
+        equity_curve_revision="fixture-equity-v1",
+    )
     return DecisionContext(
         run_id="paper-run-1", snapshot_id=snapshot["snapshot_id"],
         symbol="123001", timeframe="5m", as_of=timestamp,
@@ -108,6 +121,7 @@ def _context(snapshot, *, macd_hist=0.2, position=0, timestamp=None, bar_index=0
                            "bond_amount": True, "remaining_years": True}},
         },
         position_quantity=position, available_cash=10000,
+        account_id="fixture-account", account_state_snapshot=account_snapshot, bar_index=bar_index,
         risk_state={"estimated_loss_pct": 1, "single_bond_position_pct": 5,
                     "total_position_pct": 30, "portfolio_drawdown_pct": 2},
     )
@@ -384,3 +398,37 @@ def test_runtime_persists_consecutive_buy_confirmation_and_cooldown(tmp_path):
     third_result = runtime.evaluate(third)
     assert third_result.signal is SignalType.HOLD
     assert third_result.reason_code == "BUY_BAR_CONFIRMING"
+
+
+def test_missing_account_snapshot_blocks_new_buy_but_never_blocks_required_sell(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    runtime = StrategyRuntime(strategies, suites)
+    buy_context = _context(snapshot)
+    missing_snapshot = DecisionContext(**{
+        **{field: getattr(buy_context, field) for field in buy_context.__dataclass_fields__},
+        "account_state_snapshot": None,
+    })
+    blocked = runtime.evaluate(missing_snapshot)
+    assert blocked.signal is SignalType.BLOCKED
+    assert blocked.reason_code == "ACCOUNT_STATE_NOT_READY"
+
+    sell_context = _context(snapshot, macd_hist=-0.2, position=10)
+    missing_sell_snapshot = DecisionContext(**{
+        **{field: getattr(sell_context, field) for field in sell_context.__dataclass_fields__},
+        "account_state_snapshot": None,
+    })
+    exited = runtime.evaluate(missing_sell_snapshot)
+    assert exited.signal is SignalType.SELL
+    assert exited.reason_code == "SELL_RULE_MATCH"
+
+
+def test_actionable_signal_requires_stable_bar_index_for_persistent_state(tmp_path):
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    context = _context(snapshot)
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "bar_index": None,
+    })
+    result = StrategyRuntime(strategies, suites).evaluate(context)
+    assert result.signal is SignalType.BLOCKED
+    assert result.reason_code == "BUY_BAR_STATE_UNAVAILABLE"

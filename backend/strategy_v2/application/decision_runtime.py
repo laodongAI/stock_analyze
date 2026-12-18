@@ -14,6 +14,11 @@ from backend.strategy_v2.domain.expressions import EvaluationContext, Expression
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.domain.account_state import AccountStateSnapshot
+from backend.strategy_v2.domain.bar_signal_state import BarSignalState, advance_bar_signal_state
+from backend.strategy_v2.infrastructure.bar_signal_state_repository import (
+    SQLiteBarSignalStateRepository, SignalStateConflict,
+)
 
 
 class SignalType(str, Enum):
@@ -41,6 +46,9 @@ class DecisionContext:
     market_snapshot_id: str | None = None
     candidate_universe: Sequence[Mapping[str, Any]] = ()
     candidate_universe_snapshot_id: str | None = None
+    account_id: str | None = None
+    account_state_snapshot: AccountStateSnapshot | None = None
+    bar_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +69,62 @@ class StrategyRuntime:
     """Evaluate a frozen suite snapshot; never resolves mutable latest aliases."""
 
     def __init__(self, strategy_repository: SQLiteStrategyRepository,
-                 suite_repository: SQLiteSuiteRepository) -> None:
+                 suite_repository: SQLiteSuiteRepository,
+                 bar_signal_states: SQLiteBarSignalStateRepository | None = None) -> None:
         self.strategy_repository = strategy_repository
         self.suite_repository = suite_repository
+        database_path = getattr(strategy_repository, "database_path", ":memory:")
+        self.bar_signal_states = bar_signal_states or SQLiteBarSignalStateRepository(database_path)
         self.evaluator = ExpressionEvaluator(BUILTIN_NODE_REGISTRY)
         self.type_checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+
+    @staticmethod
+    def _account_snapshot_blocker(context: DecisionContext) -> str | None:
+        snapshot = context.account_state_snapshot
+        if snapshot is None:
+            return "账户状态快照缺失，禁止新增仓位"
+        if context.account_id and snapshot.account_id != context.account_id:
+            return "账户状态快照与当前账户不匹配"
+        if snapshot.as_of != context.as_of:
+            return "账户状态快照与决策 as_of 不一致"
+        current = next((item for item in snapshot.positions if item.symbol == context.symbol), None)
+        quantity = 0 if current is None else current.quantity
+        if quantity != context.position_quantity:
+            return "账户状态快照持仓数量与决策上下文不一致"
+        if abs(snapshot.available_cash - context.available_cash) > 1e-6:
+            return "账户状态快照可用资金与决策上下文不一致"
+        if not snapshot.can_increase_risk:
+            return "账户状态快照质量不足，禁止新增仓位"
+        return None
+
+    def _advance_signal_state(self, context: DecisionContext, kind: str,
+                              binding: Mapping[str, Any], version: Mapping[str, Any],
+                              truth: bool | None) -> tuple[bool, str]:
+        if context.bar_index is None:
+            return False, "bar_index_missing"
+        metadata = version.get("metadata", {})
+        policy = metadata.get("bar_signal_policy", {}) if isinstance(metadata, Mapping) else {}
+        policy = policy if isinstance(policy, Mapping) else {}
+        confirm_bars = policy.get("confirm_bars", 1)
+        cooldown_bars = policy.get("cooldown_bars", 0)
+        state = BarSignalState(
+            str(binding["asset_id"]), int(binding["version"]), context.symbol,
+            context.timeframe, kind,
+        )
+        try:
+            persisted, revision = self.bar_signal_states.load(state)
+            current = persisted or state
+            transition = advance_bar_signal_state(
+                current, bar_timestamp=context.bar_timestamp, bar_index=context.bar_index,
+                truth=truth, confirm_bars=confirm_bars, cooldown_bars=cooldown_bars,
+            )
+            if transition.state != current:
+                self.bar_signal_states.save(transition.state, expected_revision=revision)
+            return transition.triggered, transition.reason
+        except SignalStateConflict:
+            return False, "state_revision_conflict"
+        except (TypeError, ValueError, KeyError):
+            return False, "state_contract_invalid"
 
     def evaluate(self, context: DecisionContext) -> DecisionResult:
         def result(signal: SignalType, code: str, reason: str,
@@ -284,6 +343,36 @@ class StrategyRuntime:
                 "BLOCKED": SignalType.BLOCKED,
             }
             signal = signal_map.get(action, SignalType.BLOCKED)
+            native_reason_code = str(native_decision.get("reason_code") or "NATIVE_DECISION")
+            if signal is SignalType.BUY:
+                snapshot_blocker = self._account_snapshot_blocker(context)
+                if snapshot_blocker:
+                    return result(SignalType.BLOCKED, "ACCOUNT_STATE_NOT_READY",
+                                  snapshot_blocker, bindings, {"native_decision": native_decision})
+                confirmed, state_reason = self._advance_signal_state(
+                    context, "buy", bindings["buy"], versions["buy"], True,
+                )
+                if not confirmed:
+                    state_signal = SignalType.BLOCKED if state_reason in {
+                        "bar_index_missing", "state_revision_conflict", "state_contract_invalid",
+                    } else SignalType.HOLD
+                    return result(state_signal, "BUY_BAR_" + state_reason.upper(),
+                                  "买入信号尚未满足连续 Bar 确认或状态不可用",
+                                  bindings, {"native_decision": native_decision, "bar_state": state_reason})
+            elif signal in {SignalType.SELL, SignalType.REDUCE} and native_reason_code != "MAX_TRADE_LOSS_EXIT":
+                confirmed, state_reason = self._advance_signal_state(
+                    context, "sell", bindings["sell"], versions["sell"], True,
+                )
+                if not confirmed:
+                    state_signal = SignalType.BLOCKED if state_reason in {
+                        "bar_index_missing", "state_revision_conflict", "state_contract_invalid",
+                    } else SignalType.HOLD
+                    return result(state_signal, "SELL_BAR_" + state_reason.upper(),
+                                  "卖出信号尚未满足连续 Bar 确认或状态不可用",
+                                  bindings, {"native_decision": native_decision, "bar_state": state_reason})
+            else:
+                for kind in ("buy", "sell"):
+                    self._advance_signal_state(context, kind, bindings[kind], versions[kind], False)
             if signal is SignalType.BUY and context.available_cash <= 0:
                 return result(
                     SignalType.BLOCKED, "INSUFFICIENT_CASH",
@@ -324,6 +413,21 @@ class StrategyRuntime:
             return result(SignalType.BLOCKED, "EVALUATION_ERROR",
                           f"策略表达式运行异常，已阻断执行: {type(exc).__name__}: {exc}", bindings)
         truth = {kind: item.truth for kind, item in evaluations.items()}
+        buy_snapshot_blocker = (
+            self._account_snapshot_blocker(context)
+            if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE else None
+        )
+        if buy_snapshot_blocker:
+            buy_confirmed, buy_state_reason = False, "account_state_not_ready"
+        else:
+            buy_confirmed, buy_state_reason = self._advance_signal_state(
+                context, "buy", bindings["buy"], versions["buy"],
+                True if truth["buy"] is TruthValue.TRUE else False if truth["buy"] is TruthValue.FALSE else None,
+            )
+        sell_confirmed, sell_state_reason = self._advance_signal_state(
+            context, "sell", bindings["sell"], versions["sell"],
+            True if truth["sell"] is TruthValue.TRUE else False if truth["sell"] is TruthValue.FALSE else None,
+        )
         evidence = {
             "truth": {kind: value.value for kind, value in truth.items()},
             "reasons": {kind: item.reason for kind, item in evaluations.items()},
@@ -363,6 +467,10 @@ class StrategyRuntime:
                 if field == "estimated_loss_pct":
                     estimated_loss_breach = True
         evidence["risk_state_blockers"] = risk_state_blockers
+        evidence["bar_signal_state"] = {
+            "buy": buy_state_reason, "sell": sell_state_reason,
+            "bar_index": context.bar_index,
+        }
 
         # Risk limits must never prevent an existing position from being reduced.
         # A hard single-trade loss breach becomes an emergency exit, even when the
@@ -375,7 +483,7 @@ class StrategyRuntime:
                 "持仓触及策略止损价或单笔风险达到硬上限，触发强制退出",
                 bindings, evidence,
             )
-        if context.position_quantity > 0 and truth["sell"] is TruthValue.TRUE:
+        if context.position_quantity > 0 and sell_confirmed:
             return result(
                 SignalType.SELL, "SELL_RULE_MATCH",
                 "卖出策略触发；退出信号不受选债结果或开仓风控阻断",
@@ -395,6 +503,15 @@ class StrategyRuntime:
         if truth["buy"] is TruthValue.TRUE and truth["sell"] is TruthValue.TRUE:
             return result(SignalType.BLOCKED, "SIGNAL_CONFLICT", "买入与卖出条件同时满足，阻断执行", bindings, evidence)
         if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE:
+            if buy_snapshot_blocker:
+                return result(SignalType.BLOCKED, "ACCOUNT_STATE_NOT_READY",
+                              buy_snapshot_blocker, bindings, evidence)
+            if context.bar_index is None or buy_state_reason in {"state_revision_conflict", "state_contract_invalid"}:
+                return result(SignalType.BLOCKED, "BUY_BAR_STATE_UNAVAILABLE",
+                              "买入连续 Bar 状态不可用，禁止新增仓位", bindings, evidence)
+            if not buy_confirmed:
+                return result(SignalType.HOLD, "BUY_BAR_CONFIRMING",
+                              "买入条件尚未达到策略版本要求的连续 Bar 数", bindings, evidence)
             if context.available_cash <= 0:
                 return result(SignalType.BLOCKED, "INSUFFICIENT_CASH", "可用资金不足", bindings, evidence)
             return result(SignalType.BUY, "BUY_RULE_MATCH", "选债、买入和风控策略均通过", bindings, evidence)
