@@ -104,3 +104,15 @@ def test_non_indicator_node_inputs_are_explicitly_partial_not_silently_bound():
     assert contract.contract_status == "partial"
     assert all(binding.binding_status == "not_in_feature_spec"
                for binding in contract.feature_bindings)
+
+
+
+def test_node_contract_marks_unit_mismatch_as_partial():
+    from dataclasses import replace
+    from backend.strategy_v2.domain.node_version_contracts import build_node_version_contract
+
+    node = build_builtin_registry().get("indicator.macd_hist.gt", 1)
+    bad = replace(node, input_units={"macd_hist": "ratio"})
+    contract = build_node_version_contract(bad)
+    assert contract.contract_status == "partial"
+    assert contract.feature_bindings[0].binding_status == "unit_mismatch"

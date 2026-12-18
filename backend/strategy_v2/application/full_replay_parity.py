@@ -71,13 +71,17 @@ def _validate_v2_contract_fingerprint(case: Mapping[str, Any], fingerprint: Mapp
         "runtime_versions_hash": "runtime_versions",
     }
     for hash_key, evidence_key in contract_hashes.items():
-        if evidence_key not in contracts or fingerprint[hash_key] != _sha256(contracts[evidence_key]):
+        if (evidence_key not in contracts or not contracts[evidence_key]
+                or fingerprint[hash_key] != _sha256(contracts[evidence_key])):
             raise ValueError(f"{hash_key} does not match frozen contract evidence")
     bars = case.get("bars")
     if not isinstance(bars, list):
         raise ValueError("replay fingerprint v2 requires bars")
     bar_payload = [{key: value for key, value in bar.items() if key != "components"}
                    for bar in bars]
+    if any(not {"open", "high", "low", "close", "volume"}.issubset(bar)
+           for bar in bar_payload):
+        raise ValueError("replay fingerprint v2 bars must contain complete OHLCV")
     if fingerprint["bar_content_hash"] != _sha256(bar_payload):
         raise ValueError("bar_content_hash does not match frozen OHLCV bar payload")
 

@@ -26,6 +26,9 @@ def _case():
     bars = [
         {
             "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
+            "open": 100.0 + index, "high": 100.5 + index,
+            "low": 99.5 + index, "close": 100.2 + index,
+            "volume": 1000.0 + index,
             "components": {"bar_index": index},
         }
         for index in range(2)

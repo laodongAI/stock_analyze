@@ -356,3 +356,6 @@ NodeSpec 至少包括：
 
 - Cross-asset 对齐支持单周期及多周期两种入口；多周期入口按 5m/15m/30m/1d 分别执行同资产集对齐，并生成总 alignment fingerprint。这样不会把不同周期的最近 Bar 误当成同一时间点。
 - NativeMarketFeatureProvider 新增 `build_multi_timeframe_aligned()`，可一次返回债券/正股/指数/行业在各周期的严格对齐快照组。
+
+- NodeFeatureBinding 进一步校验命名资产范围、输入单位和输入类型；不匹配会标记为 partial（例如 unit_mismatch），不能以“节点已注册”代替特征语义已绑定。
+- MACD DIF 的 FeatureSpec、IndicatorService、内置节点及映射表统一使用 35 根 snapshot readiness 门槛；指标公式本身仍从首根 close 产生数值。

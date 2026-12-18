@@ -191,7 +191,7 @@ def build_node_version_contract(
         "evaluator_source_hash": source_hash,
         "feature_bindings": [item.as_dict() for item in bindings],
     }
-    status = "bound" if all(item.binding_status == "bound" for item in bindings) else "partial"
+    status = "bound" if source_status == "captured" and all(item.binding_status == "bound" for item in bindings) else "partial"
     return NodeVersionContract(
         node_id=definition.node_id, node_version=definition.version,
         contract_schema_version=CONTRACT_SCHEMA_VERSION,
