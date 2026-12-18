@@ -55,6 +55,12 @@ class ManualPaperLedgerRepository:
             );
             CREATE INDEX IF NOT EXISTS idx_manual_order_event_time
                 ON fusion_manual_order_event(order_id,occurred_at,event_id);
+            CREATE TRIGGER IF NOT EXISTS fusion_manual_order_event_no_update
+                BEFORE UPDATE ON fusion_manual_order_event
+                BEGIN SELECT RAISE(ABORT,'manual paper order events are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS fusion_manual_order_event_no_delete
+                BEFORE DELETE ON fusion_manual_order_event
+                BEGIN SELECT RAISE(ABORT,'manual paper order events are immutable'); END;
         """)
 
     def _finite(self, value: Any, label: str, minimum: float = 0.0) -> float:
