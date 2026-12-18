@@ -138,7 +138,7 @@ def test_full_replay_parity_compares_all_bars_orders_partial_fills_ledger_and_re
     assert result["accepted"] is True
     assert result["fifo_accounting"]["status"] == "parity"
     assert result["fifo_accounting"]["method"] == "FIFO"
-    assert result["fifo_accounting"]["closed_lot_count"] == 1
+    assert result["fifo_accounting"]["closed_trade_lots"] == 1
     assert result["bar_count"] == 2
     assert result["fills"]["v1_partial_fill_count"] == 3
     assert result["fills"]["v2_partial_fill_count"] == 2
