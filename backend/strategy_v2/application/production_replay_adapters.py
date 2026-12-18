@@ -742,12 +742,18 @@ def create_production_same_input_replay_service(
     v1_data_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     v1_strategy_set_resolver: Callable[[Mapping[str, Any]], list[Any]],
     v2_backtest_runner: BacktestRunner,
-    v2_context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
+    v2_context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any, Any]] | None = None,
     evidence_collector: FusionPaperReplayEvidenceCollector | None = None,
     v2_order_sizer: Callable[[Any], int | None] | None = None,
     review_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
 ) -> SameInputReplayService:
     """Wire the real V1/V2 engines behind the shared frozen-input application entry."""
+    if v2_context_builder is None:
+        import os
+        from backend.strategy_v2.infrastructure.v1_backtest_context_builder import V1BacktestContextBuilder
+        v2_context_builder = V1SQLiteFrozenReplayContextBuilder(
+            V1BacktestContextBuilder(os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"))
+        )
     return SameInputReplayService(
         v1_runner=LegacyV1StrategySetReplayAdapter(
             data_builder=v1_data_builder or FrozenMarketSnapshotV1DataBuilder(),
