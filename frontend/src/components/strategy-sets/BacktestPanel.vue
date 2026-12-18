@@ -4,10 +4,10 @@
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { usePolling } from "@/composables/usePolling";
-import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
+import FusionEquityChart from "@/components/FusionEquityChart.vue";
 import {
-  fetchSetsBacktestResult, fetchSetsBacktestStatus, fetchSetsCompare, fetchBacktestReplayKline, runSetsBacktest,
-  type BacktestResult, type BacktestStatus, type CompareRow, type StrategySetSummary, type ReplayKlineResponse,
+  fetchSetsBacktestResult, fetchSetsBacktestStatus, fetchSetsCompare, runSetsBacktest,
+  type BacktestResult, type BacktestStatus, type CompareRow, type StrategySetSummary,
 } from "@/api/strategySets";
 
 type SetResult = BacktestResult["results"]["sets"][number];
@@ -25,13 +25,6 @@ const error = ref("");
 const starting = ref(false);
 const wasRunning = ref(false);
 const pickedKey = ref("");
-const selectedTradeIndex = ref(0);
-const replayPeriod = ref<"5m"|"15m"|"30m"|"60m"|"1d">("5m");
-const replayData = ref<ReplayKlineResponse|null>(null);
-const replayLoading = ref(false);
-const replayError = ref("");
-const activeTrade = computed(() => detail.value?.trades[selectedTradeIndex.value] ?? null);
-const replayIndicators = computed(() => { const x=replayData.value?.indicators; if(!x) return null; const n=(a:(number|null)[])=>a.map(v=>v??Number.NaN); return {...x,dif:n(x.dif),dea:n(x.dea),hist:n(x.hist),kdj_k:n(x.kdj_k),kdj_d:n(x.kdj_d),kdj_j:n(x.kdj_j)}; });
 
 const rows = computed<SetRow[]>(() => (result.value?.results.sets ?? []).map(s => ({
   ...s, key: `${s.strategy_id}@v${s.version}`,
@@ -46,15 +39,6 @@ const PHASE: Record<string, string> = { queued: "排队中", loading: "加载本
                                         saving: "保存结果", done: "已完成", failed: "失败" };
 const running = computed(() => Boolean(status.value?.running));
 
-watch(() => detail.value?.key, () => { selectedTradeIndex.value=0; replayData.value=null; }, { immediate:true });
-watch(() => [activeTrade.value?.trade_id,replayPeriod.value], () => { void loadReplayKline(); });
-async function loadReplayKline() {
- const t=activeTrade.value; if(!t){replayData.value=null;return;}
- replayLoading.value=true; replayError.value="";
- try { replayData.value=await fetchBacktestReplayKline({code:t.code,start_day:t.day,end_day:t.day,entry_time:t.entry_at,exit_time:t.exit_at,entry_price:t.entry_price,exit_price:t.exit_price,period:replayPeriod.value}); }
- catch(e){replayData.value=null;replayError.value=(e as Error).message||"K线加载失败";}
- finally{replayLoading.value=false;}
-}
 watch(() => props.sets, (sets) => {
   if (!selected.value.length) selected.value = sets.map(s => s.strategy_id);
 }, { immediate: true });
@@ -202,34 +186,30 @@ const clock = (iso: string) => iso.slice(11, 16);
       </el-table>
 
       <div v-if="detail" class="detail">
-        <div class="detail-head"><b>{{ detail.name }} v{{ detail.version }}</b><span class="hint">选择交易，左侧联动显示成交点</span></div>
-        <div class="replay-split">
-          <section class="replay-chart">
-            <div class="replay-toolbar"><b>K线回放 · {{ activeTrade?.code || "选择交易" }}</b>
-              <el-select v-model="replayPeriod" size="small" style="width: 112px">
-                <el-option label="5分钟" value="5m"/><el-option label="15分钟" value="15m"/>
-                <el-option label="30分钟" value="30m"/><el-option label="60分钟" value="60m"/><el-option label="日线" value="1d"/>
-              </el-select>
-            </div>
-            <div v-if="replayLoading" class="replay-placeholder">正在加载行情…</div>
-            <el-alert v-else-if="replayError" :title="replayError" type="warning" :closable="false"/>
-            <KLineMultiPanel v-else-if="replayData" :kline="{ times: replayData.times, ohlc: replayData.ohlc, volume: replayData.volume }"
-              :indicators="replayIndicators!" :trades="activeTrade ? [{ entry_time: activeTrade.entry_at, exit_time: activeTrade.exit_at, entry_price: activeTrade.entry_price, exit_price: activeTrade.exit_price, ret: activeTrade.ret }] : []"/>
-            <div v-else class="replay-placeholder">请选择右侧交易明细</div>
-          </section>
-          <aside class="replay-ledger"><div class="ledger-title">交易明细 · {{ detail.trades.length }}笔</div>
-            <div class="ledger-scroll">
-              <button v-for="(trade,index) in detail.trades" :key="trade.trade_id || index" class="trade-item"
-                :class="{active:selectedTradeIndex===index}" @click="selectedTradeIndex=index">
-                <div class="trade-top"><b>{{ trade.code }}</b><span>{{ trade.day }}</span><strong :class="cls(trade.pnl)">{{ money(trade.pnl) }}</strong></div>
-                <div class="trade-sub">{{ clock(trade.entry_at) }} 买入 → {{ clock(trade.exit_at) }} 卖出 · {{ trade.stages.length }}批</div>
-                <div class="trade-sub">买 {{ trade.entry_price.toFixed(3) }} / 卖 {{ trade.exit_price.toFixed(3) }} · 收益 {{ pct(trade.ret) }}</div>
-                <div class="trade-reason">{{ trade.exit_reason || "—" }}</div>
-              </button>
-              <div v-if="!detail.trades.length" class="replay-placeholder">暂无已完成交易</div>
-            </div>
-          </aside>
+        <div class="detail-head">
+          <b>{{ detail.name }} v{{ detail.version }}</b>
+          <span class="hint">权益曲线（初始 100 万）· 点击表格行切换</span>
         </div>
+        <FusionEquityChart :times="equityTimes" :values="equityValues" />
+        <el-table :data="detail.trades" size="small" max-height="360" style="width: 100%">
+          <el-table-column label="买入 → 卖出" width="120">
+            <template #default="{ row }">{{ clock(row.entry_at) }} → {{ clock(row.exit_at) }}</template>
+          </el-table-column>
+          <el-table-column label="日期" width="96"><template #default="{ row }"><span class="hint">{{ row.day }}</span></template></el-table-column>
+          <el-table-column label="转债" width="90"><template #default="{ row }"><b>{{ row.code }}</b></template></el-table-column>
+          <el-table-column label="批次" width="72"><template #default="{ row }">{{ row.stages.length }} 批</template></el-table-column>
+          <el-table-column label="收益率" width="84" align="right">
+            <template #default="{ row }"><b :class="cls(row.ret)">{{ pct(row.ret) }}</b></template>
+          </el-table-column>
+          <el-table-column label="盈亏" width="90" align="right">
+            <template #default="{ row }"><span :class="cls(row.pnl)">{{ money(row.pnl) }}</span></template>
+          </el-table-column>
+          <el-table-column label="持有" width="70" align="right"><template #default="{ row }">{{ row.bars_held }} 根</template></el-table-column>
+          <el-table-column label="最高浮盈" width="86" align="right">
+            <template #default="{ row }">{{ pct(row.max_gain) }}</template>
+          </el-table-column>
+          <el-table-column label="卖出原因" min-width="420"><template #default="{ row }"><span class="hint">{{ row.exit_reason }}</span></template></el-table-column>
+        </el-table>
       </div>
 
       <el-collapse class="coverage">
@@ -255,17 +235,7 @@ const clock = (iso: string) => iso.slice(11, 16);
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .window-line { margin: 4px 0 8px; }
-.detail { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
-.replay-split { display:grid; grid-template-columns:minmax(0,7fr) minmax(280px,3fr); gap:10px; min-height:560px; }
-.replay-chart,.replay-ledger { min-width:0; border:1px solid var(--el-border-color); border-radius:6px; padding:8px; }
-.replay-toolbar,.ledger-title { height:30px; display:flex; align-items:center; justify-content:space-between; font-size:12px; }
-.replay-placeholder { min-height:500px; display:grid; place-items:center; color:var(--el-text-color-secondary); font-size:12px; }
-.ledger-scroll { max-height:590px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
-.trade-item { text-align:left; color:var(--el-text-color-primary); background:transparent; border:1px solid var(--el-border-color-lighter); border-radius:5px; padding:8px; cursor:pointer; }
-.trade-item.active { border-color:var(--el-color-primary); background:var(--el-fill-color-dark); box-shadow:inset 3px 0 var(--el-color-primary); }
-.trade-top { display:flex; align-items:center; gap:8px; font-size:12px; } .trade-top span { flex:1; color:var(--el-text-color-secondary); }
-.trade-sub,.trade-reason { margin-top:5px; font-size:11px; color:var(--el-text-color-secondary); }
-@media(max-width:1050px){.replay-split{grid-template-columns:1fr}.ledger-scroll{max-height:320px}}
+.detail { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .detail-head { display: flex; align-items: center; gap: 10px; }
 .coverage { margin-top: 12px; }
 .up { color: var(--el-color-danger); } .down { color: var(--el-color-success); }

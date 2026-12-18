@@ -15,6 +15,10 @@ class SelectionResult:
     status: str
     snapshot_id: str
     target_count: int
+    min_count: int
+    max_count: int
+    cash_reserve_ratio: float
+    execution_ready: bool
     candidates: tuple[dict[str, Any], ...]
     selected: tuple[dict[str, Any], ...]
     excluded: tuple[dict[str, Any], ...]
@@ -23,8 +27,11 @@ class SelectionResult:
     def as_dict(self) -> dict[str, Any]:
         return {
             "status": self.status, "snapshot_id": self.snapshot_id,
-            "target_count": self.target_count, "candidate_count": len(self.candidates),
-            "selected_count": len(self.selected), "candidates": list(self.candidates),
+            "target_count": self.target_count, "min_count": self.min_count,
+            "max_count": self.max_count, "cash_reserve_ratio": self.cash_reserve_ratio,
+            "execution_ready": self.execution_ready,
+            "selection_mode": "partial_cash_reserve" if 0 < len(self.selected) < self.target_count else "target_filled",
+            "candidate_count": len(self.candidates), "selected_count": len(self.selected), "candidates": list(self.candidates),
             "selected": list(self.selected), "excluded": list(self.excluded),
             "blockers": list(self.blockers),
         }
@@ -68,8 +75,14 @@ def rank_candidates(
     if not isinstance(snapshot_id, str) or not snapshot_id.strip():
         raise SelectionScoringError("snapshot_id 必填")
     target = contract.get("target_count")
-    if target != 10:
-        raise SelectionScoringError("V2 选债目标必须固定为 10 只")
+    if not isinstance(target, int) or isinstance(target, bool) or not 1 <= target <= 50:
+        raise SelectionScoringError("选债目标数量必须为1..50")
+    minimum = contract.get("min_count", target)
+    maximum = contract.get("max_count", target)
+    if (not isinstance(minimum, int) or isinstance(minimum, bool)
+            or not isinstance(maximum, int) or isinstance(maximum, bool)
+            or not 1 <= minimum <= target <= maximum <= 50):
+        raise SelectionScoringError("选债数量范围必须满足1 <= min_count <= target_count <= max_count <= 50")
     filters, factors = contract.get("filters"), contract.get("score_factors")
     if not isinstance(filters, Mapping) or not isinstance(factors, list) or not factors:
         raise SelectionScoringError("选债 contract 缺少 filters 或 score_factors")
@@ -133,13 +146,15 @@ def rank_candidates(
             "factor_scores": normalized, "snapshot_id": snapshot_id,
         })
     scored.sort(key=lambda item: (-item["score"], -item["amount"], item["symbol"]))
-    ready = len(scored) >= target
-    selected = tuple(scored[:target]) if ready else ()
-    blockers = () if ready else (f"eligible_candidates_below_target:{len(scored)}/{target}",)
+    execution_ready = len(scored) >= minimum
+    selected = tuple(scored[:min(len(scored), maximum)]) if execution_ready else ()
+    cash_reserve_ratio = max(0.0, (target - len(selected)) / target)
+    blockers = () if execution_ready else (f"eligible_candidates_below_minimum:{len(scored)}/{minimum}",)
     return SelectionResult(
-        status="ready" if ready else "insufficient_candidates",
-        snapshot_id=snapshot_id, target_count=target,
-        candidates=tuple(scored), selected=selected,
+        status="ready" if execution_ready else "insufficient_candidates",
+        snapshot_id=snapshot_id, target_count=target, min_count=minimum,
+        max_count=maximum, cash_reserve_ratio=round(cash_reserve_ratio, 8),
+        execution_ready=execution_ready, candidates=tuple(scored), selected=selected,
         excluded=tuple(sorted(excluded, key=lambda item: item["symbol"])),
         blockers=blockers,
     )
