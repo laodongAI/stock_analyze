@@ -84,9 +84,8 @@ class FrozenMarketSnapshotV1DataBuilder:
         execution = frame(raw_execution, "execution_bars", required=True)
         stock = frame(snapshot.get("stock_bars"), "stock_bars", required=False)
         index = frame(snapshot.get("index_bars"), "index_bars", required=False)
-        first = pd.Timestamp(replay_input["bars"][0]["timestamp"])
         last = pd.Timestamp(replay_input["bars"][-1]["timestamp"])
-        first = first.tz_convert("Asia/Shanghai").tz_localize(None)
+        last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         expected_stamps = [
             pd.Timestamp(item["timestamp"]).tz_convert("Asia/Shanghai").tz_localize(None)
@@ -654,7 +653,7 @@ class V2BacktestReplayAdapter:
 
 def create_production_same_input_replay_service(
     *,
-    v1_data_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+    v1_data_builder: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     v1_strategy_set_resolver: Callable[[Mapping[str, Any]], list[Any]],
     v2_backtest_runner: BacktestRunner,
     v2_context_builder: Callable[[Mapping[str, Any]], tuple[Any, Any]],
@@ -665,7 +664,7 @@ def create_production_same_input_replay_service(
     """Wire the real V1/V2 engines behind the shared frozen-input application entry."""
     return SameInputReplayService(
         v1_runner=LegacyV1StrategySetReplayAdapter(
-            data_builder=v1_data_builder,
+            data_builder=v1_data_builder or FrozenMarketSnapshotV1DataBuilder(),
             strategy_set_resolver=v1_strategy_set_resolver,
             review_builder=review_builder,
         ),
@@ -680,6 +679,7 @@ def create_production_same_input_replay_service(
 
 
 __all__ = [
+    "FrozenMarketSnapshotV1DataBuilder",
     "LegacyV1StrategySetReplayAdapter",
     "V2BacktestReplayAdapter",
     "create_production_same_input_replay_service",
