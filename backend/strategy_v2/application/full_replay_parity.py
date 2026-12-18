@@ -337,7 +337,10 @@ def _compare_fills(
     }
 
 
-def _compare_economic_ledgers(v1: Mapping[str, Any], v2: Mapping[str, Any]) -> dict[str, Any]:
+def _compare_economic_ledgers(
+    v1: Mapping[str, Any], v2: Mapping[str, Any],
+    fifo_accounting: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     missing = {
         side: [field for field in _ECONOMIC_LEDGER_FIELDS if field not in ledger]
         for side, ledger in (("v1", v1), ("v2", v2))
@@ -365,7 +368,10 @@ def _compare_economic_ledgers(v1: Mapping[str, Any], v2: Mapping[str, Any]) -> d
         "accounting_methods": {
             "v1": "weighted_average",
             "v2": "fifo_reconstructed_from_immutable_fill_stream",
-            "fifo_reconstruction_verified": fifo_accounting["status"] == "parity",
+            "fifo_reconstruction_verified": (
+                isinstance(fifo_accounting, Mapping)
+                and fifo_accounting.get("status") == "parity"
+            ),
             "paper_position_display_cost": "aggregate_average_price",
             "lot_cost_method_equivalent": False,
         },
@@ -668,8 +674,13 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     orders = _compare_order_lifecycle(
         case.get("v1_order_events") or [], case.get("v2_order_events") or [],
     )
+    fifo_accounting = _audit_fifo_reconstruction(
+        case.get("v2_fifo_reconstruction"), case.get("v2_fills") or [],
+        replay_scope=replay_scope, snapshot_id=str(binding.get("snapshot_id") or ""),
+    )
     ledgers = _compare_economic_ledgers(
         case.get("v1_economic_ledger") or {}, case.get("v2_economic_ledger") or {},
+        fifo_accounting,
     )
     v1_review, v2_review = case.get("v1_review"), case.get("v2_review")
     if not isinstance(v1_review, Mapping) or not isinstance(v2_review, Mapping):
@@ -685,10 +696,6 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             "v2": dict(v2_review),
         }
 
-    fifo_accounting = _audit_fifo_reconstruction(
-        case.get("v2_fifo_reconstruction"), case.get("v2_fills") or [],
-        replay_scope=replay_scope, snapshot_id=str(binding.get("snapshot_id") or ""),
-    )
     statuses = (
         [item["status"] for item in bar_results]
         + [selection["status"], fills["status"], orders["status"], ledgers["status"],
@@ -729,7 +736,8 @@ def run_full_replay_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "accounting_semantics": {
             "v1": "weighted_average",
-            "v2": "weighted_average_current_paper_account_repository",
+            "v2": "fifo_reconstructed_from_immutable_fill_stream",
+            "fifo_reconstruction_verified": fifo_accounting["status"] == "parity",
             "fifo_lot_storage_verified": False,
             "lot_cost_method_equivalent": False,
             "economic_outcome_comparison_only": True,
