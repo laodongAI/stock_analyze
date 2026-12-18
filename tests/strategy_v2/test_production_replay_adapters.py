@@ -55,6 +55,20 @@ def _fingerprint(inputs):
     })
 
 
+def _candidate_rows():
+    return [
+        {
+            "symbol": f"{123001 + index:06d}", "amount": 30_000_000 + index,
+            "history_days": 120, "factor_values": {"momentum": float(index), "liquidity": float(20 - index)},
+        }
+        for index in range(10)
+    ]
+
+
+def _candidate_map(bars):
+    return {item["timestamp"]: _candidate_rows() for item in bars}
+
+
 def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stream(monkeypatch):
     inputs = _inputs()
     strategy = SimpleNamespace(
@@ -265,7 +279,7 @@ def test_frozen_market_snapshot_v1_builder_preserves_warmup_but_bounds_future_da
     payload["bars"] = [{"timestamp": item.astimezone(timezone.utc).isoformat()} for item in window]
     payload["market_snapshot"] = {
         "code": "123001", "bar_minutes": 5, "stock_code": "600000",
-        "index_code": "399006",
+        "index_code": "399006", "candidate_universe_by_timestamp": _candidate_map(payload["bars"]), "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "bond-rev", "stock": "stock-rev", "index": "index-rev"},
         "bond_bars": rows(stamps), "stock_bars": rows(stamps),
         "index_bars": rows(stamps), "execution_bars": rows(stamps),
@@ -324,6 +338,7 @@ def test_v1_sqlite_context_builder_attests_each_bar_against_frozen_ohlcv():
     payload["market_snapshot"] = {
         "code": "123001",
         "stock_code": "600000", "index_code": "399006",
+        "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "bond-rev-1", "stock": "stock-rev-1", "index": "index-rev-1"},
         "bond_source_revision": "bond-rev-1",
         "bond_bars": [
@@ -371,6 +386,7 @@ def test_v1_sqlite_context_builder_rejects_ohlcv_mismatch():
     payload["market_snapshot"] = {
         "code": "123001",
         "stock_code": "600000", "index_code": "399006",
+        "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
         "asset_source_revisions": {"bond": "bond-rev", "stock": "stock-rev", "index": "index-rev"},
         "bond_bars": [{
             "datetime": start.isoformat(), "open": 100, "high": 101,
