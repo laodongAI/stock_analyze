@@ -352,6 +352,7 @@ class SQLitePaperAccountRepository:
                             "order_id": order_id, "symbol": order["symbol"], "side": order["side"],
                             "remaining_quantity": remaining, "released_cash": release,
                             "terminal_status": "cancelled",
+                            "bar_timestamp": order["last_processed_bar_timestamp"] or order["signal_timestamp"],
                         })
             db.execute("COMMIT")
         return self.get_order(order_id)
@@ -383,6 +384,7 @@ class SQLitePaperAccountRepository:
                             "order_id": order_id, "symbol": order["symbol"], "side": order["side"],
                             "remaining_quantity": remaining, "released_cash": release,
                             "terminal_status": "expired",
+                            "bar_timestamp": order["last_processed_bar_timestamp"] or order["signal_timestamp"],
                         })
             db.execute("COMMIT")
         return self.get_order(order_id)
