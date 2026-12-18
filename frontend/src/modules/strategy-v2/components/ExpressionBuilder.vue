@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import type { StrategyExpression, StrategyNodeSummary, ExpressionOperator } from "@/modules/strategy-v2/types";
 import type { StrategyFeatureSummary } from "@/modules/strategy-v2/api";
 
-type ConditionKind = "node" | "compare" | "in" | "between";
+type ConditionKind = "node" | "element" | "compare" | "in" | "between";
 interface ParamRule {
   type?: string;
   default?: unknown;
@@ -16,6 +16,8 @@ interface ConditionRow {
   kind: ConditionKind;
   nodeId: string;
   version: number;
+  elementId: string;
+  elementVersion: number;
   params: Record<string, unknown>;
   featureKey: string;
   operator: ExpressionOperator;
@@ -24,19 +26,20 @@ interface ConditionRow {
   negate: boolean;
 }
 
-const props = defineProps<{ nodes: StrategyNodeSummary[]; features: StrategyFeatureSummary[]; initialExpression?: StrategyExpression | null }>();
+const props = defineProps<{ nodes: StrategyNodeSummary[]; features: StrategyFeatureSummary[]; elements?: Array<{element_id:string;name:string;status:string;latest_version:number}>; initialExpression?: StrategyExpression | null }>();
 const emit = defineEmits<{ "update:expression": [value: StrategyExpression] }>();
 let nextId = 3;
 const rootOperator = ref<"AND" | "OR">("AND");
 const rows = ref<ConditionRow[]>([
-  { id: 1, kind: "node", nodeId: "indicator.macd_hist.gt", version: 1,
+  { id: 1, kind: "node", nodeId: "indicator.macd_hist.gt", version: 1, elementId: "", elementVersion: 0,
     params: { threshold: 0 }, featureKey: "macd_hist", operator: "GT",
     value: "0", upperValue: "0", negate: false },
-  { id: 2, kind: "node", nodeId: "indicator.kdj_j.lt", version: 1,
+  { id: 2, kind: "node", nodeId: "indicator.kdj_j.lt", version: 1, elementId: "", elementVersion: 0,
     params: { threshold: 20 }, featureKey: "kdj_j", operator: "LT",
     value: "20", upperValue: "20", negate: false },
 ]);
 
+const availableElements = computed(() => (props.elements ?? []).filter((element) => element.status === "active"));
 const comparableFeatures = computed(() => props.features.filter((feature) =>
   ["boolean", "number", "integer", "string"].includes(feature.valueType),
 ));
@@ -51,8 +54,9 @@ function hydrateExpression(value: StrategyExpression): void {
   const hydrated: ConditionRow[] = args.map((item, index) => {
     let current = item; let negate = false;
     if (current.type === "operator" && current.op === "NOT" && current.args.length === 1) { negate = true; current = current.args[0]; }
-    const base: ConditionRow = { id: index + 1, kind: "compare", nodeId: "", version: 1, params: {}, featureKey: props.features[0]?.key ?? "macd_hist", operator: "GT", value: "0", upperValue: "20", negate };
+    const base: ConditionRow = { id: index + 1, kind: "compare", nodeId: "", version: 1, elementId: "", elementVersion: 0, params: {}, featureKey: props.features[0]?.key ?? "macd_hist", operator: "GT", value: "0", upperValue: "20", negate };
     if (current.type === "node") return { ...base, kind: "node", nodeId: current.node_id, version: current.version, params: { ...current.params } };
+    if ((current as any).type === "element") return { ...base, kind: "element", elementId: (current as any).element_id, elementVersion: (current as any).version };
     if (current.type === "operator" && current.args[0]?.type === "feature") {
       const key = current.args[0].key;
       if ((current.op === "IN" || current.op === "NOT_IN") && current.args[1]?.type === "literal") return { ...base, kind: "in", featureKey: key, operator: current.op, value: Array.isArray(current.args[1].value) ? current.args[1].value.join(",") : String(current.args[1].value ?? "") };
@@ -71,6 +75,8 @@ const expression = computed<StrategyExpression>(() => {
     let result: StrategyExpression;
     if (row.kind === "node") {
       result = { type: "node", node_id: row.nodeId, version: row.version, params: { ...row.params } };
+    } else if (row.kind === "element") {
+      result = { type: "element", element_id: row.elementId, version: row.elementVersion } as unknown as StrategyExpression;
     } else {
       const feature: StrategyExpression = { type: "feature", key: row.featureKey };
       if (row.kind === "in") {
@@ -130,7 +136,7 @@ function addCondition(): void {
   const first = availableNodes.value[0];
   rows.value.push({
     id: nextId++, kind: first ? "node" : "compare",
-    nodeId: first?.nodeId ?? "", version: first?.version ?? 1,
+    nodeId: first?.nodeId ?? "", version: first?.version ?? 1, elementId: "", elementVersion: 0,
     params: first ? defaultParams(first) : {},
     featureKey: comparableFeatures.value[0]?.key ?? "macd_hist", operator: "GT",
     value: "0", upperValue: "20", negate: false,
@@ -143,6 +149,9 @@ function setParam(row: ConditionRow, key: string, value: unknown): void {
   row.params[key] = value;
 }
 function onKindChange(row: ConditionRow): void {
+  if (row.kind === "element" && !availableElements.value.some((item) => item.element_id === row.elementId)) {
+    const first = availableElements.value[0]; if (first) { row.elementId = first.element_id; row.elementVersion = first.latest_version; }
+  }
   if (row.kind === "node" && !availableNodes.value.some((n) => n.nodeId === row.nodeId)) {
     const first = availableNodes.value[0];
     if (first) { row.nodeId = first.nodeId; row.version = first.version; row.params = defaultParams(first); }
@@ -183,11 +192,15 @@ function onFeatureChange(row: ConditionRow, key: string): void {
           <span class="condition-index">{{ index + 1 }}</span>
           <el-select v-model="row.kind" size="small" class="kind-select" @change="onKindChange(row)">
             <el-option label="策略节点" value="node" />
+            <el-option label="自定义基础元素" value="element" />
             <el-option label="特征比较" value="compare" />
             <el-option label="集合 IN" value="in" />
             <el-option label="区间 BETWEEN" value="between" />
           </el-select>
-          <el-select v-if="row.kind === 'node'" :model-value="row.nodeId" filterable
+          <el-select v-if="row.kind === 'element'" v-model="row.elementId" filterable class="node-select" placeholder="选择自定义基础元素" @change="(id:string)=>{const item=availableElements.find(x=>x.element_id===id);row.elementVersion=item?.latest_version??0}">
+            <el-option v-for="item in availableElements" :key="item.element_id" :label="item.name + ' · v' + item.latest_version" :value="item.element_id" />
+          </el-select>
+          <el-select v-else-if="row.kind === 'node'" :model-value="row.nodeId" filterable
             placeholder="选择策略节点" class="node-select" @change="onNodeChange(row, $event)">
             <el-option v-for="node in availableNodes" :key="node.nodeId + '@' + node.version"
               :label="node.title + ' · ' + node.nodeId + '@' + node.version" :value="node.nodeId" />

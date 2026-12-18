@@ -55,6 +55,50 @@ export async function fetchStrategyNodes(filters: {
 
 import type { StrategyExpression, StrategyKind } from "./types";
 
+export interface StrategyElementSummary {
+  element_id: string;
+  name: string;
+  description: string;
+  status: "active" | "deprecated" | "archived";
+  latest_version: number;
+  updated_at: string;
+}
+export interface StrategyElementVersionRecord {
+  element_id: string;
+  version: number;
+  parent_version: number | null;
+  expression: StrategyExpression;
+  metadata: Record<string, unknown>;
+  dependencies: Record<string, unknown>;
+  content_hash: string;
+  created_at: string;
+}
+export async function fetchStrategyElements(q?: string): Promise<StrategyElementSummary[]> {
+  const query = q ? `?q=${encodeURIComponent(q)}` : "";
+  const response = await apiGet<{ok:boolean;elements:StrategyElementSummary[]}>(`/api/v2/strategy/elements${query}`);
+  if (!response.ok) throw new Error("基础元素列表加载失败");
+  return response.elements;
+}
+export async function createStrategyElement(input:{name:string;description?:string;expression:StrategyExpression}):Promise<{element:StrategyElementSummary;version:StrategyElementVersionRecord}> {
+  const response = await apiPost<{ok:boolean;element:StrategyElementSummary;version:StrategyElementVersionRecord}>("/api/v2/strategy/elements",input);
+  if (!response.ok) throw new Error("基础元素创建失败");
+  return response;
+}
+export async function createStrategyElementVersion(elementId:string,input:{expression:StrategyExpression;metadata?:Record<string,unknown>}):Promise<StrategyElementVersionRecord> {
+  const response = await apiPost<{ok:boolean;version:StrategyElementVersionRecord}>(`/api/v2/strategy/elements/${encodeURIComponent(elementId)}/versions`,input);
+  if (!response.ok) throw new Error("基础元素版本发布失败");
+  return response.version;
+}
+export async function fetchStrategyElementVersions(elementId:string):Promise<StrategyElementVersionRecord[]> {
+  const response = await apiGet<{ok:boolean;versions:StrategyElementVersionRecord[]}>(`/api/v2/strategy/elements/${encodeURIComponent(elementId)}/versions`);
+  if (!response.ok) throw new Error("基础元素版本历史加载失败");
+  return response.versions;
+}
+export async function setStrategyElementLifecycle(elementId:string,status:"active"|"deprecated"|"archived",reason:string):Promise<void> {
+  const response = await apiPost<{ok:boolean}>(`/api/v2/strategy/elements/${encodeURIComponent(elementId)}/lifecycle`,{status,reason});
+  if (!response.ok) throw new Error("基础元素状态更新失败");
+}
+
 export interface StrategyAssetSummary {
   asset_id: string;
   name: string;

@@ -2,9 +2,9 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord } from "@/modules/strategy-v2/api";
 
 type Layer = "elements" | "strategies" | "suites";
 const layer = ref<Layer>("elements");
@@ -12,6 +12,15 @@ const query = ref("");
 const kind = ref<StrategyKind>("selection");
 const loading = ref(false);
 const nodes = ref<StrategyNodeSummary[]>([]);
+const elements = ref<StrategyElementSummary[]>([]);
+const elementEditorVisible = ref(false);
+const elementSaving = ref(false);
+const elementName = ref("");
+const elementDescription = ref("");
+const elementExpression = ref<StrategyExpression | null>(null);
+const selectedElement = ref<StrategyElementSummary | null>(null);
+const elementVersions = ref<StrategyElementVersionRecord[]>([]);
+const elementEditingVersion = ref<number | null>(null);
 const features = ref<Array<{key:string;valueType:string}>>([]);
 const assets = ref<StrategyAssetSummary[]>([]);
 const suites = ref<StrategySuiteRecord[]>([]);
@@ -41,19 +50,56 @@ const kinds: Array<{value:StrategyKind;label:string}> = [
  {value:"sell",label:"卖出策略"},{value:"risk",label:"风控策略"},
 ];
 const visibleAssets = computed(()=>assets.value.filter(x=>!query.value || [x.name,x.asset_id,x.description].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
+const visibleElements = computed(()=>elements.value.filter(x=>!query.value || [x.name,x.element_id,x.description].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
 const visibleNodes = computed(()=>nodes.value.filter(x=>!query.value || [x.title,x.nodeId,x.description,...(x.tags||[])].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
 const visibleSuites = computed(()=>suites.value.filter(x=>!query.value || [x.name,x.suite_id,x.status].some(v=>String(v||"").toLowerCase().includes(query.value.toLowerCase()))));
 async function load():Promise<void>{
  loading.value=true;
  try{
-  if(layer.value==="elements") nodes.value=await fetchStrategyNodes({status:undefined,q:query.value||undefined});
-  else if(layer.value==="strategies") { const [assetRows,nodeRows,featureRows]=await Promise.all([fetchStrategyAssets(kind.value),fetchStrategyNodes(),fetchStrategyFeatures()]); assets.value=assetRows; nodes.value=nodeRows; features.value=featureRows; }
+  if(layer.value==="elements") { const [nodeRows,elementRows,featureRows]=await Promise.all([fetchStrategyNodes({status:undefined,q:query.value||undefined}),fetchStrategyElements(query.value||undefined),fetchStrategyFeatures()]); nodes.value=nodeRows; elements.value=elementRows; features.value=featureRows; }
+  else if(layer.value==="strategies") { const [assetRows,nodeRows,featureRows,elementRows]=await Promise.all([fetchStrategyAssets(kind.value),fetchStrategyNodes(),fetchStrategyFeatures(),fetchStrategyElements()]); assets.value=assetRows; nodes.value=nodeRows; features.value=featureRows; elements.value=elementRows; }
   else suites.value=await fetchStrategySuites();
  }catch(e){ElMessage.error(e instanceof Error?e.message:"策略资产加载失败");}
  finally{loading.value=false;}
 }
 watch([layer,kind],()=>{query.value="";void load();});
 onMounted(()=>void load());
+function openCreateElement():void{
+ selectedElement.value=null;elementVersions.value=[];elementName.value="";elementDescription.value="";elementExpression.value=null;elementEditingVersion.value=null;elementEditorVisible.value=true;
+}
+async function openElementVersion(element:StrategyElementSummary):Promise<void>{
+ try{
+  selectedElement.value=element;elementName.value=element.name;elementDescription.value=element.description||"";
+  elementVersions.value=await fetchStrategyElementVersions(element.element_id);
+  const latest=elementVersions.value.find(v=>v.version===element.latest_version)??elementVersions.value[0];
+  if(!latest)throw new Error("基础元素版本不存在");
+  elementEditingVersion.value=latest.version;
+  elementExpression.value=(latest.metadata?.source_expression as StrategyExpression | undefined)??latest.expression;
+  elementEditorVisible.value=true;
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"基础元素版本加载失败");}
+}
+async function saveElement():Promise<void>{
+ if(!elementName.value.trim()||!elementExpression.value){ElMessage.warning("请填写基础元素名称并构建有效表达式");return;}
+ elementSaving.value=true;
+ try{
+  if(selectedElement.value){
+   await createStrategyElementVersion(selectedElement.value.element_id,{expression:elementExpression.value,metadata:{change_reason:"通过基础元素管理器发布新版本",editor_parent_version:elementEditingVersion.value}});
+   ElMessage.success("基础元素新版本已发布，历史版本保持不变");
+  }else{
+   await createStrategyElement({name:elementName.value.trim(),description:elementDescription.value,expression:elementExpression.value});
+   ElMessage.success("基础元素及首个不可变版本已创建");
+  }
+  elementEditorVisible.value=false;await load();
+ }catch(e){ElMessage.error(e instanceof Error?e.message:"基础元素保存失败");}
+ finally{elementSaving.value=false;}
+}
+async function changeElementStatus(element:StrategyElementSummary,status:"active"|"deprecated"|"archived"):Promise<void>{
+ try{
+  await ElMessageBox.confirm("状态变更只影响后续新版本引用；已保存策略和历史回放中的展开表达式及哈希不会改变。","确认基础元素状态变更",{type:"warning"});
+  await setStrategyElementLifecycle(element.element_id,status,"在策略资产管理中调整基础元素生命周期");
+  ElMessage.success("基础元素状态已更新");await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"基础元素状态更新失败");}
+}
 function openCreateStrategy():void{
  editorMode.value="create";selectedAsset.value=null;assetVersions.value=[];assetName.value="";assetDescription.value="";expression.value=null;editingVersion.value=null;editorVisible.value=true;
 }
@@ -63,7 +109,7 @@ async function openNewVersion(asset:StrategyAssetSummary):Promise<void>{
   assetVersions.value=await fetchStrategyVersions(asset.asset_id);
   const latest=assetVersions.value.find(v=>v.version===asset.latest_version)??assetVersions.value[0];
   if(!latest) throw new Error("策略版本不存在");
-  editorMode.value="version";editingVersion.value=latest.version;expression.value=latest.expression;editorVisible.value=true;
+  editorMode.value="version";editingVersion.value=latest.version;expression.value=(latest.metadata?.source_expression as StrategyExpression | undefined) ?? latest.expression;editorVisible.value=true;
  }catch(e){ElMessage.error(e instanceof Error?e.message:"策略版本加载失败");}
 }
 async function saveStrategy():Promise<void>{
@@ -170,11 +216,16 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
   <section class="list-panel">
    <div class="list-head"><div><h2>{{layerTitle()}}列表</h2><p v-if="layer==='elements'">基础节点是后端受信任的版本化执行定义；本页只管理可用目录和状态查看，不提供在线修改执行代码。</p><p v-else-if="layer==='strategies'">按策略类别管理资产；编辑会追加不可变版本，不覆盖已使用版本。</p><p v-else>管理套餐及其四类策略的版本绑定。</p></div>
     <div class="actions"><el-input v-model="query" clearable placeholder="搜索名称、标识或说明" @keyup.enter="load" style="width:260px"/><el-button @click="load" :loading="loading">查询</el-button>
+     <el-button v-if="layer==='elements'" type="primary" @click="openCreateElement">新增复合元素</el-button>
      <el-button v-if="layer==='strategies'" type="primary" @click="openCreateStrategy">新增策略</el-button>
      <el-button v-if="layer==='suites'" type="primary" @click="openSuiteEditor()">新增套餐</el-button>
     </div>
    </div>
    <div v-if="layer==='strategies'" class="kind-filter"><el-radio-group v-model="kind"><el-radio-button v-for="k in kinds" :key="k.value" :value="k.value">{{k.label}}</el-radio-button></el-radio-group></div>
+   <el-table v-if="layer==='elements'" :data="visibleElements" v-loading="loading" stripe>
+    <el-table-column prop="name" label="自定义元素" min-width="180"/><el-table-column prop="element_id" label="元素ID" min-width="220"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
+    <el-table-column label="操作" width="230"><template #default="{row}"><el-button link type="primary" @click="openElementVersion(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status!=='active'" @click="openElementVersion(row)">发布新版本</el-button><el-button link :type="row.status==='active'?'danger':'success'" @click="changeElementStatus(row,row.status==='active'?'deprecated':'active')">{{row.status==='active'?'废弃':'恢复'}}</el-button></template></el-table-column>
+   </el-table>
    <el-table v-if="layer==='elements'" :data="visibleNodes" v-loading="loading" stripe @row-click="selectedNode=$event;nodeDialogVisible=true">
     <el-table-column prop="title" label="元素名称" min-width="180"/><el-table-column prop="nodeId" label="标识" min-width="220"/><el-table-column prop="category" label="分类" width="130"/><el-table-column prop="version" label="版本" width="80"/><el-table-column prop="outputType" label="输出类型" width="100"/><el-table-column prop="outputUnit" label="单位" width="110"/><el-table-column prop="status" label="状态" width="100"/><el-table-column prop="testStatus" label="验证状态" width="100"/>
     <el-table-column label="操作" width="170"><template #default="{row}"><el-button link type="primary" @click.stop="selectedNode=row;nodeDialogVisible=true">查看</el-button><el-button link :type="row.status==='deprecated'?'success':'danger'" @click.stop="changeNodeStatus(row)">{{row.status==='deprecated'?'恢复':'废弃'}}</el-button></template></el-table-column>
@@ -187,8 +238,15 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
     <el-table-column prop="name" label="套餐名称" min-width="180"/><el-table-column prop="suite_id" label="套餐ID" min-width="230"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="审批状态" width="110"/><el-table-column prop="lifecycle_status" label="资产状态" width="110"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
     <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" :disabled="row.lifecycle_status === 'archived'" @click="openSuiteEditor(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.lifecycle_status === 'archived'" @click="changeSuiteStatus(row, 'archived')">归档</el-button></template></el-table-column>
    </el-table>
-   <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
+   <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length&&!visibleElements.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
   </section>
+
+  <el-dialog v-model="elementEditorVisible" :title="selectedElement?'基于历史版本发布基础元素新版本':'新增受控复合基础元素'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
+   <el-form label-position="top"><div class="meta-grid"><el-form-item label="元素名称"><el-input v-model="elementName" maxlength="80" :disabled="!!selectedElement"/></el-form-item><el-form-item label="元素说明"><el-input v-model="elementDescription" maxlength="240"/></el-form-item></div></el-form>
+   <el-alert type="info" :closable="false" title="仅允许引用已发布节点、特征和其他已发布复合元素。服务端会展开依赖并执行类型、单位、时间周期、预热和节点契约校验；不会执行用户提交的代码。发布后版本不可修改。"/>
+   <ExpressionBuilder :nodes="nodes" :features="features" :elements="elements" :initial-expression="elementExpression" @update:expression="elementExpression=$event"/>
+   <template #footer><el-button @click="elementEditorVisible=false">取消</el-button><el-button type="primary" :loading="elementSaving" @click="saveElement">校验并发布不可变版本</el-button></template>
+  </el-dialog>
 
   <el-dialog v-model="nodeDialogVisible" title="基础元素详情" width="min(760px,94vw)" destroy-on-close>
    <template v-if="selectedNode"><el-descriptions :column="2" border><el-descriptions-item label="名称">{{selectedNode.title}}</el-descriptions-item><el-descriptions-item label="版本">{{selectedNode.version}}</el-descriptions-item><el-descriptions-item label="节点标识">{{selectedNode.nodeId}}</el-descriptions-item><el-descriptions-item label="分类">{{selectedNode.category}}</el-descriptions-item><el-descriptions-item label="输出类型">{{selectedNode.outputType}}</el-descriptions-item><el-descriptions-item label="输出单位">{{selectedNode.outputUnit}}</el-descriptions-item><el-descriptions-item label="公式" :span="2">{{selectedNode.formula}}</el-descriptions-item><el-descriptions-item label="说明" :span="2">{{selectedNode.description}}</el-descriptions-item><el-descriptions-item label="所需周期">{{selectedNode.requiredTimeframes.join(' / ')}}</el-descriptions-item><el-descriptions-item label="预热Bar">{{selectedNode.warmupBars}}</el-descriptions-item></el-descriptions><el-alert class="mt" type="info" :closable="false" title="节点执行器属于后端受信任代码。在线修改/删除会改变历史策略语义，因此通过新增代码版本发布、旧版本废弃的治理流程管理；不允许从前端编辑执行器公式。"/></template>
@@ -197,7 +255,7 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
   <el-dialog v-model="editorVisible" :title="editorMode==='create'?'独立策略构建':'基于历史版本构建新策略版本'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
    <el-form label-position="top"><div class="meta-grid"><el-form-item label="策略名称"><el-input v-model="assetName" maxlength="80" :disabled="editorMode==='version'"/></el-form-item><el-form-item label="策略类别"><el-select v-model="kind" :disabled="editorMode==='version'"><el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value"/></el-select></el-form-item></div><el-form-item label="策略说明"><el-input v-model="assetDescription" type="textarea" :rows="2"/></el-form-item></el-form>
    <el-alert v-if="editorMode==='version'" type="warning" :closable="false" :title="'正在以 v'+editingVersion+' 为基准追加版本；原版本不会被修改。请确认表达式内容后保存。'"/>
-   <ExpressionBuilder :nodes="nodes" :features="features" :initial-expression="expression" @update:expression="expression=$event"/>
+   <ExpressionBuilder :nodes="nodes" :features="features" :elements="elements" :initial-expression="expression" @update:expression="expression=$event"/>
    <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveStrategy">校验并保存不可变版本</el-button></template>
   </el-dialog>
 
