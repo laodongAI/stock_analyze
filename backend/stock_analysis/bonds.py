@@ -871,6 +871,16 @@ def _get_index_daily_history_service() -> IndexDailyHistoryService:
             fetch_eastmoney=lambda code, beg, end: em_kline(
                 _index_secid(code), "101", fq="1", beg=beg, end=end,
             ),
+            fetch_fallbacks=(
+                ("sina", lambda code, beg, end: _sina.daily(
+                    ("sh" if str(code).startswith("000") else "sz") + str(code),
+                    asset="index",
+                )),
+                ("tencent", lambda code, beg, end: _tencent.daily(
+                    ("sh" if str(code).startswith("000") else "sz") + str(code),
+                    asset="index",
+                )),
+            ),
             normalizer=normalize_ohlc,
             logger=log,
             now=pd.Timestamp.now,
