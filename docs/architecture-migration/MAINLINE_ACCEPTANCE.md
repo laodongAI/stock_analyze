@@ -504,3 +504,15 @@ behavioral parity -> P4 full regression -> P5 legacy cleanup. Do not skip ahead 
 - Added 21 targeted test functions across `test_full_replay_parity.py`, `test_same_input_replay.py` and `test_production_replay_adapters.py`. These cover the frozen-input contract, real-engine adapter mapping, lifecycle progression, post-window exclusion, event capture and fail-closed evidence gaps. They are authored but unexecuted.
 - Runner recovery has not been observed: the minimal Ubuntu/Windows probe retry again completed with empty step lists. No Python test, frontend build or Windows startup step has run. Do not infer a pass/fail result for application code from these pre-run failures.
 - Remaining work before same-data acceptance: implement and validate the production V1/V2 feature/context builders against the two real SQLite databases, supply the shared complete ReviewReport builder, then run targeted tests and the full backend/frontend/Windows suite when a real runner is allocated. Keep the two SQLite databases separate and retain legacy directories.
+
+
+## 2026-12-18 — Two-database migration reconciliation tooling
+
+- Added read-only `audit_strategy_migration_databases(v1_database, v2_database)` and Windows CLI `scripts/audit_strategy_migration.py`.
+- The audit refuses identical V1/V2 paths and opens both SQLite files in read-only/query-only mode. It reports every table's row count, `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, source history counts (`fusion_strategy_version`, `rs_order`, `rs_fill`, `rs_position`, `selection_snapshot`, `strategy_ledger`), V2 strategy/suite/backtest/paper counts, migration-ledger counts and target metadata source references.
+- Source-to-target mapping is accepted only when the V1 `fusion_strategy_version` identity columns can be identified, the target `strategy_versions.metadata_json` references match the exact source ID/version set, there are no duplicate source imports, and a non-empty migration ledger exists. Historical combo/snapshot/order/fill/review linkage remains a separate acceptance gate and is deliberately reported as not proven.
+- The tool does not migrate, update, vacuum, merge or otherwise mutate either database. It does not treat row-count equality as proof of semantic parity.
+- Windows invocation after confirming the configured V2 database path:
+  `python scripts/audit_strategy_migration.py --v1-db <existing-V1-store.db> --v2-db <configured-V2-strategy.db> --output data_cache/strategy_migration_audit.json`
+- Added four tests for exact source mapping, duplicate import detection, missing migration ledger and refusal to reuse one database path. These tests are authored but have not run because the hosted Runner has not executed any workflow step.
+- This tooling is ready for the real two-file audit, but no real database report is claimed: this session cannot access the user's local Windows SQLite files.
