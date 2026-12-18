@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
 import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord } from "@/modules/strategy-v2/api";
 
@@ -92,7 +92,15 @@ async function inspectAsset(asset:StrategyAssetSummary):Promise<void>{
  selectedAsset.value=asset;
  try{assetVersions.value=await fetchStrategyVersions(asset.asset_id);}catch(e){ElMessage.error(e instanceof Error?e.message:"版本历史加载失败");}
 }
+async function changeSuiteStatus(suite:StrategySuiteRecord,status:"active"|"archived"):Promise<void>{
+ try{
+  await ElMessageBox.confirm("归档后不能追加套餐版本，但历史审批、快照和运行记录仍保留。","确认套餐归档",{type:"warning"});
+  await setStrategySuiteLifecycle(suite.suite_id,status,"从策略套餐管理中归档");
+  ElMessage.success("策略套餐状态已更新");await load();
+ }catch(e){if(e!=="cancel"&&e!=="close")ElMessage.error(e instanceof Error?e.message:"套餐状态更新失败");}
+}
 async function openSuiteEditor(suite?:StrategySuiteRecord):Promise<void>{
+ if(suite?.lifecycle_status==="archived"){ElMessage.warning("已归档套餐不能编辑");return;}
  suiteName.value=suite?.name||"";suiteId.value=suite?.suite_id||"";
  suiteBindings.value={selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""}};
  try{
@@ -168,8 +176,8 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
     <el-table-column label="操作" width="190"><template #default="{row}"><el-button link type="primary" @click.stop="inspectAsset(row)">详情/版本</el-button><el-button link type="primary" :disabled="row.status !== 'active'" @click.stop="openNewVersion(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'deprecated')">废弃</el-button><el-button link type="danger" :disabled="row.status !== 'active'" @click.stop="changeAssetStatus(row, 'archived')">归档</el-button></template></el-table-column>
    </el-table>
    <el-table v-else :data="visibleSuites" v-loading="loading" stripe>
-    <el-table-column prop="name" label="套餐名称" min-width="180"/><el-table-column prop="suite_id" label="套餐ID" min-width="230"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="状态" width="110"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
-    <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" @click="openSuiteEditor(row)">查看/编辑并发布新版本</el-button></template></el-table-column>
+    <el-table-column prop="name" label="套餐名称" min-width="180"/><el-table-column prop="suite_id" label="套餐ID" min-width="230"/><el-table-column prop="latest_version" label="最新版本" width="100"/><el-table-column prop="status" label="审批状态" width="110"/><el-table-column prop="lifecycle_status" label="资产状态" width="110"/><el-table-column prop="updated_at" label="更新时间" min-width="180"/>
+    <el-table-column label="操作" width="160"><template #default="{row}"><el-button link type="primary" :disabled="row.lifecycle_status === 'archived'" @click="openSuiteEditor(row)">编辑并发布新版本</el-button><el-button link type="danger" :disabled="row.lifecycle_status === 'archived'" @click="changeSuiteStatus(row, 'archived')">归档</el-button></template></el-table-column>
    </el-table>
    <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
   </section>

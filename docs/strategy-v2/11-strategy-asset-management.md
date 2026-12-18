@@ -16,7 +16,7 @@ The old /strategy-center path redirects to the canonical asset manager. The old 
 
 ## Lifecycle and reference protection
 
-Strategy assets are never physically deleted. active assets can be used for new versions and new suite bindings. deprecated and archived assets remain readable for historical suite versions and replay but cannot receive new versions or enter newly created suite versions. Existing suite snapshots continue to reference their exact immutable strategy versions.
+Strategy assets and suites are never physically deleted. active assets can be used for new versions and new suite bindings. deprecated and archived assets remain readable for historical suite versions and replay but cannot receive new versions or enter newly created suite versions. Existing suite snapshots continue to reference their exact immutable strategy versions. Suites have a separate lifecycle state so archival does not overwrite the existing draft/approved workflow status; archived suites cannot receive new versions, while their approvals, snapshots and run references remain intact. Lifecycle changes are recorded as append-only audit events.
 
 The suite repository verifies that a suite contains exactly selection, buy, sell, and risk, that each referenced asset has the matching strategy type, and that the supplied content hash equals the stored version hash. This remains the final server-side authority; frontend filtering is only a usability aid.
 

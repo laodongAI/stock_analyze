@@ -70,6 +70,16 @@ class SQLiteStrategyRepository:
                   BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
                 CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
                   ON strategy_versions(asset_id,created_at DESC);
+                CREATE TABLE IF NOT EXISTS strategy_asset_lifecycle_events(
+                  event_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
+                  from_status TEXT NOT NULL, to_status TEXT NOT NULL, reason TEXT NOT NULL,
+                  created_at TEXT NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS strategy_asset_lifecycle_no_update
+                  BEFORE UPDATE ON strategy_asset_lifecycle_events
+                  BEGIN SELECT RAISE(ABORT,'strategy asset lifecycle events are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS strategy_asset_lifecycle_no_delete
+                  BEFORE DELETE ON strategy_asset_lifecycle_events
+                  BEGIN SELECT RAISE(ABORT,'strategy asset lifecycle events are append-only'); END;
                 """,
                 migration=migrate,
             )
@@ -159,6 +169,9 @@ class SQLiteStrategyRepository:
             row = db.execute("SELECT status FROM strategy_assets WHERE asset_id=?", (asset_id,)).fetchone()
             if row is None:
                 raise StrategyNotFoundError(asset_id)
+            if row["status"] != status:
+                db.execute("INSERT INTO strategy_asset_lifecycle_events VALUES(?,?,?,?,?,?)",
+                           (str(uuid.uuid4()), asset_id, row["status"], status, reason.strip(), now))
             db.execute("UPDATE strategy_assets SET status=?,updated_at=? WHERE asset_id=?",
                        (status, now, asset_id))
             db.execute("COMMIT")

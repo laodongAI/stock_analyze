@@ -160,6 +160,8 @@ export interface StrategySuiteRecord {
   content_hash?: string;
   latest_version?: number;
   status?: string;
+  lifecycle_status?: "active" | "archived";
+  lifecycle_reason?: string;
 }
 
 export interface SuiteRiskReport {
@@ -556,4 +558,10 @@ export async function setStrategyAssetLifecycle(assetId: string, status: "active
   const response = await apiPost<{ ok: boolean; asset: StrategyAssetSummary }>(`/api/v2/strategy/assets/${encodeURIComponent(assetId)}/lifecycle`, { status, reason });
   if (!response.ok) throw new Error("策略资产状态更新失败");
   return response.asset;
+}
+
+export async function setStrategySuiteLifecycle(suiteId: string, status: "active" | "archived", reason: string): Promise<StrategySuiteRecord> {
+  const response = await apiPost<{ ok: boolean; suite: StrategySuiteRecord }>(`/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/lifecycle`, { status, reason });
+  if (!response.ok) throw new Error("策略套餐状态更新失败");
+  return response.suite;
 }

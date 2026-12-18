@@ -56,6 +56,15 @@ class StrategySuiteService:
     def get_snapshot(self, snapshot_id: str) -> dict[str, Any]:
         return self._repository.get_snapshot(snapshot_id)
 
+    def set_status(self, suite_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        status = payload.get("status")
+        reason = payload.get("reason", "")
+        if status not in {"active", "archived"}:
+            raise ValueError("status 必须是 active/archived")
+        if not isinstance(reason, str) or len(reason) > 240:
+            raise ValueError("reason 必须是240字符以内的说明")
+        return self._repository.set_suite_status(suite_id, status, reason)
+
     def list_events(self, suite_id: str) -> list[dict[str, Any]]:
         return self._repository.list_events(suite_id)
 

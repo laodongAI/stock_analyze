@@ -361,6 +361,16 @@ def create_strategy_suite_version(suite_id: str, payload: dict[str, Any] = Body(
         raise HTTPException(422, str(exc)) from exc
 
 
+@bp.post("/suites/{suite_id}/lifecycle")
+def set_strategy_suite_lifecycle(suite_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return {"ok": True, "suite": strategy_suite_service().set_status(suite_id, payload)}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @bp.get("/suites/{suite_id}/versions/{version}")
 def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
     try:

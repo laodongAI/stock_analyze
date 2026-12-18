@@ -52,6 +52,10 @@ class SQLiteSuiteRepository:
             CREATE TABLE IF NOT EXISTS strategy_suites(
               suite_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS suite_lifecycle(
+              suite_id TEXT PRIMARY KEY REFERENCES strategy_suites(suite_id),
+              status TEXT NOT NULL CHECK(status IN ('active','archived')),
+              reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS strategy_suite_versions(
               suite_id TEXT NOT NULL REFERENCES strategy_suites(suite_id),
               version INTEGER NOT NULL CHECK(version>0), parent_version INTEGER,
@@ -166,8 +170,13 @@ class SQLiteSuiteRepository:
         now = self._now()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM strategy_suites WHERE suite_id=?", (suite_id,)).fetchone() is None:
+            suite_state = db.execute("""SELECT COALESCE(l.status,'active') AS lifecycle_status
+                FROM strategy_suites s LEFT JOIN suite_lifecycle l ON l.suite_id=s.suite_id
+                WHERE s.suite_id=?""", (suite_id,)).fetchone()
+            if suite_state is None:
                 raise SuiteRepositoryError(f"套装不存在: {suite_id}")
+            if suite_state["lifecycle_status"] != "active":
+                raise SuiteRepositoryError("已归档的策略套餐不能追加新版本")
             dependencies = self._verify_bindings(db, bindings)
             digest = content_hash({"bindings": bindings, "dependencies": dependencies})
             if db.execute("SELECT 1 FROM strategy_suite_versions WHERE suite_id=? AND content_hash=?",
@@ -202,11 +211,32 @@ class SQLiteSuiteRepository:
     def list_suites(self, limit: int = 100) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
             rows = db.execute("""
-                SELECT s.*, MAX(v.version) AS latest_version
-                FROM strategy_suites s LEFT JOIN strategy_suite_versions v ON v.suite_id=s.suite_id
+                SELECT s.*, MAX(v.version) AS latest_version,
+                       COALESCE(l.status,'active') AS lifecycle_status,
+                       l.reason AS lifecycle_reason
+                FROM strategy_suites s
+                LEFT JOIN strategy_suite_versions v ON v.suite_id=s.suite_id
+                LEFT JOIN suite_lifecycle l ON l.suite_id=s.suite_id
                 GROUP BY s.suite_id ORDER BY s.updated_at DESC LIMIT ?
             """, (max(1, min(limit, 500)),)).fetchall()
         return [dict(row) for row in rows]
+
+    def set_suite_status(self, suite_id: str, status: str, reason: str = "") -> dict[str, Any]:
+        if status not in {"active", "archived"}:
+            raise ValueError("套餐状态必须是 active/archived")
+        now = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM strategy_suites WHERE suite_id=?", (suite_id,)).fetchone() is None:
+                raise SuiteRepositoryError(f"套装不存在: {suite_id}")
+            db.execute("""INSERT INTO suite_lifecycle(suite_id,status,reason,updated_at)
+                VALUES(?,?,?,?) ON CONFLICT(suite_id) DO UPDATE SET
+                status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at""",
+                (suite_id, status, reason.strip(), now))
+            self._event(db, suite_id, None, "SUITE_ARCHIVED" if status == "archived" else "SUITE_REACTIVATED",
+                        {"status": status, "reason": reason.strip()})
+            db.execute("COMMIT")
+        return next((row for row in self.list_suites() if row["suite_id"] == suite_id), {"suite_id": suite_id, "lifecycle_status": status})
 
     def find_suite_by_name(self, name: str) -> dict[str, Any] | None:
         """Exact-name lookup for migration recovery; unlike list_suites it is not capped."""
