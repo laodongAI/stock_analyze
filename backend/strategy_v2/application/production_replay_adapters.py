@@ -92,8 +92,16 @@ class FrozenMarketSnapshotV1DataBuilder:
 
         bond = frame(raw_bond, "bond_bars", required=True)
         execution = frame(raw_execution, "execution_bars", required=True)
-        stock = frame(snapshot.get("stock_bars"), "stock_bars", required=False)
-        index = frame(snapshot.get("index_bars"), "index_bars", required=False)
+        stock = frame(snapshot.get("stock_bars"), "stock_bars", required=True)
+        index = frame(snapshot.get("index_bars"), "index_bars", required=True)
+        if not snapshot.get("stock_code") or not snapshot.get("index_code"):
+            raise ValueError("same-input market_snapshot requires explicit stock_code and index_code")
+        revisions = snapshot.get("asset_source_revisions")
+        if not isinstance(revisions, Mapping) or not all(
+            isinstance(revisions.get(asset), str) and revisions[asset].strip()
+            for asset in ("bond", "stock", "index")
+        ):
+            raise ValueError("same-input market_snapshot requires bond/stock/index source revisions")
         last = pd.Timestamp(replay_input["bars"][-1]["timestamp"])
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
@@ -216,12 +224,22 @@ class V1SQLiteFrozenReplayContextBuilder:
             if expected_revision and market_bar.get("source_revision") != expected_revision:
                 raise ValueError("V2 bond source revision differs from frozen market_snapshot")
         expected_assets = snapshot.get("asset_source_revisions")
-        if isinstance(expected_assets, Mapping):
-            for context in contexts:
-                actual_assets = context.features.get("__meta__", {}).get("asset_source_revisions", {})
-                for asset, revision in expected_assets.items():
-                    if actual_assets.get(asset) != revision:
-                        raise ValueError(f"V2 {asset} source revision differs from frozen market_snapshot")
+        if not isinstance(expected_assets, Mapping) or not all(
+            isinstance(expected_assets.get(asset), str) and expected_assets[asset].strip()
+            for asset in ("bond", "stock", "index")
+        ):
+            raise ValueError("frozen market_snapshot requires bond/stock/index source revisions")
+        for context in contexts:
+            meta = context.features.get("__meta__", {})
+            actual_assets = meta.get("asset_source_revisions", {})
+            actual_codes = meta.get("asset_codes", {})
+            if actual_codes.get("stock") != snapshot.get("stock_code"):
+                raise ValueError("V2 historical stock mapping differs from frozen market_snapshot")
+            if actual_codes.get("index") != snapshot.get("index_code"):
+                raise ValueError("V2 index mapping differs from frozen market_snapshot")
+            for asset in ("bond", "stock", "index"):
+                if actual_assets.get(asset) != expected_assets[asset]:
+                    raise ValueError(f"V2 {asset} source revision differs from frozen market_snapshot")
         return contexts, future_bars, _fingerprint(replay_input)
 
 
