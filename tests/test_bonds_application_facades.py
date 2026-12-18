@@ -73,3 +73,25 @@ def test_bond_stock_mapping_compatibility_facade_preserves_mapping_shape(monkeyp
 
     assert bonds.bond_stock_mapping("123001") == expected
     assert service.calls == [("get", ("123001",))]
+
+
+def test_index_daily_compatibility_facade_delegates_to_shared_history_service(
+    monkeypatch, tmp_path,
+):
+    expected = pd.DataFrame({"date": [pd.Timestamp("2026-12-14")]})
+
+    class IndexHistoryService:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_history(self, code):
+            self.calls.append(code)
+            return expected
+
+    service = IndexHistoryService()
+    monkeypatch.setattr(bonds.store, "load_daily", lambda *_args: pd.DataFrame())
+    monkeypatch.setattr(bonds, "CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(bonds, "_get_index_daily_history_service", lambda: service)
+
+    assert bonds.fetch_index_daily("000001") is expected
+    assert service.calls == ["000001"]
