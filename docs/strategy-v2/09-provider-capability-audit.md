@@ -1,7 +1,7 @@
 # Provider 能力审计与能力契约
 
 > 审计基线：main `99021f70227a2cb85082ea18ab12909506596bcb`
-> 当前状态：能力声明和注册一致性检查已加入代码；声明依据静态适配器实现，不代表线上可用性。
+> 当前状态：能力声明和基础规范数据对象已加入代码；声明依据静态适配器实现，不代表线上可用性。
 > 未连接用户本机行情环境，未执行在线探测、pytest、数据库读写或迁移。
 
 ## 1. Provider 注册
@@ -43,21 +43,32 @@ AkShare适配器仍未纳入统一注册链；独立 bid/ask 查询不能被解�
 - 时间戳按 Asia/Shanghai 的交易所本地时间解释，现有返回通常为无时区 pandas 时间；本契约没有伪造 timezone-aware 时间戳。
 - 现有适配器未统一提供Bar完成状态、源端时间戳、采集时间和延迟指标。
 
-## 4. 本次代码变更
+## 4. 规范数据对象
+
+新增 `backend/infrastructure/market_data/contracts.py`：
+
+- `MarketBar`：统一OHLCV、成交量单位、可选成交额及单位、时间戳时区/开始结束语义、source timestamp、ingested_at、completed、source/conversion version。
+- `QuoteSnapshot`：统一快照价格、可选成交量/成交额及单位、时间来源和质量状态。
+- `DataQuality`：完整/部分/过期/未知状态、缺失字段、警告和可选延迟。
+- 三类对象均不可变；校验数值、单位、资产和OHLC关系。
+- 上游没有提供的 `source_timestamp`、`ingested_at`、`completed` 保持 None/unknown，不从本地抓取时间或Bar位置推断。
+
+本轮只建立规范数据对象和校验，不改动现有Provider返回类型，不把旧调用方强制切换到新模型，避免破坏现有回测/存储语义。
+
+## 5. 本次代码变更
 
 - 新增不可变 ProviderCapabilitySpec 和能力查询函数。
 - Provider registry 暴露 `get_market_data_provider_spec()` / `list_market_data_provider_specs()`。
 - 注册时强制校验Provider与能力声明一致。
-- 新增契约测试覆盖注册一一对应、不可变性、历史上限、成交额字段、周期、单位、时间语义及L1/L2/逐笔能力的失败关闭。
+- 新增规范化 `MarketBar`、`QuoteSnapshot`、`DataQuality`。
+- 新增契约测试覆盖注册一一对应、不可变性、历史上限、成交额字段、周期、单位、时间语义、不支持能力、OHLC校验和缺失元数据语义。
 
-## 5. 尚未完成的工作
+## 6. 尚未完成的工作
 
-本轮没有改动Provider的原始数据返回行为，也没有完成规范化 `MarketBar`、`QuoteSnapshot`、`DataQuality` 数据对象，更没有把能力元数据接入策略编译/运行准入。
-
-下一步按顺序：
-1. 增加规范化数据模型，明确源时间、采集时间、交易所时区、Bar完成状态、单位和转换版本；没有上游证据时字段必须保持 unknown/None。
-2. 将Provider的实际输出适配到规范模型，同时保持旧接口兼容并补回归测试。
+1. 将三路Provider的实际输出适配到规范模型，同时保持旧接口兼容并补同输入回归测试。
+2. 对规范数据对象加入源字段映射和明确的volume conversion version，确认Sina分资产转换和实时快照的单位边界。
 3. 用用户本机运行结果验证实际历史覆盖、字段缺失率、时间标签和实时可用性，再更新 verification 状态。
-4. 之后进入 FeatureSpec，修复特征单位、公式和窗口语义。
+4. 将能力契约接入策略编译/运行准入，禁止依赖不满足的数据粒度或字段。
+5. 之后进入 FeatureSpec，修复特征单位、公式和窗口语义。
 
 **准入原则：** 未验证的线上能力不能用于策略运行承诺；没有历史L1/L2/逐笔数据的微观结构特征不得进入历史回测；缺失的成交额、Bar完成状态或时间戳证据不得用猜测填补。
