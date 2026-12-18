@@ -486,7 +486,7 @@ def _audit_fifo_reconstruction(
                 buy["price"] * matched + entry_fee
             )
             expected_closed.append((
-                lot["fill_id"], fill["fill_id"], matched,
+                fill["symbol"], lot["fill_id"], fill["fill_id"], matched,
                 round(pnl, 8), round(entry_fee, 8), round(exit_fee, 8),
             ))
             lot["remaining"] -= matched
@@ -509,15 +509,15 @@ def _audit_fifo_reconstruction(
                     "reason": "Closed FIFO lot has invalid run/snapshot/timeframe/quantity binding."}
         try:
             actual_closed.append((
-                str(lot["entry_fill_id"]), str(lot["exit_fill_id"]), int(lot["quantity"]),
-                round(float(lot["pnl"]), 8), round(float(lot["entry_fee"]), 8),
-                round(float(lot["exit_fee"]), 8),
+                str(lot["code"]), str(lot["entry_fill_id"]), str(lot["exit_fill_id"]),
+                int(lot["quantity"]), round(float(lot["pnl"]), 8),
+                round(float(lot["entry_fee"]), 8), round(float(lot["exit_fee"]), 8),
             ))
         except (KeyError, TypeError, ValueError):
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Closed FIFO lot is missing fill lineage or fee/PnL allocation."}
     expected_open = sorted(
-        (lot["fill_id"], int(lot["remaining"]),
+        (symbol, lot["fill_id"], int(lot["remaining"]),
          round(float(lot["unit_cost"]) * int(lot["remaining"]), 8))
         for symbol_lots in queues.values() for lot in symbol_lots if lot["remaining"] > 0
     )
@@ -541,7 +541,8 @@ def _audit_fifo_reconstruction(
             return {"status": "insufficient_data", "comparable": False,
                     "reason": "Open FIFO lot is missing its remaining cost basis."}
         actual_open.append((
-            str(lot.get("entry_fill_id")), int(lot["remaining_quantity"]), remaining_cost,
+            str(lot.get("symbol")), str(lot.get("entry_fill_id")),
+            int(lot["remaining_quantity"]), remaining_cost,
         ))
     expected_closed_sorted = sorted(expected_closed)
     actual_closed_sorted = sorted(actual_closed)

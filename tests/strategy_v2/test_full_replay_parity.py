@@ -101,7 +101,7 @@ def _case():
             "timeframe": "5m",
             "closed_trade_lots": [{
                 "entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
-                "quantity": 100, "run_id": "run-1",
+                "quantity": 100, "code": "123001", "run_id": "run-1",
                 "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
                 "pnl": 79.945, "entry_fee": 5.005, "exit_fee": 5.05,
             }],
@@ -405,11 +405,11 @@ def test_fifo_parity_enforces_oldest_entry_fill_consumption_order(monkeypatch):
         "timeframe": "5m",
         "closed_trade_lots": [
             {"entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
-             "quantity": 10, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
-             "timeframe": "5m", "pnl": 47.95, "entry_fee": 1, "exit_fee": 1.05},
+             "quantity": 10, "code": "123001", "run_id": "run-1",
+             "snapshot_id": "suite-snapshot-1", "timeframe": "5m", "pnl": 47.95, "entry_fee": 1, "exit_fee": 1.05},
             {"entry_fill_id": "buy-fill-2", "exit_fill_id": "sell-fill-1",
-             "quantity": 5, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
-             "timeframe": "5m", "pnl": 13.965, "entry_fee": 0.51, "exit_fee": 0.525},
+             "quantity": 5, "code": "123001", "run_id": "run-1",
+             "snapshot_id": "suite-snapshot-1", "timeframe": "5m", "pnl": 13.965, "entry_fee": 0.51, "exit_fee": 0.525},
         ],
         "open_lots": [{
             "entry_fill_id": "buy-fill-2", "remaining_quantity": 5,
@@ -446,11 +446,11 @@ def test_fifo_parity_rejects_lifo_entry_allocation(monkeypatch):
     fifo = case["v2_fifo_reconstruction"]
     fifo["closed_trade_lots"] = [
         {"entry_fill_id": "buy-fill-2", "exit_fill_id": "sell-fill-1",
-         "quantity": 10, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
-         "timeframe": "5m", "pnl": 28.93, "entry_fee": 1.02, "exit_fee": 1.05},
+         "quantity": 10, "code": "123001", "run_id": "run-1",
+         "snapshot_id": "suite-snapshot-1", "timeframe": "5m", "pnl": 28.93, "entry_fee": 1.02, "exit_fee": 1.05},
         {"entry_fill_id": "buy-fill-1", "exit_fill_id": "sell-fill-1",
-         "quantity": 5, "run_id": "run-1", "snapshot_id": "suite-snapshot-1",
-         "timeframe": "5m", "pnl": 23.975, "entry_fee": 0.5, "exit_fee": 0.525},
+         "quantity": 5, "code": "123001", "run_id": "run-1",
+         "snapshot_id": "suite-snapshot-1", "timeframe": "5m", "pnl": 23.975, "entry_fee": 0.5, "exit_fee": 0.525},
     ]
     fifo["open_lots"] = [{
         "entry_fill_id": "buy-fill-1", "remaining_quantity": 5,
