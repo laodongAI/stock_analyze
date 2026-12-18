@@ -85,6 +85,8 @@ class ValidationReport:
     required_timeframes: tuple[str, ...] = ()
     warmup_bars: int = 0
     node_contracts: tuple[Mapping[str, Any], ...] = ()
+    feature_contracts: tuple[Mapping[str, Any], ...] = ()
+    feature_contract_manifest_hash: str | None = None
     node_contract_manifest_hash: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -96,6 +98,8 @@ class ValidationReport:
             "required_timeframes": list(self.required_timeframes),
             "warmup_bars": self.warmup_bars,
             "node_contracts": [dict(item) for item in self.node_contracts],
+            "feature_contracts": [dict(item) for item in self.feature_contracts],
+            "feature_contract_manifest_hash": self.feature_contract_manifest_hash,
             "node_contract_manifest_hash": self.node_contract_manifest_hash,
         }
 
@@ -123,7 +127,10 @@ class ExpressionTypeChecker:
         result = self._infer(expression, "$", 0)
         if result is not None and result.kind != "boolean":
             self._issue("ROOT_NOT_BOOLEAN", f"策略根表达式必须返回 boolean，当前为 {result.kind}", "$")
-        node_manifest = build_node_contract_manifest(self.registry, tuple(sorted(self._nodes)))
+        node_manifest = build_node_contract_manifest(
+            self.registry, tuple(sorted(self._nodes)),
+            feature_dependencies=tuple(sorted(self._features)),
+        )
         return ValidationReport(
             valid=not self._issues and result is not None,
             output_type=result.kind if result else None,
@@ -133,6 +140,8 @@ class ExpressionTypeChecker:
             required_timeframes=tuple(sorted(self._timeframes)),
             warmup_bars=self._warmup,
             node_contracts=tuple(node_manifest["contracts"]),
+            feature_contracts=tuple(node_manifest["feature_contracts"]),
+            feature_contract_manifest_hash=node_manifest["feature_manifest_hash"],
             node_contract_manifest_hash=node_manifest["manifest_hash"],
         )
 

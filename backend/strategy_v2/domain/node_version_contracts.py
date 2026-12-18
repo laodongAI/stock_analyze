@@ -80,6 +80,7 @@ class NodeFeatureBinding:
     supported_assets: tuple[str, ...]
     requires_completed_bar: bool | None
     required_metadata: tuple[str, ...]
+    output_type: str | None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +97,7 @@ class NodeFeatureBinding:
             "supported_assets": self.supported_assets,
             "requires_completed_bar": self.requires_completed_bar,
             "required_metadata": self.required_metadata,
+            "output_type": self.output_type,
         }
 
 
@@ -123,6 +125,47 @@ class NodeVersionContract:
         }
 
 
+def _build_feature_binding(
+    input_key: str,
+    specs: Mapping[str, FeatureSpec],
+    *,
+    expected_unit: str | None = None,
+    expected_type: str | None = None,
+) -> NodeFeatureBinding:
+    feature_id, offset, asset_scope = _resolve_feature_key(input_key, specs)
+    spec = specs.get(feature_id)
+    if spec is None:
+        return NodeFeatureBinding(
+            input_key, None, asset_scope, offset, "not_in_feature_spec",
+            None, None, None, expected_unit, None, None, None, None,
+            None, None, (), (), (), None, (), expected_type,
+        )
+    status = "bound"
+    if asset_scope is not None and asset_scope not in spec.asset_scope:
+        status = "asset_scope_mismatch"
+    if expected_unit and expected_unit != spec.unit:
+        status = "unit_mismatch"
+    if expected_type and expected_type != spec.output_type:
+        status = "type_mismatch"
+    return NodeFeatureBinding(
+        input_key=input_key, feature_id=feature_id, asset_scope=asset_scope,
+        series_offset=offset, binding_status=status,
+        semantic_version=spec.semantic_version,
+        implementation_version=spec.implementation_version,
+        formula_hash=_canonical_hash(spec.formula),
+        unit=spec.unit, unit_semantics=spec.unit_semantics,
+        warmup_bars=spec.warmup_bars,
+        window_semantics=spec.window_semantics,
+        missing_policy=spec.missing_policy,
+        formula=spec.formula, parameters=spec.parameters,
+        input_fields=spec.input_fields, input_timeframes=spec.input_timeframes,
+        supported_assets=spec.asset_scope,
+        requires_completed_bar=spec.requires_completed_bar,
+        required_metadata=spec.required_metadata,
+        output_type=spec.output_type,
+    )
+
+
 def build_node_version_contract(
     definition: NodeDefinition,
     *,
@@ -131,42 +174,14 @@ def build_node_version_contract(
     specs = {item.feature_id: item for item in (
         feature_specs or build_indicator_feature_specs()
     )}
-    bindings = []
-    for input_key in definition.required_features:
-        feature_id, offset, asset_scope = _resolve_feature_key(input_key, specs)
-        spec = specs.get(feature_id)
-        if spec is None:
-            bindings.append(NodeFeatureBinding(
-                input_key, None, asset_scope, offset, "not_in_feature_spec",
-                None, None, None, definition.input_units.get(input_key), None,
-                None, None, None, None, None, (), (), (), None, (),
-            ))
-            continue
-        binding_status = "bound"
-        if asset_scope is not None and asset_scope not in spec.asset_scope:
-            binding_status = "asset_scope_mismatch"
-        expected_unit = definition.input_units.get(input_key)
-        if expected_unit and expected_unit != spec.unit:
-            binding_status = "unit_mismatch"
-        expected_type = definition.feature_input_types.get(input_key)
-        if expected_type and expected_type != spec.output_type:
-            binding_status = "type_mismatch"
-        bindings.append(NodeFeatureBinding(
-            input_key=input_key, feature_id=feature_id, asset_scope=asset_scope,
-            series_offset=offset, binding_status=binding_status,
-            semantic_version=spec.semantic_version,
-            implementation_version=spec.implementation_version,
-            formula_hash=_canonical_hash(spec.formula),
-            unit=spec.unit, unit_semantics=spec.unit_semantics,
-            warmup_bars=spec.warmup_bars,
-            window_semantics=spec.window_semantics,
-            missing_policy=spec.missing_policy,
-            formula=spec.formula, parameters=spec.parameters,
-            input_fields=spec.input_fields, input_timeframes=spec.input_timeframes,
-            supported_assets=spec.asset_scope,
-            requires_completed_bar=spec.requires_completed_bar,
-            required_metadata=spec.required_metadata,
-        ))
+    bindings = tuple(
+        _build_feature_binding(
+            input_key, specs,
+            expected_unit=definition.input_units.get(input_key),
+            expected_type=definition.feature_input_types.get(input_key),
+        )
+        for input_key in definition.required_features
+    )
 
     source_hash = None
     source_status = "unavailable"
@@ -200,13 +215,15 @@ def build_node_version_contract(
         "evaluator_source_hash": source_hash,
         "feature_bindings": [item.as_dict() for item in bindings],
     }
-    status = "bound" if source_status == "captured" and all(item.binding_status == "bound" for item in bindings) else "partial"
+    status = "bound" if source_status == "captured" and all(
+        item.binding_status == "bound" for item in bindings
+    ) else "partial"
     return NodeVersionContract(
         node_id=definition.node_id, node_version=definition.version,
         contract_schema_version=CONTRACT_SCHEMA_VERSION,
         contract_status=status, contract_hash=_canonical_hash(payload),
         evaluator_source_status=source_status, evaluator_source_hash=source_hash,
-        feature_bindings=tuple(bindings), test_status=definition.test_status,
+        feature_bindings=bindings, test_status=definition.test_status,
     )
 
 
@@ -234,20 +251,34 @@ def build_node_contract_manifest(
     registry: NodeRegistry,
     dependencies: Sequence[tuple[str, int]],
     *,
+    feature_dependencies: Sequence[str] = (),
     feature_specs: Sequence[FeatureSpec] | None = None,
 ) -> dict[str, Any]:
+    specs = {item.feature_id: item for item in (
+        feature_specs or build_indicator_feature_specs()
+    )}
+    feature_contracts = [
+        _build_feature_binding(key, specs).as_dict()
+        for key in sorted(set(feature_dependencies))
+    ]
     contracts = [
         build_node_version_contract(registry.get(node_id, version), feature_specs=feature_specs).as_dict()
         for node_id, version in sorted(set(dependencies))
     ]
-    manifest_hash = _canonical_hash([
-        {"node_id": item["node_id"], "node_version": item["node_version"],
-         "contract_hash": item["contract_hash"]}
-        for item in contracts
-    ])
+    feature_manifest_hash = _canonical_hash(feature_contracts)
+    manifest_hash = _canonical_hash({
+        "nodes": [
+            {"node_id": item["node_id"], "node_version": item["node_version"],
+             "contract_hash": item["contract_hash"]}
+            for item in contracts
+        ],
+        "features": feature_contracts,
+    })
     return {
         "contract_schema_version": CONTRACT_SCHEMA_VERSION,
         "contracts": contracts,
+        "feature_contracts": feature_contracts,
+        "feature_manifest_hash": feature_manifest_hash,
         "manifest_hash": manifest_hash,
     }
 

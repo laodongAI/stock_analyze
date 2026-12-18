@@ -359,3 +359,6 @@ NodeSpec 至少包括：
 
 - NodeFeatureBinding 进一步校验命名资产范围、输入单位和输入类型；不匹配会标记为 partial（例如 unit_mismatch），不能以“节点已注册”代替特征语义已绑定。
 - MACD DIF 的 FeatureSpec、IndicatorService、内置节点及映射表统一使用 35 根 snapshot readiness 门槛；指标公式本身仍从首根 close 产生数值。
+
+- 节点清单哈希现同时覆盖 AST 直接引用的 FeatureSpec（不只是 NodeDefinition 的输入）；直接特征依赖逐项登记公式、单位、预热、窗口和缺失策略。尚无 FeatureSpec 的字段显式记为 `not_in_feature_spec`，不会被漏掉。
+- 策略版本的 dependencies_json 同时保存 `node_contracts`、`feature_contracts`、两类清单哈希；执行时比较的总哈希同时覆盖节点版本和 AST 直接特征绑定。
