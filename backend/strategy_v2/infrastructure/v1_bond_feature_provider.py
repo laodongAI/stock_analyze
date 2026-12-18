@@ -28,7 +28,8 @@ class V1BondFeatureProvider:
 
     def __init__(self, database_path: str = "data_cache/store.db",
                  *, max_tick_age_seconds: int = 120,
-                 is_trading_day: Callable[[date], bool] | None = None) -> None:
+                 is_trading_day: Callable[[date], bool] | None = None,
+                 trading_calendar_version: str | None = None) -> None:
         if (
             not isinstance(max_tick_age_seconds, (int, float))
             or isinstance(max_tick_age_seconds, bool)
@@ -36,8 +37,13 @@ class V1BondFeatureProvider:
             or max_tick_age_seconds < 0
         ):
             raise ValueError("max_tick_age_seconds must be a finite non-negative number")
+        if trading_calendar_version is not None and (
+            not isinstance(trading_calendar_version, str) or not trading_calendar_version.strip()
+        ):
+            raise ValueError("trading_calendar_version must be a non-empty string")
         self.database_path = database_path
-        self.is_trading_day = is_trading_day
+        self.is_trading_day = is_trading_day if trading_calendar_version else None
+        self.trading_calendar_version = trading_calendar_version
         self.max_tick_age_seconds = float(max_tick_age_seconds)
 
     @staticmethod
@@ -225,7 +231,9 @@ class V1BondFeatureProvider:
             amount = self._tick_number(tick["amount"], "amount", non_negative=True)
             bond_price = self._tick_number(tick["price"], "price", positive=True)
             premium = self._tick_number(tick["premium"], "premium")
-            conversion_value = self._tick_number(tick["convert_value"], "convert_value", positive=True)
+            conversion_value = self._tick_number(tick["convert_value"], "convert_value")
+            if conversion_value is not None and conversion_value <= 0:
+                conversion_value = None
             stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
             stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
             best_bid = self._tick_number(tick["best_bid"], "best_bid")
@@ -329,6 +337,7 @@ class V1BondFeatureProvider:
             "fresh": bool(indicator_metadata.get("fresh") is True),
             "feature_units": feature_units,
             "feature_validity": feature_validity,
+            "trading_calendar_version": self.trading_calendar_version,
             "profile_observed": profile_ok,
             "tick_observed": tick is not None,
             "tick_age_seconds": None if tick is None else age,

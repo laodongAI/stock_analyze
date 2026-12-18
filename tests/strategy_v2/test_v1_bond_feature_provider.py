@@ -315,3 +315,28 @@ def test_provider_does_not_use_future_observed_resale_event(tmp_path):
     )
     assert features["is_resale_active"] is None
     assert features["__meta__"]["feature_validity"]["is_resale_active"] is False
+
+def test_provider_requires_calendar_version_before_emitting_trading_day_count(tmp_path):
+    path = tmp_path / "redeem-trading-calendar.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE bond_profile_event_history SET event_status=?,last_trade_date=? WHERE code='123001'",
+            ("announced", "2026-04-06"),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    weekday_calendar = lambda day: day.weekday() < 5 and day.isoformat() != "2026-04-03"
+    unversioned = V1BondFeatureProvider(str(path), is_trading_day=weekday_calendar).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert unversioned["redeem_days_to_last_trade_trading"] is None
+    versioned = V1BondFeatureProvider(
+        str(path), is_trading_day=weekday_calendar,
+        trading_calendar_version="cn-exchange-2026.12",
+    ).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={}, indicator_metadata=_indicator_metadata(),
+    )
+    assert versioned["redeem_days_to_last_trade_trading"] == 3
+    assert versioned["__meta__"]["trading_calendar_version"] == "cn-exchange-2026.12"
