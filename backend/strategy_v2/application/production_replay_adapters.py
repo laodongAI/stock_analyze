@@ -33,7 +33,6 @@ class FrozenMarketSnapshotV1DataBuilder:
     """
 
     def __call__(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
-        from datetime import timezone
         import pandas as pd
 
         snapshot = replay_input.get("market_snapshot")
@@ -66,9 +65,16 @@ class FrozenMarketSnapshotV1DataBuilder:
                 raise ValueError(f"market_snapshot.{field} Bar timestamps must be strictly increasing")
             for name in required_columns:
                 numeric = pd.to_numeric(result[name], errors="coerce")
-                if numeric.isna().any() or (~numeric.map(lambda value: pd.notna(value) and float(value) > 0)).any() if name != "volume" else numeric.isna().any() or (numeric < 0).any():
+                invalid = numeric.isna().any()
+                invalid = invalid or bool((numeric < 0).any()) if name == "volume" else invalid or bool((numeric <= 0).any())
+                if invalid:
                     raise ValueError(f"market_snapshot.{field}.{name} contains invalid values")
                 result[name] = numeric.astype(float)
+            if (
+                (result["high"] < result[["open", "close", "low"]].max(axis=1)).any()
+                or (result["low"] > result[["open", "close", "high"]].min(axis=1)).any()
+            ):
+                raise ValueError(f"market_snapshot.{field} contains inconsistent OHLC values")
             result[time_column] = stamps.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
             if time_column != "datetime":
                 result = result.rename(columns={time_column: "datetime"})
@@ -82,19 +88,32 @@ class FrozenMarketSnapshotV1DataBuilder:
         last = pd.Timestamp(replay_input["bars"][-1]["timestamp"])
         first = first.tz_convert("Asia/Shanghai").tz_localize(None)
         last = last.tz_convert("Asia/Shanghai").tz_localize(None)
-        decision = bond[(bond["datetime"] >= first) & (bond["datetime"] <= last)]
-        if decision.empty:
-            raise ValueError("bond_bars do not overlap the frozen replay Bar window")
-        if decision["datetime"].iloc[0] != first or decision["datetime"].iloc[-1] != last:
-            raise ValueError("bond_bars must cover every boundary Bar in the frozen replay window")
+        expected_stamps = [
+            pd.Timestamp(item["timestamp"]).tz_convert("Asia/Shanghai").tz_localize(None)
+            for item in replay_input["bars"]
+        ]
+        decision = bond[bond["datetime"].isin(expected_stamps)]
+        if decision.empty or set(decision["datetime"]) != set(expected_stamps):
+            raise ValueError("bond_bars must contain every exact timestamp in the frozen replay Bar sequence")
         bar_minutes = int(snapshot.get("bar_minutes") or 5)
         if bar_minutes != 5:
             raise ValueError("V1 strategy-set production replay currently requires 5-minute decision Bars")
+        # Keep pre-window history for indicator warm-up, but never pass post-window data
+        # into either the V1 feature builder or execution-bar cursor.
+        bond = bond[bond["datetime"] <= last].copy()
+        execution = execution[execution["datetime"] <= last].copy()
+        if stock is not None:
+            stock = stock[stock["datetime"] <= last].copy()
+        if index is not None:
+            index = index[index["datetime"] <= last].copy()
         decision_frame = build_decision_frame(bond, stock, index)
         if decision_frame.empty:
             raise ValueError("V1 decision-frame builder requires at least 30 valid 5-minute bond Bars")
-        if not decision_frame["dt"].isin(decision["datetime"]).all():
-            raise ValueError("V1 decision frame contains Bars outside the frozen replay window")
+        available_stamps = set(decision_frame["dt"])
+        if not set(expected_stamps).issubset(available_stamps):
+            raise ValueError("V1 decision-frame builder omitted one or more frozen replay Bars")
+        if (decision_frame["dt"] > last).any():
+            raise ValueError("V1 decision-frame builder exposed post-window Bars")
         data = CodeData(
             code=code, frame=decision_frame,
             listing_date=snapshot.get("listing_date"),
