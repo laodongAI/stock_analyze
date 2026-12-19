@@ -446,3 +446,13 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 ### 12.6 最新 main 提交触发的 CI 观察（commit 1c3a4e2b69ba6ff13c553787e42d82a7ef18cf89）
 
 本次文档提交触发 CI run `50451358270`：frontend job `155670011171` 当时仍 queued；backend job `155670011315` completed/failure。两者 steps 均为空；backend logs 下载返回 BlobNotFound。此状态仍无测试执行证据。后续应继续轮询 queued frontend job；backend failure 不得归因于代码测试失败，除非取得实际 steps/log/exit code。
+
+
+## 13. 2026-12-19 P0-03/P0-04 实施规格追加
+
+- 新增 `docs/P0_03_P0_04_IMPLEMENTATION_SPEC.md`（commit `3b6c5bb22eacb94493f96b43084754456974f0d4`），把 FP-MAP-01/02、FP07-01/02、WK-STOP-01、WK-THREAD-02、WK-DATA-03、WK-RECOVER-04 细化到目标模块、方法范围、状态/事务要求、测试场景和验收命令。
+- 当前仍是设计/静态审计交付，不是代码修复或测试通过；P0-03/P0-04 继续进行中。
+- V2 Paper Repository caller matrix 尚未闭合。GitHub code search 对本仓库相关符号查询均返回空结果，不能据此断言零调用方；必须在可执行仓库环境保存 `rg` 输出，并读取每个命中上下文。
+- Fusion Paper 执行 Service/Gateway 的完整 public method → API/worker/CLI caller 映射尚未闭合；下一步需按新增实施规格逐符号核验，避免以审计摘要代替完整调用图。
+- Actions run `50451358270` 复查：Frontend job `155670011171`、Backend job `155670011315` 均 completed/failure；steps 接口均为空数组，jobs wrapper 未提供 runner_id/runner_name，logs_url=null。没有 pytest/typecheck/build 的执行证据，不能归因为代码失败或通过。
+- 本轮未修改交易逻辑、数据库 schema 或自动交易开关；未运行本地测试。P0-05 仍需 Windows 本地双库只读审计 JSON；P0-06 维持未开始。
