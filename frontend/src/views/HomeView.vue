@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 预警中心（旧 home view）：盯盘首屏三卡 + 预警分级时间线 + 全市场表。
     UX 落地：止损预警整卡红色高亮 + 每条预警 [看图][下单] 直达操作。 */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElNotification, type TableInstance } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
@@ -27,31 +27,25 @@ const filterKind = ref("");
 const seenAlertKeys = ref<Set<string>>(new Set());
 let alertsInitialized = false;
 
-/** 信号类别 -> 买卖方向（弹窗按钮）：底部拐点/放量突破/补涨/共振=买，高位拐点/滞涨=卖。 */
-function alertSideOf(kind: string): "buy" | "sell" | null {
-  if (/底部拐点|放量突破|补涨预期|股债共振|开盘上穿|15坎向上/.test(kind)) return "buy";
-  if (/高位拐点|滞涨预警|尾盘砸盘|15坎向下/.test(kind)) return "sell";
-  return null;
-}
 function notifySignalArrivals(list: AlertItem[]) {
   const fresh = list.filter((a) => !seenAlertKeys.value.has(`${a.time}${a.code}${a.kind}`));
   fresh.forEach((a) => seenAlertKeys.value.add(`${a.time}${a.code}${a.kind}`));
-  if (!alertsInitialized) { alertsInitialized = true; return; }   // 首次加载不弹
-  // 需求3（2026-12-01）：弹窗带可点击链接直达「图表详情」看对应转债K线；
-  // 止损类风险预警同样弹窗（用户反馈示例即止损，风险信号不应只躺在列表里）。
-  const actionable = fresh.filter((a) => alertSideOf(a.kind) || a.kind.includes("止损"));
+  if (!alertsInitialized) { alertsInitialized = true; return; }
+  // 方向统一使用 alertKind 分类器；未知方向只提示风险，不生成买卖建议。
+  const actionable = fresh.filter((a) => alertSide(a.kind) !== "neutral" || a.kind.includes("止损"));
   actionable.slice(0, 3).forEach((a) => {
-    const side = alertSideOf(a.kind);
-    const hint = side ? (side === "buy" ? "→ 一键买入" : "→ 一键卖出") : "⚠ 风险提醒";
+    const side = alertSide(a.kind);
+    const hint = side === "buy" ? "买入方向信号" : side === "sell" ? "卖出方向/风险信号" : "风险提醒，方向待人工确认";
     const detailUrl = `#/detail?code=${encodeURIComponent(a.code)}&period=15`;
-    // 同标签页直达 + 新标签页打开（盯盘页不丢；也可右键/中键自行处理）
-    const link = `<a href="${detailUrl}" style="color:#4da3ff;text-decoration:none;font-weight:600">📈 查看K线详情 →</a>`
-      + `&nbsp;<a href="${detailUrl}" target="_blank" rel="noopener" `
-      + `style="color:#8a97a5;text-decoration:none" title="在新标签页打开，保留预警中心">⧉ 新窗口</a>`;
+    // 使用 Vue 文本节点渲染动态内容，避免行情名称/详情被解释为 HTML。
+    const message = h("div", { class: "alert-notification-content" }, [
+      h("div", null, a.detail || "暂无补充说明"),
+      h("div", { class: "alert-notification-hint" }, hint),
+      h("a", { href: detailUrl, class: "alert-notification-link" }, "📈 查看K线详情"),
+    ]);
     ElNotification({
       title: `【${a.kind}】${a.name} ${a.code}`,
-      message: `${a.detail}<br/>${hint}（预填交易页，确认后执行）&nbsp;｜&nbsp;${link}`,
-      dangerouslyUseHTMLString: true,   // 渲染可点击跳转链接
+      message,
       type: side === "buy" ? "success" : "warning",
       duration: 15000,
     });
@@ -257,6 +251,15 @@ function gotoChart(code: string) { router.push({ path: "/detail", query: { code 
  *  避免买点信号点「下单」却落在卖出方向（交易方向误导）。 */
 function gotoTrade(code: string, name: string, action: "buy" | "sell") {
   router.push({ path: "/trade", query: { code, name, action } });
+}
+/** 只有明确归类为 BUY/SELL 的预警才允许快捷预填方向；UNKNOWN 不得默认买入。 */
+function gotoAlertTrade(alert: AlertItem) {
+  const side = alertSide(alert.kind);
+  if (side === "neutral") {
+    ElMessage.warning("该预警没有明确买卖方向，已阻止快捷下单；请先查看图表和风险详情。");
+    return;
+  }
+  gotoTrade(alert.code, alert.name, side);
 }
 async function runScan() {
   await apiPost("/api/scan");
@@ -549,7 +552,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <template #default="{ row }">
             <el-button size="small" @click="openSideChart(row.code)">看图</el-button>
             <el-button size="small" type="primary" plain
-                       @click="gotoTrade(row.code, row.name, alertSide(row.kind) === 'sell' ? 'sell' : 'buy')">下单</el-button>
+                       :disabled="alertSide(row.kind) === 'neutral'"
+                       :title="alertSide(row.kind) === 'neutral' ? '方向未知，不能快捷下单' : '按预警方向预填交易页'"
+                       @click="gotoAlertTrade(row)">
+              {{ alertSide(row.kind) === "neutral" ? "方向待确认" : "下单" }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
