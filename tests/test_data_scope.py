@@ -57,12 +57,15 @@ def test_industry_sync_queries_only_current_underlying_stocks(monkeypatch, tmp_p
     })
     cache_file = tmp_path / "stock_industry.json"
     cache_file.write_text('{"600000":"银行","300001":"旧全市场缓存"}', encoding="utf-8")
-    monkeypatch.setattr(bonds, "_INDUSTRY_FILE", str(cache_file))
+    monkeypatch.setattr(bonds, "CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(bonds, "_stock_industry_sync_service", None)
+    service = bonds._get_stock_industry_sync_service()
     queried = []
-    monkeypatch.setattr(bonds, "fetch_stock_industry",
+    monkeypatch.setattr(service.industry_provider, "fetch_industry",
                         lambda code: queried.append(code) or {"000001": "计算机", "600000": "银行"}[code])
     persisted = []
-    monkeypatch.setattr(bonds.store, "upsert_industry_bulk",
+    monkeypatch.setattr(service.profile_repository, "update_profile_industry", lambda *_: None)
+    monkeypatch.setattr(service.profile_repository, "upsert_industry_bulk",
                         lambda mapping: persisted.append(dict(mapping)))
 
     changed = bonds.sync_stock_industries()

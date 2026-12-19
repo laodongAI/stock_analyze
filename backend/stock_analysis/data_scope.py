@@ -15,7 +15,7 @@ from typing import Any
 from . import store
 
 
-def effective_bond_stock_scope(as_of: date | None = None) -> dict[str, Any]:
+def effective_bond_stock_scope(as_of: date | None = None, *, connection=None) -> dict[str, Any]:
     """返回当前有效可转债、去重正股及已知行业。
 
     有效口径：档案状态 active、未摘牌、尚未到期、已到上市日。
@@ -24,7 +24,8 @@ def effective_bond_stock_scope(as_of: date | None = None) -> dict[str, Any]:
     """
     as_of = as_of or date.today()
     day = as_of.isoformat()
-    rows = store.connect().execute(
+    db = connection if connection is not None else store.connect()
+    rows = db.execute(
         """
         SELECT code, stock_code, industry
           FROM bond_profile
