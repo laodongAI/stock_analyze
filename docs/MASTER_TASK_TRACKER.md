@@ -357,3 +357,33 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 ### Runner allocation 复测结果（main 354468717f74957f49b3a9d5fa52acc51c6e9226）
 
 本轮再次核验该 SHA 的 CI/Windows/Runner Probe job：CI run 50445423583 的 Ubuntu backend job 155651256258、frontend job 155651256431 均 runner_id=0、steps=[]；Windows run 50445423606 的 job 155651256227 同样 runner_id=0、steps=[]；Runner Probe run 50445423608 的 Windows job 155651255875 已 failure 且 runner_id=0、steps=[]，Ubuntu probe job 155651256241 当时仍 queued。已再次请求 rerun failed jobs；重试是否能成功分配 runner 尚待后续检查。当前证据仍指向 hosted runner allocation failure，而非项目代码测试失败。若重复重试仍 runner_id=0，需仓库管理员检查 GitHub Actions/组织 runner policy、billing/usage limits、repository Actions permissions、runner group access 或 GitHub service incident；这些账户级配置不能由本次仓库源码提交修复。
+
+
+## 11. 2026-12-19 追加审计记录（V2 Paper Repository / V2 Backtest Worker）
+
+本轮基于当前 main 逐方法补充静态审计，文档证据：
+- `docs/P0_03_EXECUTION_CHAIN_AUDIT.md` 第 10 节：V2 Paper `create_account/submit_order/record_fill/cancel_order/expire_order/mark_order_bar_processed/reconcile_account` 的事务、reservation、idempotency、FIFO、ledger event 和恢复边界。
+- `docs/P0_04_WORKER_LIFECYCLE_AUDIT.md` 第 8 节：独立 V2 Backtest CLI Worker 的 job lease、heartbeat、终态 reconciliation、retry、stale owner 和 shutdown 缺口。
+
+### 11.1 状态更新
+
+- **P0-03 仍进行中。** V2 Paper Repository 的事务内部语义已逐方法补充；但全仓 Python callers、API/Application 接线、Fusion Paper 所有 gateway/repository mutation call sites、V1/Strategy Set/Real Broker 逐方法调用方矩阵尚未全部闭合。不得将 Repository 能力等同于可用执行链。
+- **P0-04 仍进行中。** V2 Backtest Worker 已补充独立 CLI 生命周期核验；heartbeat 非冲突异常只 log、heartbeat join 超时未检查、无 graceful stop/统一 Guard 等问题纳入 RQ-05/RQ-06。其他 Worker 的完整故障注入与恢复对账仍未执行。
+- **RQ-03/RQ-05/RQ-06/RQ-09/RQ-11** 已在两份正式审计报告中细化到本轮新增发现；没有提前冻结领域契约或创建新风险表。
+
+### 11.2 Runner 最新复测（main d1a9e6d87f41c2ff3bfed466a3561cfd477115b9）
+
+最新三个 workflow 已从 queued 转为 completed/failure：
+- Windows compatibility run `50445454919`：job `155651348548`。
+- CI run `50445454862`：frontend job `155651348873`，backend job `155651349018`。
+- Runner allocation probe run `50445454891`：Windows job `155651348491`，Ubuntu job `155651348727`。
+
+五个 Job 的 steps 接口均返回空数组。job metadata wrapper 未返回 runner_id/runner_name；因此本轮不能确认是否已分配 Runner，也没有可用 pytest/typecheck/build 日志或退出码。Job logs 下载返回 BlobNotFound。**结论：测试执行证据仍缺失，不能把 workflow failure 归因为代码测试失败，也不能记为测试通过。** 下一步需解决 Actions job 日志/runner metadata 可观测性，并由仓库管理员核查 hosted runner 配置/服务状态。
+
+### 11.3 本轮提交与门禁
+
+- P0-03 报告更新提交：`8a450cbd4707553e4769153dd95e0a144bf989b3`。
+- P0-04 报告更新提交：`5cc8eecfc324267efafddfe804b74cce5031c901`。
+- P0-05 仍待 Windows 本地双库只读审计 JSON；没有访问用户本地 SQLite。
+- P0-06 仍未开始；必须等待 P0-03/P0-04/P0-05 证据齐备并评审。
+- 未修改交易逻辑、未修改数据库 schema、未启用自动交易；本轮只更新审计文档和任务追踪。
