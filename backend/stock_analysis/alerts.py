@@ -510,8 +510,6 @@ class AlertEngine:
                         tuple(held))
                 else:
                     conn.execute("DELETE FROM recent_alert WHERE kind LIKE '%止损%'")
-                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
-                             "(SELECT id FROM recent_alert)")
             _cleanup_orphan_alert_snapshots(conn)
         except Exception as exc:
             log.warning("平仓止损预警 SQLite 清理失败（内存已清）：%s", exc)
