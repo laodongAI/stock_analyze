@@ -16,6 +16,7 @@ def _v1_frame(**overrides):
     row.update({
         "dt": "2026-12-14T10:00:00+08:00",
         "phase": "AT",
+        "mod": 600,
         "idx_regime15": "green",
         "idx_available": 1,
         "pd_turn_mods": [],
@@ -58,6 +59,7 @@ def _v2_features(**overrides):
 def test_buy_parity_calls_v1_rule_engine_and_native_v2_gate_on_same_snapshot():
     preset = PRESETS[0]
     contract = build_contract(preset, "buy")
+    row = _v1_frame(mod=600, j15l=0.0, k15l=0.0)[0]
     result = run_buy_state_parity({
         "snapshot_id": "market-snapshot-001",
         "symbol": "123001",
@@ -65,9 +67,9 @@ def test_buy_parity_calls_v1_rule_engine_and_native_v2_gate_on_same_snapshot():
         "v1": {
             "strategy_definition": preset.to_definition(),
             "parameters": preset.rules.to_dict(),
-            "decision_frame": _v1_frame(mod=600, j15l=0.0, k15l=0.0),
+            "decision_frame": [row],
         },
-        "v2": {"contract": contract, "features": _v2_features()},
+        "v2": {"contract": contract, "features": _v2_features(**row)},
     })
     assert result["same_input"] is True
     assert result["status"] == "parity"
@@ -187,6 +189,7 @@ def test_sell_parity_matches_v1_take_profit_priority_over_force_exit_and_max_hol
     definition = preset.to_definition()
     definition["rules"]["take_profit_pct"] = 0.01
     modified = type(preset).from_definition(definition)
+    definition = modified.to_definition()
     contract = build_contract(modified, "sell")
     result = run_sell_state_parity({
         "snapshot_id": "market-snapshot-sell-priority",

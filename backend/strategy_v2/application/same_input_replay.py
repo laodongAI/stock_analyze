@@ -69,6 +69,21 @@ def canonical_order_key(
     })[:32]
 
 
+FINGERPRINT_FIELDS = (
+    "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
+    "trade_inputs", "event_inputs", "review_settings", "binding", "bar_components",
+    "replay_scope", "feature_specs", "node_contracts", "provider_capabilities",
+    "cross_asset_alignment", "runtime_versions",
+)
+
+
+def fingerprint_from_input(inputs: Mapping[str, Any]) -> dict[str, Any]:
+    missing = [key for key in FINGERPRINT_FIELDS if key not in inputs]
+    if missing:
+        raise ValueError(f"replay fingerprint missing: {missing}")
+    return build_replay_fingerprint(**{key: inputs[key] for key in FINGERPRINT_FIELDS})
+
+
 def build_replay_fingerprint(
     *,
     market_snapshot: Mapping[str, Any],
@@ -583,24 +598,11 @@ class SameInputReplayService:
     def run(self, replay_input: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(replay_input, Mapping):
             raise TypeError("replay_input must be a mapping")
-        required = (
-            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-            "trade_inputs", "event_inputs", "review_settings", "binding",
-            "market_snapshot_id", "bar_components", "replay_scope",
-            "feature_specs", "node_contracts", "provider_capabilities",
-            "cross_asset_alignment", "runtime_versions",
-        )
+        required = (*FINGERPRINT_FIELDS, "market_snapshot_id")
         missing = [key for key in required if key not in replay_input]
         if missing:
             raise ValueError(f"same-input replay input missing: {missing}")
-        fingerprint = build_replay_fingerprint(**{
-            key: replay_input[key] for key in (
-                "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-                "trade_inputs", "event_inputs", "review_settings", "binding",
-                "bar_components", "replay_scope", "feature_specs", "node_contracts",
-                "provider_capabilities", "cross_asset_alignment", "runtime_versions",
-            )
-        })
+        fingerprint = fingerprint_from_input(replay_input)
         frozen = deepcopy(dict(replay_input))
         frozen["input_fingerprint"] = fingerprint
         before = sha256(frozen)

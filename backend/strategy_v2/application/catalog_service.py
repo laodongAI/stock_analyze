@@ -163,10 +163,18 @@ class StrategyCatalogService:
 
     def list_elements(self, *, status: str | None, q: str | None) -> dict[str, Any]:
         if status is not None and status not in {"active", "deprecated", "archived"}: raise ValueError("基础元素状态无效")
+        if self._repository is None:
+            return {"ok": True, "elements": []}
         return {"ok": True, "elements": self._repository.list_elements(status=status, q=q)}
 
-    def get_element(self, element_id: str) -> dict[str, Any]: return {"ok": True, "element": self._repository.get_element(element_id)}
-    def list_element_versions(self, element_id: str) -> dict[str, Any]: return {"ok": True, "versions": self._repository.list_element_versions(element_id)}
+    def get_element(self, element_id: str) -> dict[str, Any]:
+        if self._repository is None:
+            raise ValueError("基础元素不存在")
+        return {"ok": True, "element": self._repository.get_element(element_id)}
+    def list_element_versions(self, element_id: str) -> dict[str, Any]:
+        if self._repository is None:
+            raise ValueError("基础元素不存在")
+        return {"ok": True, "versions": self._repository.list_element_versions(element_id)}
 
     def set_element_status(self, element_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         status, reason = payload.get("status"), payload.get("reason", "")

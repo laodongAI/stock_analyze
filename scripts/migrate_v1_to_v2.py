@@ -63,6 +63,7 @@ def _integrity_check(path: Path) -> list[str]:
     uri = path.as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=30.0)) as connection:
         connection.execute("PRAGMA query_only=ON")
+        connection.execute("PRAGMA cache_size=-131072")
         return [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
 
 

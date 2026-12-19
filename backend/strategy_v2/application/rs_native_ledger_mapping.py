@@ -6,6 +6,8 @@ the exact provenance needed by the V2 native ledger.
 """
 from __future__ import annotations
 
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 import sqlite3
@@ -55,6 +57,7 @@ def _readonly(path: str | Path) -> sqlite3.Connection:
     connection = sqlite3.connect(uri, uri=True, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA query_only=ON")
+    connection.execute("BEGIN")
     return connection
 
 
@@ -114,6 +117,79 @@ def _table_plan(
         "missing_target_columns": missing_target,
         "note": "Column compatibility is not semantic equivalence; account/run/snapshot links and event chronology still require row-level proof.",
     }
+
+
+def audit_closed_rs(db: sqlite3.Connection) -> dict[str, Any]:
+    """Check historical closed rounds only. Never authorize native execution."""
+    def account(row):
+        return row["strategy_id"], row["version"], row["source"]
+
+    def position(row):
+        return row["strategy_id"], row["version"], row["trade_id"], row["code"]
+
+    def number(value):
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError("not finite")
+        return amount
+
+    try:
+        orders = {row["order_id"]: row for row in db.execute("SELECT * FROM rs_order")}
+        positions = list(db.execute("SELECT * FROM rs_position"))
+        trades = list(db.execute("SELECT * FROM rs_trade"))
+        accounts = list(db.execute("SELECT * FROM rs_account"))
+        if not orders or not trades or not accounts:
+            return {"status": "insufficient_evidence"}
+        if (any(r["status"] != "closed" or r["quantity"] != 0 for r in positions)
+                or any(r["status"] != "filled" for r in orders.values())):
+            return {"status": "not_closed"}
+        errors = Counter()
+        totals = Counter()
+        flows = Counter()
+        rounds = defaultdict(Counter)
+        fills = 0
+        for row in db.execute("SELECT * FROM rs_fill"):
+            fills += 1
+            oid = json.loads(row["detail_json"])["order_id"]
+            order = orders.get(oid)
+            side = row["side"]
+            qty, price, fee = map(number, (row["quantity"], row["price"], row["fee"]))
+            if (not order or position(order) != position(row) or order["side"] != side
+                    or side not in ("BUY", "SELL") or qty <= 0 or qty != int(qty)
+                    or price <= 0 or fee < 0):
+                errors["fill"] += 1
+                continue
+            totals[oid] += qty
+            delta = (1 if side == "SELL" else -1) * qty * price - fee
+            flows[account(row)] += delta
+            lot = rounds[account(row), position(row)]
+            lot[side] += qty
+            lot[side + "_fee"] += fee
+            lot["pnl"] += delta
+        for oid, order in orders.items():
+            if not totals[oid] or totals[oid] != order["quantity"] or totals[oid] != order["filled"]:
+                errors["order"] += 1
+        if Counter(map(position, positions)) != Counter(map(position, trades)):
+            errors["position"] += 1
+        for row in trades:
+            lot = rounds.pop((account(row), position(row)), None)
+            # V1 rounds PnL to cents and each side's fees to four places.
+            if (not lot or lot["BUY"] != row["quantity"] or lot["SELL"] != row["quantity"]
+                    or abs(lot["pnl"] - number(row["pnl"])) > Decimal("0.00500001")
+                    or abs(lot["BUY_fee"] - number(row["entry_fee"])) > Decimal("0.00005001")
+                    or abs(lot["SELL_fee"] - number(row["exit_fee"])) > Decimal("0.00005001")):
+                errors["trade"] += 1
+        for row in accounts:
+            expected = number(row["initial_cash"]) + flows.pop(account(row), 0)
+            if abs(number(row["cash"]) - expected) > Decimal("0.000001"):
+                errors["cash"] += 1
+        if rounds or flows:
+            errors["unbound"] += len(rounds) + len(flows)
+        return {"status": "mismatch" if errors else "balanced", "errors": dict(errors),
+                "orders": len(orders), "fills": fills, "trades": len(trades),
+                "positions": len(positions), "accounts": len(accounts)}
+    except (sqlite3.OperationalError, InvalidOperation, IndexError, KeyError, ValueError, TypeError):
+        return {"status": "insufficient_evidence"}
 
 
 def build_rs_native_ledger_mapping_plan(
@@ -233,6 +309,7 @@ def build_rs_native_ledger_mapping_plan(
         return {
             "source_database": str(Path(v1_database_path).expanduser().resolve()),
             "target_database": str(Path(v2_database_path).expanduser().resolve()),
+            "closed_rs_economics": audit_closed_rs(source_connection),
             "source_schema": {key: source.get(key) for key in SOURCE_TABLES},
             "target_schema": {key: target.get(key) for key in TARGET_TABLES + ("paper_position_lots",)},
             "mappings": plans,

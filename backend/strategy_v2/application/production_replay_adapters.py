@@ -17,7 +17,7 @@ from backend.application.services.legacy_strategy_set_engine import (
 )
 from backend.domains.strategy.legacy_strategy_set_rules import build_decision_frame
 from backend.strategy_v2.application.same_input_replay import (
-    FusionPaperReplayEvidenceCollector, SameInputReplayService, build_replay_fingerprint,
+    FusionPaperReplayEvidenceCollector, SameInputReplayService, fingerprint_from_input,
     canonical_order_key, sha256,
 )
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
@@ -174,7 +174,7 @@ class FrozenMarketSnapshotV1DataBuilder:
         )
         return {
             "data_by_code": {code: data},
-            "input_fingerprint": _fingerprint(replay_input),
+            "input_fingerprint": fingerprint_from_input(replay_input),
         }
 
 
@@ -301,17 +301,7 @@ class V1SQLiteFrozenReplayContextBuilder:
             for asset in ("bond", "stock", "index"):
                 if actual_assets.get(asset) != expected_assets[asset]:
                     raise ValueError(f"V2 {asset} source revision differs from frozen market_snapshot")
-        return contexts, future_bars, _fingerprint(replay_input)
-
-
-def _fingerprint(inputs: Mapping[str, Any]) -> dict[str, str]:
-    return build_replay_fingerprint(**{
-        key: inputs[key] for key in (
-            "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
-            "trade_inputs", "event_inputs", "review_settings", "binding",
-            "bar_components", "replay_scope",
-        )
-    })
+        return contexts, future_bars, fingerprint_from_input(replay_input)
 
 
 def _aware_timestamp(value: Any, *, naive_zone: ZoneInfo | None = None) -> str | None:
@@ -365,8 +355,8 @@ class LegacyV1StrategySetReplayAdapter:
             raise ValueError("V1 replay scope requires a fingerprinted positive selection_mod")
         if not execution.get("cost_scale") or not execution.get("v1_cost_model_id"):
             raise ValueError("V1 replay requires fingerprinted cost_scale and v1_cost_model_id")
-        expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
-        if expected_fingerprint != _fingerprint(replay_input):
+        expected_fingerprint = replay_input.get("input_fingerprint") or fingerprint_from_input(replay_input)
+        if expected_fingerprint != fingerprint_from_input(replay_input):
             raise ValueError("V1 adapter received a mutated replay input fingerprint")
         input_state_hash = sha256(replay_input)
         built = self._data_builder(replay_input)
@@ -431,7 +421,7 @@ class LegacyV1StrategySetReplayAdapter:
             cost_scale=float(execution["cost_scale"]),
         )
         matching = [
-            record for kind, record in records
+            (kind, record) for kind, record in records
             if record.get("strategy_id") == strategy_id
             and int(record.get("version", version)) == version
         ]
@@ -634,8 +624,8 @@ class V2BacktestReplayAdapter:
             raise ValueError("V2 replay binding requires the approved suite snapshot_id")
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("V2 replay scope requires a unique run_id")
-        expected_fingerprint = replay_input.get("input_fingerprint") or _fingerprint(replay_input)
-        if expected_fingerprint != _fingerprint(replay_input):
+        expected_fingerprint = replay_input.get("input_fingerprint") or fingerprint_from_input(replay_input)
+        if expected_fingerprint != fingerprint_from_input(replay_input):
             raise ValueError("V2 adapter received a mutated replay input fingerprint")
         input_state_hash = sha256(replay_input)
         built = self._context_builder(replay_input)
@@ -732,7 +722,13 @@ class V2BacktestReplayAdapter:
         event_groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
         for event in events:
             payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
-            order_id = event.get("reference_id") or payload.get("order_id")
+            # Fill references identify the fill, not its parent order.
+            if event.get("event_type") == "FILL_RECORDED":
+                order_id = payload.get("order_id")
+                if not order_id or str(order_id) not in order_by_id:
+                    raise ValueError("V2 fill event has no matching order")
+            else:
+                order_id = event.get("reference_id") or payload.get("order_id")
             if order_id and str(order_id) in order_by_id:
                 event_groups[str(order_id)].append(event)
         order_events = []
@@ -919,10 +915,10 @@ def create_production_same_input_replay_service(
 ) -> SameInputReplayService:
     """Wire the real V1/V2 engines behind the shared frozen-input application entry."""
     if v2_context_builder is None:
-        import os
+        from infrastructure.persistence.sqlite.paths import strategy_market_database_path
         from backend.strategy_v2.infrastructure.v1_backtest_context_builder import V1BacktestContextBuilder
         v2_context_builder = V1SQLiteFrozenReplayContextBuilder(
-            V1BacktestContextBuilder(os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"))
+            V1BacktestContextBuilder(strategy_market_database_path())
         )
     return SameInputReplayService(
         v1_runner=LegacyV1StrategySetReplayAdapter(

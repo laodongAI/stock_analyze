@@ -201,3 +201,31 @@ def test_rs_native_mapping_plan_requires_immutable_sequenced_v2_fills_for_fifo(t
     assert result["fifo_reconstruction"]["status"] == "available"
     assert result["fifo_reconstruction"]["method"] == "rebuild_round_trips_from_immutable_fills"
     assert result["fifo_reconstruction"]["position_display_cost"] == "aggregate_average_price"
+
+
+def test_closed_rs_audit_checks_each_trade_and_cash():
+    from backend.strategy_v2.application.rs_native_ledger_mapping import audit_closed_rs
+    import sqlite3
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE rs_account(strategy_id,version,source,cash,initial_cash);
+        INSERT INTO rs_account VALUES ('s',1,'paper',1008,1000);
+        CREATE TABLE rs_order(order_id,strategy_id,version,trade_id,code,side,quantity,filled,status);
+        INSERT INTO rs_order VALUES ('a','s',1,'t','x','BUY',10,10,'filled'),
+                                    ('b','s',1,'t','x','SELL',10,10,'filled');
+        CREATE TABLE rs_fill(strategy_id,version,source,trade_id,code,side,quantity,price,fee,detail_json);
+        INSERT INTO rs_fill VALUES ('s',1,'paper','t','x','BUY',10,100,1,'{"order_id":"a"}'),
+                                   ('s',1,'paper','t','x','SELL',10,101,1,'{"order_id":"b"}');
+        CREATE TABLE rs_trade(strategy_id,version,source,trade_id,code,quantity,entry_fee,exit_fee,pnl);
+        INSERT INTO rs_trade VALUES ('s',1,'paper','t','x',10,1,1,8);
+        CREATE TABLE rs_position(strategy_id,version,trade_id,code,quantity,status);
+        INSERT INTO rs_position VALUES ('s',1,'t','x',0,'closed');
+    """)
+    assert audit_closed_rs(db)["status"] == "balanced"
+    db.execute("UPDATE rs_account SET cash=cash+1")
+    db.execute("UPDATE rs_trade SET pnl=pnl+1")
+    assert set(audit_closed_rs(db)["errors"]) == {"cash", "trade"}
+    db.execute("UPDATE rs_position SET status='open'")
+    assert audit_closed_rs(db)["status"] == "not_closed"
+    db.close()

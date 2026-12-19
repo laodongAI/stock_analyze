@@ -14,6 +14,7 @@ from backend.strategy_v2.application.ports.migration_repositories import (
     MigrationManifestPort,
 )
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    MigrationManifest,
     HistoricalArchiveRepository,
     HistoricalMigrationError,
 )
@@ -117,7 +118,15 @@ def _invalid_strategy_reference_fields(table: str, record: dict[str, Any]) -> li
 
     def visit(value: Any, path: str) -> None:
         if isinstance(value, dict):
-            if value.get("strategy_id") is not None and not valid_version(value.get("version")):
+            # The RS definition describes its owning row. definition_version
+            # versions the document format, not the strategy.
+            owner = (
+                table == "rs_strategy_version" and path == "definition_json"
+                and "version" not in value and valid_version(value.get("definition_version"))
+                and value.get("strategy_id") == record.get("strategy_id")
+                and valid_version(record.get("version"))
+            )
+            if not owner and value.get("strategy_id") is not None and not valid_version(value.get("version")):
                 invalid.append(path or "root")
             for key, child in value.items():
                 visit(child, f"{path}.{key}" if path else str(key))

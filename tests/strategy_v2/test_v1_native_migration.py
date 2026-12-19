@@ -109,9 +109,9 @@ def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_i
         position_quantity=0, available_cash=100000, execution_mode="backtest",
     ))
     assert decision.signal is SignalType.BLOCKED
-    assert decision.reason_code == "NATIVE_CONTRACT_EXECUTOR_UNAVAILABLE"
+    assert decision.reason_code == "NATIVE_CONTRACT_PARITY_NOT_PROVEN"
 
-    second = import_v1_presets_native(strategies, suites)
+    second = import_v1_presets_native(strategies, suites, include_saved_versions=False)
     assert second["asset_count"] == 24
     assert second["suite_count"] == 6
     assert all(item["created"] is False for item in second["assets"])
@@ -126,10 +126,12 @@ def test_native_import_includes_every_saved_strategy_set_version(tmp_path, monke
     strategies = SQLiteStrategyRepository(database)
     suites = SQLiteSuiteRepository(database)
     preset = PRESETS[0]
-    monkeypatch.setattr(strategy_set_store, "list_versions", lambda: [{
-        "strategy_id": preset.strategy_id, "version": 2,
-        "definition": preset.to_definition(),
-    }])
+    from stock_analysis import store
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "legacy.db"))
+    import threading
+    monkeypatch.setattr(store, "_local", threading.local())
+    for _ in range(2):
+        strategy_set_store.save_version(preset, actor="test", reason="version fixture")
     result = import_v1_presets_native(strategies, suites)
     assert result["source_version_count"] == 7
     assert result["asset_count"] == 28

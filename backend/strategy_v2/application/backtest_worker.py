@@ -8,6 +8,7 @@ import argparse
 from datetime import datetime
 import logging
 import os
+from infrastructure.persistence.sqlite.paths import strategy_market_database_path
 import socket
 import threading
 import time
@@ -201,7 +202,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     database = os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    market_database = os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+    market_database = strategy_market_database_path()
     repository = BacktestJobRepository(database)
     LOGGER.info("Worker %s started", args.worker_id)
     while True:

@@ -241,7 +241,7 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
     expected_keys: set[tuple[str, str, int]] = set()
     report = {}
     for family, records in source_families.items():
-        imported = aliases = excluded = missing = mismatched = unknown = invalid_alias = 0
+        imported = aliases = archived_only = excluded = missing = mismatched = unknown = invalid_alias = 0
         details = []
         for source in records:
             source_id = str(source["strategy_id"])

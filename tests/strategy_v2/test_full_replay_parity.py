@@ -92,7 +92,7 @@ def _case():
         "v1_fills": fills_v1,
         "v2_fills": fills_v2,
         "v1_selection_events": selection_events,
-        "v2_selection_events": selection_events,
+        "v2_selection_events": [dict(event, selected_codes=list(event["selected_codes"])) for event in selection_events],
         "v1_order_events": order_events,
         "v2_order_events": order_events,
         "v1_economic_ledger": ledger,
@@ -323,6 +323,7 @@ def test_full_replay_parity_marks_missing_v2_selection_counterpart_unproven(monk
 def test_full_replay_parity_normalizes_lifecycle_timestamps_across_timezones(monkeypatch):
     _patch_combo(monkeypatch)
     case = _case()
+    case.pop("v2_fifo_reconstruction")
     case["v1_order_events"] = [
         {
             "order_key": "order-x", "event_sequence": 0,
@@ -356,9 +357,11 @@ def test_full_replay_parity_normalizes_lifecycle_timestamps_across_timezones(mon
 
 
 
-def test_full_replay_parity_never_claims_fifo_until_native_lot_ledger_exists(monkeypatch):
+def test_full_replay_parity_never_claims_fifo_without_reconstruction(monkeypatch):
     _patch_combo(monkeypatch)
-    result = module.run_full_replay_parity(_case())
+    case = _case()
+    case.pop("v2_fifo_reconstruction")
+    result = module.run_full_replay_parity(case)
 
     assert result["accepted"] is False
     assert result["status"] == "not_proven"
@@ -419,7 +422,7 @@ def test_fifo_parity_enforces_oldest_entry_fill_consumption_order(monkeypatch):
              "snapshot_id": "suite-snapshot-1", "timeframe": "5m", "pnl": 13.965, "entry_fee": 0.51, "exit_fee": 0.525},
         ],
         "open_lots": [{
-            "entry_fill_id": "buy-fill-2", "remaining_quantity": 5,
+            "entry_fill_id": "buy-fill-2", "symbol": "123001", "remaining_quantity": 5,
             "remaining_cost": 510.51, "run_id": "run-1",
             "snapshot_id": "suite-snapshot-1", "timeframe": "5m",
         }],
@@ -498,6 +501,12 @@ def test_schema_v2_fingerprint_binds_feature_node_provider_alignment_and_runtime
         "fingerprint_schema_version": 2,
         "contract_binding_status": "complete",
         **_fingerprint(),
+        "market_snapshot_hash": module._sha256(fingerprint_evidence["market_snapshot"]),
+        "strategy_parameters_hash": module._sha256(fingerprint_evidence["strategy_parameters"]),
+        "execution_parameters_hash": module._sha256(fingerprint_evidence["execution_parameters"]),
+        "trade_input_hash": module._sha256(fingerprint_evidence["trade_inputs"]),
+        "event_input_hash": module._sha256(fingerprint_evidence["event_inputs"]),
+        "review_settings_hash": module._sha256(fingerprint_evidence["review_settings"]),
         "bar_content_hash": module._sha256(bars),
         "feature_spec_contract_hash": module._sha256(contract_evidence["feature_specs"]),
         "node_contract_manifest_hash": module._sha256(contract_evidence["node_contracts"]),

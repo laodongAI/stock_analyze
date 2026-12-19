@@ -53,7 +53,7 @@ def _fusion_semantic_matches(preset: dict[str, Any]) -> list[dict[str, Any]]:
             }
         except (TypeError, ValueError):
             continue
-        if candidate == expected:
+        if _semantic_payload(candidate) == expected:
             matches.append(candidate)
     return matches
 

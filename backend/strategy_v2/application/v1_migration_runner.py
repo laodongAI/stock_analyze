@@ -36,10 +36,14 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
         ("strategy_set_presets", "builtin_presets"),
         ("legacy_typed_strategy", "records"),
     )
+    # Exported inventories nest presets under the store. Older manifests
+    # expose a separate strategy_set_presets family.
+    groups = dict(source)
+    groups.setdefault("strategy_set_presets", source["strategy_set_store"])
     expected = [
         (family, str(item["strategy_id"]), int(item["version"]), str(item["source_digest"]))
         for family, field in families
-        for item in source[field]
+        for item in groups[family][field]
     ]
     statuses, missing, mismatches = [], [], []
     for family, source_id, version, digest in expected:
@@ -236,6 +240,7 @@ def run_v1_migration_batch(
     )
     all_historical_links_resolved = (
         history_link_reconciliation["all_explicit_references_linked"]
+        and not history_link_reconciliation["archived_only_reference_count"]
         and history_link_reconciliation["all_historical_relationships_resolved"]
         and int(target_history.get("unresolved_history_link_count", 0)) == 0
         and target_history_integrity["orphan_link_count"] == 0
@@ -248,11 +253,11 @@ def run_v1_migration_batch(
     imported = sum(item["status"] == "imported_blocked" for item in manifest_statuses)
     archived_only = sum(item["status"] == "archived_only_blocked" for item in manifest_statuses)
     # Unsupported V1 kinds are deliberately preserved as immutable archive-only
-    # records. They are accounted for, but are not falsely counted as native assets.
-    accounted_statuses = imported + aliases + excluded + archived_only
+    # records. Inventory coverage alone cannot pass native migration acceptance.
+    accounted_statuses = imported + aliases + excluded
     unaccounted_statuses = [
         item for item in manifest_statuses
-        if item["status"] not in {"imported_blocked", "deduplicated_alias", "archived_only_blocked"}
+        if item["status"] not in {"imported_blocked", "deduplicated_alias"}
         and not item["status"].startswith("excluded_")
     ]
     all_accounted = (

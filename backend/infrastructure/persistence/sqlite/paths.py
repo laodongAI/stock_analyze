@@ -20,4 +20,9 @@ def strategy_v2_database_path(database_path: SQLitePath | None = None) -> str:
     return os.fspath(selected)
 
 
-__all__ = ["strategy_v2_database_path"]
+def strategy_market_database_path() -> str:
+    """Allow explicit cutover for replay without redirecting broker evidence."""
+    return os.getenv("V2_MARKET_DB_PATH") or os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+
+
+__all__ = ["strategy_v2_database_path", "strategy_market_database_path"]

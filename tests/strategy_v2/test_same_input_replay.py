@@ -479,10 +479,12 @@ def test_read_only_evidence_connection_factory_never_opens_a_writable_store(tmp_
 
 
 
-def test_same_input_replay_allows_explicit_empty_node_manifest_for_feature_only_ast():
+def test_same_input_replay_allows_explicit_empty_node_manifest_for_feature_only_ast(monkeypatch):
+    # Inspect the frozen case passed to the comparator, independently of trade evidence.
+    monkeypatch.setattr(module, "run_full_replay_parity", lambda case: case)
     inputs = _inputs()
     inputs["node_contracts"] = {}
-    service = SameInputReplayService(_runner_result, _runner_result)
+    service = module.SameInputReplayService(v1_runner=_runner_result, v2_runner=_runner_result)
     result = service.run(inputs)
     assert result["input_fingerprint"]["fingerprint_schema_version"] == 2
     assert result["input_fingerprint"]["node_contract_manifest_hash"] == module.sha256({})

@@ -1,0 +1,159 @@
+"""Build a new, independently verifiable V2 market snapshot. No ledger writes."""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+
+TABLES = """
+universe universe_snapshot daily_bar minute_bar market_tick bond_profile bond_terms
+bond_profile_history bond_profile_event_history bond_announcements bond_announcement_sync_state
+snapshot sync_state fetch_log behavior_profile_snapshot behavior_discovery_candidate
+strength_scan_run strength_scan_item strength_scan_feedback backtest_universe_pool
+backtest_universe_pool_snapshot
+""".split()
+
+
+def quote(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def build(source: Path, target: Path, *, archive=False):
+    source = source.resolve(strict=True)
+    target = target.resolve()
+    if target.exists():
+        raise FileExistsError(target)
+    partial = target.with_suffix(target.suffix + ".partial")
+    partial.touch(exist_ok=False)
+    try:
+        with closing(sqlite3.connect(partial.as_uri(), uri=True)) as db:
+            db.execute("PRAGMA cache_size=-131072")
+            db.execute("ATTACH DATABASE ? AS src", (source.as_uri() + "?mode=ro",))
+            db.execute("BEGIN")
+            inventory = "legacy_archive_v2" if archive else "market_snapshot_v2"
+            tables = TABLES
+            if archive:
+                tables = [row[0] for row in db.execute(
+                    "SELECT name FROM src.sqlite_master WHERE type='table' ORDER BY name"
+                ) if not row[0].startswith("sqlite_") and row[0] not in TABLES]
+            db.execute(f"""CREATE TABLE {inventory}(
+                source_table TEXT PRIMARY KEY, row_count INTEGER NOT NULL,
+                captured_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            counts = {}
+            for name in tables:
+                table = quote(name)
+                ddl = db.execute("SELECT sql FROM src.sqlite_master WHERE type='table' AND name=?",
+                                 (name,)).fetchone()
+                if not ddl:
+                    raise ValueError(f"missing source table: {name}")
+                db.execute(ddl[0])
+                columns = [quote(r[1]) for r in db.execute(f"PRAGMA src.table_info({table})")]
+                fields = ",".join(columns)
+                db.execute(f"INSERT INTO main.{table}(rowid,{fields}) SELECT rowid,{fields} FROM src.{table}")
+                changed = " OR ".join(f"a.{col} IS NOT b.{col} OR typeof(a.{col})<>typeof(b.{col})"
+                                      for col in columns)
+                rows = db.execute(f"SELECT count(*) FROM src.{table}").fetchone()[0]
+                copied = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
+                if rows != copied or db.execute(
+                    f"SELECT 1 FROM src.{table} a LEFT JOIN main.{table} b ON a.rowid=b.rowid "
+                    f"WHERE b.rowid IS NULL OR {changed} LIMIT 1"
+                ).fetchone():
+                    raise ValueError(f"content mismatch: {name}")
+                for (index,) in db.execute(
+                    "SELECT sql FROM src.sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+                    (name,),
+                ).fetchall():
+                    db.execute(index)
+                counts[name] = copied
+                db.execute(f"INSERT INTO {inventory}(source_table,row_count) VALUES(?,?)",
+                           (name, copied))
+            db.commit()
+            db.execute("DETACH DATABASE src")
+            if db.execute("PRAGMA foreign_key_check").fetchone() or db.execute(
+                "PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("snapshot integrity check failed")
+        # Publish only the verified file and never replace another writer's snapshot.
+        target.hardlink_to(partial)
+        return counts
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def refresh(source: Path, target: Path, *, allow_delete=False):
+    """Reconcile an existing replica against one pinned read snapshot.
+
+    Scan all rows so late corrections are visible. Only write changed rows.
+    Run outside the quote polling loop, never on a trading request.
+    """
+    source, target = source.resolve(strict=True), target.resolve(strict=True)
+    if source.samefile(target):
+        raise ValueError("distinct market files required")
+    changes = {}
+    with closing(sqlite3.connect(target.as_uri() + "?mode=rw", uri=True, timeout=15)) as db:
+        db.execute("ATTACH DATABASE ? AS src", (source.as_uri() + "?mode=ro",))
+        db.execute("BEGIN IMMEDIATE")
+        inventory = dict(db.execute("SELECT source_table,row_count FROM market_snapshot_v2"))
+        if set(inventory) != set(TABLES):
+            raise ValueError("market inventory mismatch")
+        db.execute("CREATE TEMP TABLE delta(id INTEGER PRIMARY KEY, action TEXT)")
+        for name in TABLES:
+            table = quote(name)
+            schema = [db.execute(
+                f"SELECT sql FROM {alias}.sqlite_master WHERE type='table' AND name=?", (name,)
+            ).fetchone() for alias in ("main", "src")]
+            if not schema[0] or schema[0] != schema[1]:
+                raise ValueError(f"schema mismatch: {name}")
+            columns = [quote(row[1]) for row in db.execute(f"PRAGMA main.table_info({table})")]
+            fields = ",".join(columns)
+            changed = " OR ".join(
+                f"a.{col} IS NOT b.{col} OR typeof(a.{col})<>typeof(b.{col})" for col in columns
+            )
+            db.execute("DELETE FROM delta")
+            db.execute(f"""
+                INSERT INTO delta SELECT a.rowid,
+                CASE WHEN b.rowid IS NULL THEN 'inserted' ELSE 'updated' END
+                FROM src.{table} a LEFT JOIN main.{table} b ON b.rowid=a.rowid
+                WHERE b.rowid IS NULL OR {changed}""")
+            db.execute(f"""INSERT INTO delta SELECT b.rowid,'deleted' FROM main.{table} b
+                LEFT JOIN src.{table} a ON a.rowid=b.rowid WHERE a.rowid IS NULL""")
+            stats = dict(db.execute("SELECT action,count(*) FROM delta GROUP BY action"))
+            if stats.get("deleted") and not allow_delete:
+                raise ValueError(f"source deletion requires review: {name}")
+            count = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
+            if count != inventory[name]:
+                raise ValueError(f"target row count drift: {name}")
+            if not stats:
+                continue
+            db.execute(f"DELETE FROM main.{table} WHERE rowid IN (SELECT id FROM delta)")
+            db.execute(f"""INSERT INTO main.{table}(rowid,{fields}) SELECT rowid,{fields}
+                FROM src.{table} WHERE rowid IN (SELECT id FROM delta)""")
+            count = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
+            if count != db.execute(f"SELECT count(*) FROM src.{table}").fetchone()[0] or db.execute(
+                f"SELECT 1 FROM delta d JOIN src.{table} a ON a.rowid=d.id "
+                f"LEFT JOIN main.{table} b ON b.rowid=d.id WHERE b.rowid IS NULL OR {changed} LIMIT 1"
+            ).fetchone():
+                raise ValueError(f"content mismatch: {name}")
+            db.execute("UPDATE market_snapshot_v2 SET row_count=?,captured_at=CURRENT_TIMESTAMP "
+                       "WHERE source_table=?", (count, name))
+            changes[name] = {k: stats.get(k, 0) for k in ("inserted", "updated", "deleted")}
+        if db.execute("PRAGMA main.foreign_key_check").fetchone():
+            raise ValueError("market foreign key mismatch")
+        db.commit()
+    return changes
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("target", type=Path)
+    parser.add_argument("--archive", action="store_true",
+                        help="Preserve all non-market tables separately as historical evidence")
+    parser.add_argument("--refresh", action="store_true", help="Update an existing market replica")
+    parser.add_argument("--allow-delete", action="store_true", help="Mirror reviewed source deletions")
+    args = parser.parse_args()
+    if (args.archive and args.refresh) or (args.allow_delete and not args.refresh):
+        parser.error("refresh is market-only and allow-delete requires refresh")
+    if args.refresh:
+        print(json.dumps(refresh(args.source, args.target, allow_delete=args.allow_delete), sort_keys=True))
+        raise SystemExit(0)
+    print(json.dumps(build(args.source, args.target, archive=args.archive), sort_keys=True))

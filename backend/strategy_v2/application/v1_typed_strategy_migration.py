@@ -1,12 +1,12 @@
 """Import V1 typed strategy versions into native V2 assets without enabling execution.
 
 Only the four native strategy kinds have a direct asset mapping. Legacy trading
-strategies and combinations remain archived and explicitly blocked for dedicated
-semantic/suite migration; they are never split or reclassified by guesswork.
+strategies stay archived. Explicit four-role combinations become draft suites.
 """
 from __future__ import annotations
 
 from collections import defaultdict
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from typing import Any
 
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
@@ -40,6 +40,54 @@ def _find_asset(repository: SQLiteStrategyRepository, migration_asset_key: str):
         offset += 500
 
 
+def _combination_bindings(item, manifest):
+    definition = item["snapshot"]["snapshot"]["definition"]
+    refs = definition.get("refs")
+    roles = {"selection", "buy", "sell", "risk"}
+    if not isinstance(refs, dict) or set(refs) != roles:
+        return None
+    bindings = {}
+    for role in sorted(roles):
+        ref = refs[role]
+        if not isinstance(ref, dict):
+            return None
+        sid, version = ref.get("strategy_id"), ref.get("version")
+        if (not isinstance(sid, str) or not sid or type(version) is not int or version < 1
+                or definition.get(role + "_strategy_id", sid) != sid
+                or definition.get(role + "_version", version) != version):
+            return None
+        entry = manifest.get(FAMILY, sid, version)
+        if not entry or entry["status"] != "imported_blocked" or entry["detail"].get("source_kind") != role:
+            return None
+        bindings[role] = entry["targets"]
+    return bindings
+
+
+def _import_combination(item, bindings, suites, manifest):
+    sid, version = item["strategy_id"], int(item["version"])
+    digest = item["source_digest"]
+    prior = manifest.get(FAMILY, sid, version)
+    if prior and prior["source_digest"] != digest:
+        raise ValueError("combination source digest mismatch")
+    name = f"V1 combination / {sid} / v{version} / {digest[:12]}"
+    existing = suites.find_suite_by_name(name)
+    if prior and prior["status"] == "imported_blocked":
+        saved = suites.get_version(prior["targets"]["suite_id"], prior["targets"]["suite_version"])
+    elif existing:
+        saved = suites.get_version(existing["suite_id"], 1)
+    else:
+        saved = suites.create_suite(name, bindings)
+    if saved["bindings"] != bindings:
+        raise ValueError("combination binding conflict")
+    targets = {"suite_id": saved["suite_id"], "suite_version": saved["version"], "assets": bindings}
+    manifest.put(FAMILY, sid, version, digest, targets, "imported_blocked", {
+        "source_kind": "combination", "execution_enabled": False, "parity": "not_proven",
+        "equivalence_status": "different", "legacy_snapshot": item["snapshot"],
+    })
+    return {"strategy_id": sid, "source_version": version, "kind": "combination",
+            "status": "imported_blocked", "targets": targets, "execution_enabled": False}
+
+
 def import_v1_typed_strategy_versions_native(
     database_path: str | None = None,
 ) -> dict[str, Any]:
@@ -58,7 +106,9 @@ def import_v1_typed_strategy_versions_native(
         raise RuntimeError("reserved V1 migration feature is unavailable")
 
     results = []
-    for strategy_id, versions in sorted(grouped.items()):
+    # Resolve combinations only after the individual assets have committed.
+    ordered = sorted(grouped.items(), key=lambda pair: (pair[1][0]["kind"] == "combination", pair[0]))
+    for strategy_id, versions in ordered:
         versions.sort(key=lambda item: int(item["version"]))
         kinds = {str(item.get("kind") or "unknown") for item in versions}
         kind = next(iter(kinds)) if len(kinds) == 1 else "mixed"
@@ -92,6 +142,13 @@ def import_v1_typed_strategy_versions_native(
                 })
             continue
 
+        if kind == "combination":
+            bindings = [_combination_bindings(item, manifest) for item in versions]
+            if all(bindings):
+                suites = SQLiteSuiteRepository(repository.database_path)
+                for item, refs in zip(versions, bindings):
+                    results.append(_import_combination(item, refs, suites, manifest))
+                continue
         if kind not in NATIVE_KINDS:
             for item in versions:
                 version = int(item["version"])

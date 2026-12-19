@@ -22,9 +22,9 @@ def _inputs():
         "market_snapshot": {"as_of": start.isoformat(), "close": 100},
         "strategy_parameters": {"strategy_id": "strategy-a", "version": 2},
         "bars": [
-            {"timestamp": start.isoformat()},
-            {"timestamp": (start + timedelta(minutes=5)).isoformat()},
-            {"timestamp": (start + timedelta(minutes=10)).isoformat()},
+            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat(),
+             "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1000}
+            for i in range(3)
         ],
         "execution_parameters": {
             "fee_rate": 0.0005, "slippage_bps": 5, "participation_rate": 0.05,
@@ -43,6 +43,11 @@ def _inputs():
             for index in range(3)
         ],
         "replay_scope": scope,
+        "feature_specs": {"close": {"unit": "price", "semantic_version": "1"}},
+        "node_contracts": {"close@1": {"contract_hash": "a" * 64}},
+        "provider_capabilities": {"provider_id": "fixture", "history_timeframes": ["5m"]},
+        "cross_asset_alignment": {"policy": "exact_completed_bar_no_forward_fill"},
+        "runtime_versions": {"strategy_engine": "test-v2"},
     }
 
 
@@ -51,7 +56,8 @@ def _fingerprint(inputs):
         key: inputs[key] for key in (
             "market_snapshot", "strategy_parameters", "bars", "execution_parameters",
             "trade_inputs", "event_inputs", "review_settings", "binding",
-            "bar_components", "replay_scope",
+            "bar_components", "replay_scope", "feature_specs", "node_contracts",
+            "provider_capabilities", "cross_asset_alignment", "runtime_versions",
         )
     })
 
@@ -98,6 +104,7 @@ def test_legacy_v1_adapter_captures_real_replay_sink_order_and_partial_fill_stre
             sink("fill", {
                 "strategy_id": "strategy-a", "version": 2, "side": "BUY",
                 "detail": {"order_id": "o1"}, "bar_end": bar_end,
+                "signal_at": "2026-12-15 10:00:00", "code": "123001",
                 "price": 100 + index, "quantity": qty, "fee": 2.5,
                 "fill_id": f"f{index + 1}",
             })
@@ -165,7 +172,7 @@ def test_v2_adapter_uses_real_backtest_runner_report_and_immutable_events():
             return SimpleNamespace(
                 report={
                     "orders": [{
-                        "order_id": "v2-order", "quantity": 100, "remaining_quantity": 0,
+                        "order_id": "v2-order", "symbol": "123001", "quantity": 100, "remaining_quantity": 0,
                         "side": "BUY", "signal_timestamp": signal_at, "status": "filled",
                     }],
                     "execution_events": [
@@ -317,7 +324,12 @@ def test_frozen_market_snapshot_v1_builder_preserves_warmup_but_bounds_future_da
 
     window = stamps[-2:]
     payload = _inputs()
-    payload["bars"] = [{"timestamp": item.astimezone(timezone.utc).isoformat()} for item in window]
+    payload["bars"] = [
+        {"timestamp": item.astimezone(timezone.utc).isoformat(),
+         **{k: v for k, v in row.items() if k != "datetime"}}
+        for item, row in zip(window, rows(stamps)[-2:])
+    ]
+    payload["bar_components"] = payload["bar_components"][:2]
     payload["market_snapshot"] = {
         "code": "123001", "bar_minutes": 5, "stock_code": "600000",
         "index_code": "399006", "candidate_universe_by_timestamp": _candidate_map(payload["bars"]),
@@ -387,6 +399,9 @@ def test_v1_sqlite_context_builder_attests_each_bar_against_frozen_ohlcv():
             {"datetime": end.isoformat(), "open": 100.5, "high": 102, "low": 100, "close": 101, "volume": 1200},
         ],
     }
+    for bar, row in zip(payload["bars"], payload["market_snapshot"]["bond_bars"]):
+        bar.update({k: row[k] for k in ("open", "high", "low", "close", "volume")})
+    payload["bar_components"] = payload["bar_components"][:len(payload["bars"])]
     payload["replay_scope"].update({"code": "123001", "timeframe": "5m"})
     from backend.strategy_v2.application.decision_runtime import DecisionContext
     contexts = []

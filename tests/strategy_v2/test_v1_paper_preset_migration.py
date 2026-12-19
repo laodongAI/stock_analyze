@@ -57,11 +57,11 @@ def test_materialized_preset_is_alias_and_unmaterialized_preset_gets_native_asse
     assert set(independent["targets"]["assets"]) == {"selection", "buy", "sell", "risk"}
     suite = suites.get_version(independent["targets"]["suite_id"], independent["targets"]["suite_version"])
     assert set(suite["bindings"]) == {"selection", "buy", "sell", "risk"}
-    assert len(repo.list_assets(limit=100)) == 8
-    assert len(suites.list_suites(limit=100)) == 2
+    assert len(repo.list_assets(limit=100)) == 4 * len(PRESETS)
+    assert len(suites.list_suites(limit=100)) == len(PRESETS)
 
     repeated = import_paper_strategy_presets_native(repo, suites, manifest=manifest)
     assert repeated["deduplicated_count"] == 1
     assert repeated["imported_count"] == len(PRESETS) - 1
-    assert len(repo.list_assets(limit=100)) == 8
-    assert len(suites.list_suites(limit=100)) == 2
+    assert len(repo.list_assets(limit=100)) == 4 * len(PRESETS)
+    assert len(suites.list_suites(limit=100)) == len(PRESETS)

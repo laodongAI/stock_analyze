@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`  
+> **最近核对基线：** `cdb86c4989f418c9ac276419e7a377b6d8a76bef`<br>
 > **最近更新：** 2026-12-19  
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -24,9 +24,9 @@
 ## 2. 全局开发约束
 
 1. 所有开发直接在 `main` 进行，不创建功能分支。
-2. 两套数据库继续独立；不得合并数据库或混淆不同模拟账本/实盘账本的会计语义。
+2. 策略库、行情库、历史档案及当前在线旧库独立；不得合并数据库或混淆不同模拟账本/实盘账本的会计语义。
 3. 所有策略相关数据以数据库为准。任何策略数据变更必须通过可审计、可重复执行的数据文件导入流程，并提供导入脚本；禁止只手工改数据库或只改代码默认值。
-4. P0 审计门禁完成前，不创建风控新表、不改账本结构、不启动大规模迁移写入。
+4. 按 2026-12-19 用户指示优先执行 V1→V2 数据迁移及验证。其余 P0 门禁保留，不创建风控新表、不改交易账本结构。
 5. 统一风控可以统一评估契约，但不能擅自统一/重写 Fusion Paper、Manual Paper、V1/V2 Paper 和实盘的账本会计语义。
 6. 每项实现均需有定向测试；涉及并发、幂等、重启恢复和数据库的功能必须有相应回归证据。
 7. 不能从远端 GitHub 检查推断本地 Windows、SQLite 或运行环境已通过验收。
@@ -37,11 +37,11 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮核对基线为 `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`；已核对执行服务、Worker、账本仓储与 V2 Paper Router；目录/模块依赖图仍未完成 | 刷新基线并补模块依赖图 |
-| P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 已确认存在 manifest exporter、审计器和部分迁移实现；不代表全量迁移完成 | 补全来源清单及历史引用映射 |
-| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 已列出核心路由：`trade.py`（实盘下单/人工核实/止损提醒）、`manual_paper.py`（手动模拟下单/撤单/撮合/止损事件确认）、`strategy_sets.py`（V1 Run 信号/排队/撮合/撤单、Strategy Set 引擎启停）、`strategy_v2.py`（V2 Paper 账户/外部委托映射/成交同步/对账）。进一步发现 V2 `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`，但当前 router 只暴露账户和外部成交证据接口；`ExternalBrokerEvidenceIngestionService` 仅存候选成交证据，未写 V2 内部 Fill；其仓储写操作的实际调用方仍待确认。实盘 TradeManager 未见统一 2% 单笔风险预算；各引擎风险门禁不等价。下一步核对所有路由依赖注入、仓储写入和可绕过路径 |
+| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮核对基线为 `cdb86c4989f418c9ac276419e7a377b6d8a76bef`；已核对执行服务、Worker、账本仓储与 V2 Paper Router；目录/模块依赖图仍未完成 | 补模块依赖图 |
+| P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 61 条来源全部对账，详见第 15 节 | 核对旧库动态增量和行为等价性 |
+| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 见[调用矩阵](p0-evidence/README.md)，已确认 V2 回测写入与 Fusion 信号缺失。继续核对动态调用、SELL 故障及重启恢复 |
 | P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、scope、heartbeat/lease、checkpoint、幂等键、异常分级、退避、停止超时、启动回滚、持久化副作用、恢复对账；形成完整故障矩阵 | 已核对 Market Sync 固定周期失败重试；Data Scope 指数退避并维护内存状态；EM 持仓同步失败后锚定页签重试一次；公告/CB Events 固定间隔重试；Terms/Selfopt/T+0/Alert/Trade monitor 各自循环；Fusion Paper 与 Strategy Set Live 捕获异常后继续循环；Strategy Set Evolution 每日自动复盘/候选/版本/晋升。`worker_supervisor.py` 管理线程启停，但无持久化执行安全状态机。启动回滚 tuple 和停止流程未对每个 stop hook 做异常隔离，单个 stop hook 抛异常可能中断后续清理。`tests/test_background_lifecycle.py` 仅覆盖部分线程幂等启停/重启，未见全量启动失败/线程异常/账本恢复故障矩阵 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
-| P0-05 | 两套数据库与账本审计 | 待本地验收 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | V1 固定默认 `data_cache/store.db`；V2 `STRATEGY_V2_DB_PATH` 默认 `data_cache/strategy_v2.db`；V2 Composition Root 的 V1 market path 另受 `V1_MARKET_DB_PATH` 影响。已新增 `docs/LOCAL_DB_AUDIT_RUNBOOK.md`，但尚未读取用户本地 SQLite 文件 | 按 `docs/LOCAL_DB_AUDIT_RUNBOOK.md` 在 Windows 执行只读审计并回传三个 JSON 报告，再做账本级对账 |
+| P0-05 | 两套数据库与账本审计 | 部分完成 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | 第 14 至 16 节。双库备份、行情增量、RS 已平仓账实核验通过 | 继续核对其他账本、写入方、锁及重启恢复 |
 | P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/AccountRef/OrderIntent/RiskAssessment/Evidence/ExecutionGuard/RuleVersion/Fill identity 契约；明确决策枚举、时区、事务、幂等和错误码 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
 
 ### P1 — 数据源、特征和历史回放底座
@@ -59,10 +59,10 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P2-01 | V1 全量策略与历史版本清单 | 部分完成 | 所有来源、每个历史版本均有唯一 ID、摘要、引用关系和迁移分类；无未知遗漏 | 已有导出 Manifest 与只读审计框架；完整本地数据核对未完成 | 执行全量 inventory 并对账 |
-| P2-02 | V1→V2 原生库文件导入工作流 | 部分完成 | 数据文件驱动；dry-run、幂等、冲突检测、哈希校验、前后快照、导入回执齐全 | `scripts/import_strategy_data.py` 存在；旧 V1 typed migration helper 不能代表完整 V2 导入 | 补 Manifest 消费、全量导入与重复执行测试 |
-| P2-03 | 组合/快照/回测/Paper 历史引用迁移 | 未开始 | 旧 ID 与新 ID 可双向追溯；引用数量和内容核对一致 | 六个内置组合草稿迁移测试不覆盖全部历史引用 | 建立映射和 reconciliation 报告 |
-| P2-04 | V1/V2 同输入行为对照 | 未开始 | 对条件、信号、订单、成交、费用、持仓、FIFO、MFE/MAE、复盘结果做 golden-vector 对照 | 当前部分迁移明确标记 parity not proven/different | 建立同输入回放夹具和差异报告 |
+| P2-01 | V1 全量策略与历史版本清单 | 部分完成 | 所有来源、每个历史版本均有唯一 ID、摘要、引用关系和迁移分类；无未知遗漏 | 6 类来源共 61 条，50 条禁用导入、11 条别名，0 条遗漏 | 持续核验历史版本及来源变动 |
+| P2-02 | V1→V2 原生库文件导入工作流 | 部分完成 | 数据文件驱动；dry-run、幂等、冲突检测、哈希校验、前后快照、导入回执齐全 | 61 条来源完成导入，重跑 1,263 条映射一致，详见第 15 节 | 验证并发写入下的切换与回滚 |
+| P2-03 | 组合/快照/回测/Paper 历史引用迁移 | 部分完成 | 旧 ID 与新 ID 可双向追溯；引用数量和内容核对一致 | 1,202 条历史记录，2,270 条链接记录、562 条关系边，孤立项为 0 | 逐笔验算交易、资产和费用，归档不替代原生账本 |
+| P2-04 | V1/V2 同输入行为对照 | 进行中 | 对条件、信号、订单、成交、费用、持仓、FIFO、MFE/MAE、复盘结果做 golden-vector 对照 | 已修复 V1 事件配对、V2 成交归单、冻结输入指纹。173 项定向回归通过，包含合成和隔离夹具 | 逐策略版本用真实冻结行情双跑，分别核验信号、订单、成交、FIFO 和复盘 |
 | P2-05 | 策略启用门禁 | 部分完成 | 仅 parity-proven 且数据/风险契约完整的策略可执行；其他策略明确 blocked/unsupported | 已有迁移审计状态和执行阻断方向；需端到端验证 | 将门禁接入全部执行入口 |
 
 ### P3 — 统一执行上下文、订单和成交生命周期
@@ -98,6 +98,11 @@
 | P5-04 | K 线性能和历史游标加载 | 部分完成 | 首屏有限窗口、尾部增量、历史游标分页；转债/正股/指数各周期均覆盖 | 用户反馈拖动/缩放/指标计算仍慢 | 建立性能基准并逐项优化 |
 | P5-05 | K 线回放与信号/成交标记 | 部分完成 | 所有相关工作台共享回放；信号与实际成交分离标记；支持拖动缩放与键盘操作 | 已有部分图表能力；完整回归未完成 | 核对各页面复用情况 |
 | P5-06 | API/页面已知问题修复 | 未开始 | sub_chart、bond_sr、behavior research、strategy run 等已知问题有复现和回归测试 | 历史上有 404/500 和性能问题报告；当前状态待复核 | 逐接口复现和建立测试 |
+| P5-07 | 策略迁移核对 | 未开始 | 资产管理可按旧 ID 查到新版本、原始定义、别名、阻断原因和差异报告；草稿不可一键执行 | 当前按元素、策略、套餐分层，迁移后 61 条来源与 96 个资产数量不一 | 先做来源反查与状态筛选 |
+| P5-08 | 回测阻断诊断 | 未开始 | 同一任务保留运行 ID、冻结版本、数据截止时间、阻断规则、缺失字段与修复入口；刷新后可继续查询 | StrategyV2WorkbenchView 对 blocked 仅提示数据或风控门禁，难以定位 | 按数据、策略等价性、风险三类展示 |
+| P5-09 | 股票与转债联动核验 | 未开始 | 选债和详情按同一时点展示正股、转债、转股价生效日、溢价率、强赎公告及各自更新时间；缺失、停牌、过期明确标记，禁止跨日静默补值 | 两类资产覆盖不同，行情快照不是实时流 | 覆盖改价日、公告后、停牌及缺失分钟线用例 |
+| P5-10 | 从信号到成交的可追溯交互 | 未开始 | PaperLiveView 按订单展开信号、风控决定、部分成交、剩余数量、费用和撤单；信号缺失单列异常且可追踪 | 已复现委托存在但信号丢失，撮合汇总不能说明单笔状态 | 关联 FP-MAP-02，测试部分成交后撤单和重启 |
+| P5-11 | 下单确认与异常核实 | 未开始 | TradeView 确认页固定展示模拟或实盘、账户、单位、报价时间、预计费用和成交后敞口；结果未知进入核实，禁重复提交 | 现有估算及客户端状态分布在不同区域 | 模拟断线、重复点击及部分成交，禁止真实下单测试 |
 
 ### P6 — 全量验收与交付
 
@@ -105,7 +110,7 @@
 |---|---|---|---|---|---|
 | P6-01 | 后端定向与全量测试 | 阻塞 | 新增测试、全量 pytest、并发/恢复测试通过；记录完整日志 | 最新 main `08dd9047...` 对应 CI run `50443412618` 的 backend/frontend jobs、Windows run `50443412612` 的 backend job、runner probe `50443412601` 的 Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`，属于 Runner 未分配，不能视为 pytest/build 失败或通过；本地测试未执行 | 先恢复可用 Runner，再执行定向与全量测试 |
 | P6-02 | 前端类型检查与构建 | 阻塞 | TypeScript 检查、构建、关键页面冒烟通过 | 本轮 GitHub Actions frontend job 同样 `runner_id=0`、无 steps，Runner 未分配；本地构建未执行 | 先恢复可用 Runner，再执行 typecheck/build |
-| P6-03 | 两套数据库本地验收 | 待本地验收 | 备份、schema、迁移、行数、账本平衡、引用完整性和恢复验证通过 | 需要用户本机数据库环境 | 获取本地验收证据 |
+| P6-03 | 两套数据库本地验收 | 部分完成 | 备份、schema、迁移、行数、账本平衡、引用完整性和恢复验证通过 | 第 16 节记录本机行情库更新、重跑、归档与已平仓 RS 账本校验 | 待完成在线切换、增量追平和故障恢复验证 |
 | P6-04 | Windows 运行回归 | 待本地验收 | FastAPI/Worker/Redis/前端在 Windows 环境启动；核心流程无异常 | 远端源码检查不能替代 | 按最终验收清单执行 |
 | P6-05 | 最终验收报告 | 未开始 | 记录任务状态、提交 SHA、测试日志、迁移回执、差异报告和遗留风险 | 依赖全部阶段结果 | 汇总交付 |
 
@@ -131,13 +136,12 @@
 
 ## 5. 当前优先执行队列
 
-按依赖顺序执行，不跳过门禁：
+按 2026-12-19 用户指示，V1 退役优先于原有开发队列。
 
-1. **P0-03 / RQ-03 / RQ-09**：补全 API 路由→服务→仓储映射，并核对 Fusion/Manual/V1/V2/Strategy Set/实盘所有写入、撤单和恢复入口；查清 V2 Paper repo 写操作是否有调用方。
-2. **P0-04 / RQ-01 / RQ-05 / RQ-06**：完成 Worker 故障矩阵和 Strategy Set Live 写库原子性审计，冻结 Execution Guard 边界。
-3. **P0-05 / RQ-08**：取得两套本地数据库 schema、路径和账本核验结果；远端源码检查不能代替。
-4. **P0-02 / RQ-04**：把全量策略来源、历史版本和历史引用核账完成。
-5. **P0-06**：冻结风险/执行/数据契约后，才进入 P1/P2/P4 的实现与导入写入。
+1. P2-01 至 P2-04 核验策略、行情、历史和同输入回放。先完成第 15 节的 M-01 至 M-03。
+2. 通过读写切换、重启和回滚演练后，按 M-04 清理 V1。禁止把静态行情快照直接当成在线行情。
+3. 继续 P0-03、P0-04、P0-05、P0-06，执行入口与 Worker 故障矩阵仍需闭合。
+4. 接续 P1、P3、P4、P5 和 P6。产品改进已并入 P5-07 至 P5-11。
 
 ## 6. 重点风险与备注
 
@@ -456,3 +460,48 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 - Fusion Paper 执行 Service/Gateway 的完整 public method → API/worker/CLI caller 映射尚未闭合；下一步需按新增实施规格逐符号核验，避免以审计摘要代替完整调用图。
 - Actions run `50451358270` 复查：Frontend job `155670011171`、Backend job `155670011315` 均 completed/failure；steps 接口均为空数组，jobs wrapper 未提供 runner_id/runner_name，logs_url=null。没有 pytest/typecheck/build 的执行证据，不能归因为代码失败或通过。
 - 本轮未修改交易逻辑、数据库 schema 或自动交易开关；未运行本地测试。P0-05 仍需 Windows 本地双库只读审计 JSON；P0-06 维持未开始。
+
+## 14. 2026-12-19 Windows 本地核查
+
+- main 快进到 cdb86c49。P0-03 见[入口、状态与故障证据](p0-evidence/README.md)。P0-04 仍需评审停止与恢复方案，P0-06 未冻结。
+- P0-05 / P6-03 两个路径环境变量均未设置。以 capture_database_snapshot(include_row_counts=True) 只读核对默认现库与 data_cache/audit_reports 下 store.schema.json、strategy_v2.schema.json，除文件路径外所有字段一致。audit_backups 下两份副本独立执行 PRAGMA integrity_check 均为 ok。结构和行数一致不证明逐行数据一致。
+- V1 共 88 表，strategy_definition 与 strategy_definition_version 各 25 行，fusion_strategy_version 10 行，rs_strategy_version 8 行，各来源可能重叠。V2 共 34 表，strategy_assets、strategy_versions、strategy_data_imports 均为 0，监控池快照 4 行。未执行导入，迁移未验收。
+- 新增故障用例前执行 python -m pytest -q tests -k "fusion_paper or paper_account or unified_engine or backtest_runner or background_lifecycle"。96 项中 9 项失败，涉及 V2 决策阻断 3、回放指纹参数 1、Fusion 入场决策 3、并发买卖成交 2。日志位于本机 .tmp-tmp/p0check.log。新增用例后单跑 test_fusion_paper_engine.py，29 通过、1 预期失败。未做全量回归。
+
+## 15. 2026-12-19 数据迁移与退役
+
+第 14 节描述迁移前状态。本次基线 cdb86c49，所有本地回执位于 data_cache/migration-20261219，不上传账户数据。最终使用 canonical-v1.json、canonical-receipt.json、coverage.json，早期 receipt.json 未对 5 条 Paper 预设去重，已被替代。正式 strategy_v2.db 由通过数据验收的 verified.db 发布，发布时文件 SHA-256 一致，原监控池 4 个快照、48 条成员及 48 条变更保留。原库备份及首轮导入结果保留用于回滚。
+
+| ID | 任务 | 状态 | 证据与下一步 |
+|---|---|---|---|
+| M-01 | 全量快照与策略导入 | 部分完成 | 88 表 5,256,115 行。market_v2.db 覆盖 21 表 5,251,297 行，history_v2.db 覆盖其余 67 表 4,818 行，独立归档，不作为实时交易账户。96 个资产、19 个草稿套餐、7 条研究定义。迁移接受数据，执行继续关闭。 |
+| M-02 | 行情读写切换 | 进行中 | 第 16 节。已实现批量差异同步，完成正式库更新及重复验证。仍需采集端增量水位、独立调度、延迟告警与读取切换演练。 |
+| M-03 | 交易与回放等价 | 进行中 | RS 的 244 笔成交均有委托归属，7 个账户现金对平。原生账本映射仍受身份与来源信息缺失阻塞。待验证真实策略行为及其他账本。 |
+| M-04 | 删除旧代码及旧库 | 阻塞 | V1 仍负责在线写入和券商证据查询。M-02 批量复制依赖旧库，M-03 原生映射未通过。切换后须核验无旧库访问、无旧模块依赖、可回滚且重启不重建旧库。 |
+
+### 复跑和恢复记录
+
+- 2026-12-19 使用正式库副本重新导出清单并重跑。replay-receipt.json 通过数据门禁。业务表双向 EXCEPT 无差异，1,263 条映射的身份、摘要、目标、状态一致。清单更新时间与本次创建计数按预期变化。published.json 保存发布时的文件摘要和监控池保留验证。定向迁移及配置测试 60 项通过，不代表全量功能通过。
+- 重建行情和档案时使用同一个冻结源。执行 python scripts/migrate_market_v2.py SOURCE NEW_MARKET 和 python scripts/migrate_market_v2.py SOURCE NEW_HISTORY --archive，目标必须为新路径。运行 python scripts/verify_v2_snapshot.py SOURCE NEW_MARKET NEW_HISTORY STRATEGY --as-of 2026-12-19T15:00:00+08:00 核验覆盖和抽样。运行时市场数据源和券商证据源必须分开配置。
+- 恢复前先停止写入、备份当前状态并核对发布后增量。策略库迁移前副本是 data_cache/strategy_v2.db.pre-v1-migration-20261219T073706Z.bak，已实际用于重建。仅在独立路径还原、核验完整性及监控池后切换。first-import.db 为去重前的中间结果，不能替代原始备份。在线旧库没有切换，不能删除。
+
+## 16. 2026-12-19 增量同步与历史交易核验
+
+本轮在 main 的 cdb86c49 基线上执行。以下回执均位于本机 data_cache/migration-20261219。第 15 节 published.json 中的行情摘要对应首次发布，更新后的摘要见 refresh-evidence.json。
+
+| 项目 | 结果 | 证据与限制 |
+|---|---|---|
+| M-02 批量差异同步 | 本机通过 | scripts/migrate_market_v2.py 的 --refresh 固定只读源快照，逐表比较行标识、值和类型，在单个事务中写入变化。默认拒绝删除，发现结构差异或写入失败则回滚。副本试跑约 24 秒，全表扫描不放入实时行情轮询。 |
+| 正式行情库 | 已更新 | 备份 market-before-refresh.db 与原发布摘要一致。更新公告 35,319 行和同步状态 20 行，无新增或删除。重复运行无变更，quick_check 通过。live-refresh.json、live-repeat.json、current-coverage.json 记录明细，20 组行情抽样一致。 |
+| 历史 RS 模拟账户 | 已平仓部分对平 | scripts/audit_rs_native_ledger_mapping.py 以只读方式核验。rs-native.json 显示 240 笔委托、244 笔成交、78 笔交易、78 条已关闭持仓及 7 个账户。按 V1 精度核算费用与损益，持仓、成交量和现金对平。 |
+| V2 原生交易映射 | 阻塞 | 缺少部分 account_id、run_id、snapshot_id 等身份信息。脚本返回 2 表示未达到映射门禁。不能据旧单生成假运行或假快照，未写入原生订单与成交。 |
+| P2-04 回放适配 | 部分完成 | 主流程与适配器共用 15 项指纹输入。V1 保留事件类型，V2 按成交载荷中的订单 ID 归单。测试夹具补足 OHLCV 与版本信息，分离 V1/V2 选债样本。尚无全量真实策略同输入等价结论，执行保持关闭。 |
+| 定向回归 | 173 项通过 | combined.log 覆盖迁移、行情快照、RS 映射、回放、策略对比、交易重建和组合根测试。未执行全仓测试及前端构建。 |
+
+复验命令在仓库根目录运行。首条命令会写入目标库，操作前核验备份。最后一条命令只生成审计报告。
+
+~~~powershell
+python scripts/migrate_market_v2.py data_cache/store.db data_cache/market_v2.db --refresh
+python scripts/verify_v2_snapshot.py data_cache/store.db data_cache/market_v2.db data_cache/history_v2.db data_cache/strategy_v2.db --as-of 2026-12-19T15:00:00+08:00
+python scripts/audit_rs_native_ledger_mapping.py --v1-db data_cache/store.db --v2-db data_cache/strategy_v2.db --output data_cache/migration-20261219/rs-native.json
+~~~

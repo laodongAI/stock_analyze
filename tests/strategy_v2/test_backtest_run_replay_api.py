@@ -128,8 +128,7 @@ def test_v2_run_replay_uses_only_persisted_bars_and_fifo_markers(monkeypatch):
 def test_v2_run_replay_fails_closed_when_market_manifest_is_incomplete(monkeypatch):
     evidence, report = _fixture()
     report["market_bar_manifest"]["complete"] = False
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
-    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+    _bind_replay(monkeypatch, evidence, report)
 
     with pytest.raises(HTTPException) as error:
         router.get_strategy_backtest_run_replay_kline(
@@ -170,8 +169,7 @@ def test_v2_run_replay_normalizes_offsets_before_chronological_sort(monkeypatch)
     evidence[1]["payload"]["bar_timestamp"] = "2026-04-01T10:00:00+00:00"
     evidence[1]["payload"]["as_of"] = "2026-04-01T10:00:00+00:00"
     evidence[1]["payload"]["market_bar"]["timestamp"] = "2026-04-01T10:00:00+00:00"
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
-    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+    _bind_replay(monkeypatch, evidence, report)
 
     result = router.get_strategy_backtest_run_replay_kline(
         "run-1", "123001",
@@ -190,8 +188,7 @@ def test_v2_run_replay_normalizes_offsets_before_chronological_sort(monkeypatch)
 def test_v2_run_replay_rejects_impossible_ohlc_relationship(monkeypatch):
     evidence, report = _fixture()
     evidence[1]["payload"]["market_bar"]["ohlcv"]["high"] = 90
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
-    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+    _bind_replay(monkeypatch, evidence, report)
 
     with pytest.raises(HTTPException) as error:
         router.get_strategy_backtest_run_replay_kline(
@@ -209,8 +206,7 @@ def test_v2_run_replay_rejects_duplicate_instants_with_different_offsets(monkeyp
     evidence[1]["payload"]["bar_timestamp"] = duplicate
     evidence[1]["payload"]["as_of"] = duplicate
     evidence[1]["payload"]["market_bar"]["timestamp"] = duplicate
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
-    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+    _bind_replay(monkeypatch, evidence, report)
 
     with pytest.raises(HTTPException) as error:
         router.get_strategy_backtest_run_replay_kline(

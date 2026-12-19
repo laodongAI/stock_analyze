@@ -1,0 +1,914 @@
+rg --sort path -n --glob '*.py' 'FusionPaperExecutionService|LegacyFusionPaperExecutionGateway|RealtimePaperAdapter|SQLitePaperAccountRepository|UnifiedExecutionEngine|apply_fill|apply_paper_exit_fill|apply_paper_fill|approve_live_variant|approve_variant|cancel_order|cancel_paper_order|close_paper_position|close_position|create_account|enqueue_exit_order|enqueue_order|enqueue_paper_exit_order|enqueue_paper_order|evaluate_candidate|evaluate_live_candidate|expire_order|expire_pending_paper_orders|initialize|mark_order_bar_processed|match_pending_paper_orders_once|monitor_paper_exits_once|open_paper_position|open_position|paper_account_repository|reconcile_account|reconcile_fifo_lots|record_equity_snapshot|record_event|record_fill|record_paper_event|record_paper_no_fill|scan_approved_signals_once|select_approved_variant|select_variant|submit_order' .
+.\backend\api\v1\routers\backtest.py:771:        return get_fusion_paper_execution_service().evaluate_candidate(body)
+.\backend\api\v1\routers\backtest.py:786:        return get_fusion_paper_execution_service().approve_variant(body)
+.\backend\api\v1\routers\backtest.py:794:        return get_fusion_paper_execution_service().record_event(body)
+.\backend\api\v1\routers\backtest.py:857:        return get_fusion_paper_execution_service().select_variant(strategy_id, version, regime)
+.\backend\api\v1\routers\backtest.py:866:        return get_fusion_paper_execution_service().open_position(body)
+.\backend\api\v1\routers\backtest.py:877:        return get_fusion_paper_execution_service().enqueue_exit_order(body)
+.\backend\api\v1\routers\backtest.py:888:        return get_fusion_paper_execution_service().close_position(body)
+.\backend\api\v1\routers\backtest.py:978:        return get_fusion_paper_execution_service().cancel_order(
+.\backend\api\v1\routers\backtest.py:1000:        return get_fusion_paper_execution_service().enqueue_order(body)
+.\backend\api\v1\routers\backtest.py:1011:        return get_fusion_paper_execution_service().apply_fill(body)
+.\backend\api\v1\routers\client.py:102:def cancel_orders():
+.\backend\api\v1\routers\em.py:136:def cancel_orders():
+.\backend\api\v1\routers\manual_paper.py:63:    try: return ledger_repository.cancel_order(order_id)
+.\backend\api\v1\routers\strategy_sets.py:370:        return {"ok": True, **strategy_run_execution.cancel_order(
+.\backend\api\v1\routers\strategy_v2.py:11:    backtest_job_repository, backtest_run_repository, paper_account_repository,
+.\backend\api\v1\routers\strategy_v2.py:755:    return paper_account_repository()
+.\backend\api\v1\routers\strategy_v2.py:851:        account = _paper_accounts().create_account(
+.\backend\api\v1\routers\strategy_v2.py:869:        return {"ok": True, "reconciliation": _paper_accounts().reconcile_account(account_id)}
+.\backend\app\dependencies.py:819:def initialize_v1_strategy_set_presets() -> dict[str, Any]:
+.\backend\app\dependencies.py:821:    from application.services.strategy_set_preset_initializer import (
+.\backend\app\dependencies.py:822:        initialize_builtin_strategy_set_presets,
+.\backend\app\dependencies.py:827:    return initialize_builtin_strategy_set_presets(v1_strategy_set_store, PRESETS)
+.\backend\app\dependencies.py:895:    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
+.\backend\app\dependencies.py:1064:    from application.services.fusion_paper_execution import FusionPaperExecutionService
+.\backend\app\dependencies.py:1065:    from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
+.\backend\app\dependencies.py:1067:    return FusionPaperExecutionService(
+.\backend\app\dependencies.py:1068:        LegacyFusionPaperExecutionGateway(get_fusion_paper_ledger_repository())
+.\backend\app\dependencies.py:1136:    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
+.\backend\app\strategy_v2_composition.py:45:def paper_account_repository() -> Any:
+.\backend\app\strategy_v2_composition.py:46:    from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\backend\app\strategy_v2_composition.py:47:    return SQLitePaperAccountRepository(strategy_database_path())
+.\backend\app\strategy_v2_composition.py:104:        paper_account_repository=paper_account_repository(),
+.\backend\app\strategy_v2_composition.py:141:        paper_account_repository=paper_account_repository(),
+.\backend\app\strategy_v2_composition.py:157:        paper_account_repository=paper_account_repository(),
+.\backend\app\strategy_v2_composition.py:183:        paper_account_repository=paper_account_repository(),
+.\backend\app\strategy_v2_composition.py:249:        paper_accounts=paper_account_repository(),
+.\backend\app\strategy_v2_composition.py:258:    "backtest_run_repository", "paper_account_repository", "review_report_repository",
+.\backend\application\services\fusion_paper_execution.py:7:class FusionPaperExecutionService:
+.\backend\application\services\fusion_paper_execution.py:10:    def __init__(self, gateway: Any, *, evaluate_candidate_policy: Any = None) -> None:
+.\backend\application\services\fusion_paper_execution.py:12:        if evaluate_candidate_policy is None:
+.\backend\application\services\fusion_paper_execution.py:13:            from domains.trading.paper_risk import evaluate_live_candidate
+.\backend\application\services\fusion_paper_execution.py:14:            evaluate_candidate_policy = evaluate_live_candidate
+.\backend\application\services\fusion_paper_execution.py:15:        self._evaluate_candidate_policy = evaluate_candidate_policy
+.\backend\application\services\fusion_paper_execution.py:17:    def evaluate_candidate(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:26:        approval = self._gateway.select_approved_variant(strategy_id, version, regime)
+.\backend\application\services\fusion_paper_execution.py:29:        result = self._evaluate_candidate_policy(snapshot, account, policy, approval)
+.\backend\application\services\fusion_paper_execution.py:46:        result["event"] = self._gateway.record_paper_event(event)
+.\backend\application\services\fusion_paper_execution.py:50:    def select_variant(self, strategy_id: str, version: int, regime: str) -> dict:
+.\backend\application\services\fusion_paper_execution.py:53:        selected = self._gateway.select_approved_variant(strategy_id, version, regime)
+.\backend\application\services\fusion_paper_execution.py:65:    def approve_variant(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:66:        return self._gateway.approve_live_variant(
+.\backend\application\services\fusion_paper_execution.py:77:    def record_event(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:78:        return self._gateway.record_paper_event(body)
+.\backend\application\services\fusion_paper_execution.py:80:    def open_position(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:81:        return self._gateway.open_paper_position(
+.\backend\application\services\fusion_paper_execution.py:89:    def enqueue_exit_order(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:90:        return self._gateway.enqueue_paper_exit_order(
+.\backend\application\services\fusion_paper_execution.py:97:    def close_position(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:98:        return self._gateway.close_paper_position(
+.\backend\application\services\fusion_paper_execution.py:104:    def enqueue_order(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:105:        return self._gateway.enqueue_paper_order(
+.\backend\application\services\fusion_paper_execution.py:112:    def apply_fill(self, body: Mapping[str, Any]) -> dict:
+.\backend\application\services\fusion_paper_execution.py:113:        return self._gateway.apply_paper_fill(
+.\backend\application\services\fusion_paper_execution.py:123:    def cancel_order(self, order_id: str, reason: str = "用户取消模拟委托") -> dict:
+.\backend\application\services\fusion_paper_execution.py:124:        return self._gateway.cancel_paper_order(order_id, reason)
+.\backend\application\services\fusion_paper_execution.py:127:__all__ = ["FusionPaperExecutionService"]
+.\backend\application\services\fusion_paper_runtime.py:30:        record_equity_snapshots: Callable[[], Any],
+.\backend\application\services\fusion_paper_runtime.py:45:        self._record_equity_snapshots = record_equity_snapshots
+.\backend\application\services\fusion_paper_runtime.py:94:                        equity_snapshot_result = self._record_equity_snapshots()
+.\backend\application\services\fusion_paper_workers.py:25:    def scan_approved_signals_once(self, now: datetime | None = None) -> dict:
+.\backend\application\services\fusion_paper_workers.py:71:        fusion_live.expire_pending_paper_orders(now_utc)
+.\backend\application\services\fusion_paper_workers.py:183:                    open_position = fusion_live.get_open_paper_position(
+.\backend\application\services\fusion_paper_workers.py:186:                    if open_position and int(open_position[2]) != int(version):
+.\backend\application\services\fusion_paper_workers.py:189:                    position_id = open_position[0] if open_position else None
+.\backend\application\services\fusion_paper_workers.py:190:                    current_quantity = int(open_position[1]) if open_position else 0
+.\backend\application\services\fusion_paper_workers.py:252:                        fusion_live.record_paper_event({
+.\backend\application\services\fusion_paper_workers.py:273:                    approval = fusion_live.select_approved_variant(
+.\backend\application\services\fusion_paper_workers.py:279:                    result = fusion_live.enqueue_paper_order(
+.\backend\application\services\fusion_paper_workers.py:287:                        fusion_live.record_paper_event({
+.\backend\application\services\fusion_paper_workers.py:314:    def match_pending_paper_orders_once(self, now: datetime | None = None,
+.\backend\application\services\fusion_paper_workers.py:330:        fusion_live.expire_pending_paper_orders(now_utc)
+.\backend\application\services\fusion_paper_workers.py:368:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:382:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:388:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:397:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:405:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:419:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:429:                        result = fusion_live.apply_paper_exit_fill(
+.\backend\application\services\fusion_paper_workers.py:436:                        result = fusion_live.apply_paper_fill(
+.\backend\application\services\fusion_paper_workers.py:444:                    fusion_live.record_paper_no_fill(
+.\backend\application\services\fusion_paper_workers.py:452:    def monitor_paper_exits_once(self, now: datetime | None = None) -> dict:
+.\backend\application\services\fusion_paper_workers.py:465:        positions = fusion_live.list_open_paper_positions()
+.\backend\application\services\fusion_paper_workers.py:561:                    warning = fusion_live.record_paper_event({
+.\backend\application\services\fusion_paper_workers.py:586:                result = fusion_live.enqueue_paper_exit_order(
+.\backend\application\services\fusion_paper_workers.py:590:                    fusion_live.record_paper_event({
+.\backend\application\services\legacy_strategy_set_engine.py:385:        return self._apply_fill(order, data, bar, quantity, price, fee, float(calc["reference_price"]))
+.\backend\application\services\legacy_strategy_set_engine.py:394:    def _apply_fill(self, order: Order, data: CodeData, bar: dict[str, Any], quantity: int, price: float,
+.\backend\application\services\legacy_strategy_set_engine.py:469:            self._close_position(pos, order, bar_end)
+.\backend\application\services\legacy_strategy_set_engine.py:480:    def _close_position(self, pos: Position, order: Order, at: pd.Timestamp) -> None:
+.\backend\application\services\legacy_strategy_set_engine.py:782:            "equity": self.equity, "window": window or {}, "open_positions": len([
+.\backend\application\services\manual_paper_matching.py:89:                result = self.repository.expire_order(order_id)
+.\backend\application\services\strategy_set_live_engine.py:111:                self.ledger.record_events([record], PAPER_SOURCE)
+.\backend\application\services\strategy_set_live_engine.py:113:                self.ledger.record_fill(record, PAPER_SOURCE)
+.\backend\application\services\strategy_set_preset_initializer.py:22:def initialize_builtin_strategy_set_presets(
+.\backend\application\services\strategy_set_preset_initializer.py:47:__all__ = ["StrategySetPresetRepository", "initialize_builtin_strategy_set_presets"]
+.\backend\domains\trading\paper_risk.py:23:def evaluate_live_candidate(snapshot: dict, account: dict, policy: dict,
+.\backend\domains\trading\paper_risk.py:118:__all__ = ["evaluate_live_candidate"]
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:7:class LegacyFusionPaperExecutionGateway:
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:13:    def select_approved_variant(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:14:        return self._module.select_approved_variant(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:16:    def evaluate_live_candidate(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:17:        return self._module.evaluate_live_candidate(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:19:    def record_paper_event(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:20:        return self._module.record_paper_event(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:22:    def approve_live_variant(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:23:        return self._module.approve_live_variant(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:25:    def open_paper_position(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:26:        return self._module.open_paper_position(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:28:    def enqueue_paper_exit_order(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:29:        return self._module.enqueue_paper_exit_order(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:31:    def close_paper_position(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:32:        return self._module.close_paper_position(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:34:    def enqueue_paper_order(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:35:        return self._module.enqueue_paper_order(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:37:    def apply_paper_fill(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:38:        return self._module.apply_paper_fill(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:40:    def cancel_paper_order(self, *args, **kwargs):
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:41:        return self._module.cancel_paper_order(*args, **kwargs)
+.\backend\infrastructure\legacy\fusion_paper_execution_gateway.py:44:__all__ = ["LegacyFusionPaperExecutionGateway"]
+.\backend\infrastructure\legacy\strategy_set_live_ledger.py:11:    def record_events(self, records, source: str) -> None:
+.\backend\infrastructure\legacy\strategy_set_live_ledger.py:12:        self._repository.record_events(records, source)
+.\backend\infrastructure\legacy\strategy_set_live_ledger.py:14:    def record_fill(self, record, source: str) -> None:
+.\backend\infrastructure\legacy\strategy_set_live_ledger.py:15:        self._repository.record_fill(record, source)
+.\backend\infrastructure\observability\logging.py:20:_initialized = False
+.\backend\infrastructure\observability\logging.py:31:    global _initialized
+.\backend\infrastructure\observability\logging.py:32:    if _initialized:
+.\backend\infrastructure\observability\logging.py:78:    _initialized = True
+.\backend\infrastructure\persistence\repositories\v1_strategy_set_store.py:276:def record_events(events: list[dict], source: str) -> int:
+.\backend\infrastructure\persistence\repositories\v1_strategy_set_store.py:322:def record_fill(item: dict, source: str) -> None:
+.\backend\infrastructure\persistence\sqlite\connection.py:29:    The factory does not issue BEGIN/COMMIT, change journal mode, initialize
+.\backend\infrastructure\persistence\sqlite\database_target.py:17:    silently discarded the initialized schema after the constructor returned.
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:73:CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_open_position
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:233:        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:236:        conn.execute("DROP INDEX IF EXISTS uq_fusion_paper_open_position")
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:237:        conn.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:323:def evaluate_live_candidate(snapshot: dict, account: dict, policy: dict,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:326:    from domains.trading.paper_risk import evaluate_live_candidate as evaluate_policy
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:331:def record_paper_event(event: dict) -> dict:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:358:def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:478:    # bar_at 同样以 UTC ISO 字符串入库（apply_paper_fill 已 astimezone(utc)），
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:496:    open_positions = conn.execute(
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:514:            "open_positions": int(open_positions),
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:559:def approve_live_variant(strategy_id: str, version: int, regime: str, variant_key: str,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:602:def select_approved_variant(strategy_id: str, version: int, regime: str) -> dict | None:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:616:def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:632:    approved = select_approved_variant(strategy_id, version, regime)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:651:    record_paper_event({
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:662:def close_paper_position(position_id: str, occurred_at: str, price: float,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:694:    record_paper_event({
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:706:def expire_pending_paper_orders(now: datetime | None = None) -> dict:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:743:def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") -> dict:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1012:def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1039:    approval = select_approved_variant(strategy_id, version, regime)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1089:def enqueue_paper_exit_order(position_id: str, signal_at: str,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1214:def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: int,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1423:def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1504:    approval = select_approved_variant(strategy_id, int(version), regime)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1877:def get_open_paper_position(strategy_id: str, version: int, code: str):
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:1916:def list_open_paper_positions() -> list[tuple]:
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2039:    evaluate_live_candidate = staticmethod(evaluate_live_candidate)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2040:    record_paper_event = staticmethod(record_paper_event)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2041:    record_paper_no_fill = staticmethod(record_paper_no_fill)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2046:    approve_live_variant = staticmethod(approve_live_variant)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2047:    select_approved_variant = staticmethod(select_approved_variant)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2048:    open_paper_position = staticmethod(open_paper_position)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2049:    close_paper_position = staticmethod(close_paper_position)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2050:    expire_pending_paper_orders = staticmethod(expire_pending_paper_orders)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2051:    cancel_paper_order = staticmethod(cancel_paper_order)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2056:    enqueue_paper_order = staticmethod(enqueue_paper_order)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2057:    enqueue_paper_exit_order = staticmethod(enqueue_paper_exit_order)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2058:    apply_paper_exit_fill = staticmethod(apply_paper_exit_fill)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2059:    apply_paper_fill = staticmethod(apply_paper_fill)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2066:    get_open_paper_position = staticmethod(get_open_paper_position)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2071:    list_open_paper_positions = staticmethod(list_open_paper_positions)
+.\backend\infrastructure\repositories\fusion_paper_ledger.py:2080:__all__ = ["ensure_schema", "_record_paper_order_event", "_finite", "evaluate_live_candidate", "record_paper_event", "record_paper_no_fill", "_exchange_local_day", "paper_summary", "approval_gate_stats", "approval_gate", "approve_live_variant", "select_approved_variant", "open_paper_position", "close_paper_position", "expire_pending_paper_orders", "cancel_paper_order", "get_paper_order_trace", "list_paper_order_events", "list_paper_orders", "list_paper_positions", "enqueue_paper_order", "enqueue_paper_exit_order", "apply_paper_exit_fill", "apply_paper_fill", "create_manual_paper_account", "list_manual_paper_accounts", "get_manual_paper_account", "FusionPaperLedgerRepository", "SCHEMA", "GATE_MIN_DAYS", "GATE_MIN_TRADES", "GATE_MIN_WINRATE", "GATE_MIN_AVG_PNL", "list_enabled_approvals_with_method_config", "list_approved_enabled_strategy_versions", "has_pending_paper_order", "get_open_paper_position", "list_pending_paper_orders", "get_last_paper_fill_bar_at", "list_paper_no_fill_bar_times", "get_bond_profile_for_fill", "list_open_paper_positions", "has_pending_paper_exit_order", "list_closed_paper_positions_for_degradation", "get_degradation_approval_evidence", "insert_paper_degradation_alert", "insert_paper_degradation_alerts", "list_paper_degradation_alert_rows"]
+.\backend\infrastructure\repositories\manual_paper_ledger.py:281:    def cancel_order(self, order_id: str) -> dict:
+.\backend\infrastructure\repositories\manual_paper_ledger.py:324:    def expire_order(self, order_id: str) -> dict:
+.\backend\infrastructure\repositories\strategy_run_external_broker.py:28:        self._initialize()
+.\backend\infrastructure\repositories\strategy_run_external_broker.py:36:    def _initialize(self) -> None:
+.\backend\infrastructure\repositories\strategy_run_review.py:18:        self._initialize()
+.\backend\infrastructure\repositories\strategy_run_review.py:20:    def _initialize(self) -> None:
+.\backend\infrastructure\repositories\strategy_run_review.py:90:                    raise ValueError("reconciliation batch table is not initialized")
+.\backend\stock_analysis\fusion_paper_engine.py:233:def scan_approved_signals_once(now: datetime | None = None) -> dict:
+.\backend\stock_analysis\fusion_paper_engine.py:236:    return get_fusion_paper_worker_service().scan_approved_signals_once(now)
+.\backend\stock_analysis\fusion_paper_engine.py:245:def match_pending_paper_orders_once(now: datetime | None = None,
+.\backend\stock_analysis\fusion_paper_engine.py:249:    return get_fusion_paper_worker_service().match_pending_paper_orders_once(
+.\backend\stock_analysis\fusion_paper_engine.py:252:def monitor_paper_exits_once(now: datetime | None = None) -> dict:
+.\backend\stock_analysis\fusion_paper_engine.py:255:    return get_fusion_paper_worker_service().monitor_paper_exits_once(now)
+.\backend\stock_analysis\fusion_paper_engine.py:278:    def __init__(self, scan_fn: Callable[[], dict] = scan_approved_signals_once,
+.\backend\stock_analysis\fusion_paper_engine.py:285:            exits=monitor_paper_exits_once,
+.\backend\stock_analysis\fusion_paper_engine.py:286:            match_orders=match_pending_paper_orders_once,
+.\backend\stock_analysis\fusion_paper_engine.py:294:            record_equity_snapshots=paper_reports.record_equity_snapshots,
+.\backend\stock_analysis\macd_crossover_backtest.py:162:        "skipped_entries": skipped_entries, "open_position": {
+.\backend\stock_analysis\macd_crossover_backtest.py:206:                      "open_position_marked_to_market": True},
+.\backend\stock_analysis\macd_exit_comparison.py:241:        "skipped_entries": skipped, "open_position": {"quantity": qty, "entry_time": entry_fill_time},
+.\backend\stock_analysis\manual_paper.py:26:def cancel_order(order_id: str) -> dict:
+.\backend\stock_analysis\manual_paper.py:28:    return ManualPaperLedgerRepository().cancel_order(order_id)
+.\backend\stock_analysis\paper_reports.py:24:def record_equity_snapshots() -> dict[str, Any]:
+.\backend\stock_analysis\paper_reports.py:159:    open_positions = [item for item in positions if item.get("status") == "open"]
+.\backend\stock_analysis\paper_reports.py:160:    unrealized_values = [float(item["unrealized_pnl"]) for item in open_positions
+.\backend\stock_analysis\paper_reports.py:162:    unrealized = sum(unrealized_values) if len(unrealized_values) == len(open_positions) else None
+.\backend\stock_analysis\paper_reports.py:352:        "open_positions": len(open_positions),
+.\backend\stock_analysis\paper_reports.py:353:        "stale_open_quotes": sum(1 for item in open_positions if item.get("quote_stale")),
+.\backend\stock_analysis\paper_reports.py:354:        "missing_open_quotes": sum(1 for item in open_positions if item.get("last_price") is None),
+.\backend\stock_analysis\paper_reports.py:355:        "data_quality": ("no_open_positions" if not open_positions else
+.\backend\stock_analysis\portfolio.py:186:    def close_position(code, timestamp, price, reason):
+.\backend\stock_analysis\portfolio.py:233:                close_position(code, signal_time, px, "intraday_close_data_gap")
+.\backend\stock_analysis\portfolio.py:238:                close_position(code, timestamp, px, reason)
+.\backend\stock_analysis\portfolio.py:313:                        close_position(code, timestamp, raw_fill * (1 - cost.slippage), stop_reason)
+.\backend\stock_analysis\portfolio.py:385:            close_position(code, last_timestamp,
+.\backend\stock_analysis\portfolio.py:395:        "open_positions": len(holdings),
+.\backend\stock_analysis\portfolio.py:463:            "open_positions": len(holdings), "max_positions": int(max_positions),
+.\backend\stock_analysis\strategy_combo_exit_runtime.py:74:    strategy_run_ledger.record_event(
+.\backend\stock_analysis\strategy_repository.py:1019:        strategy_run_ledger.initialize_account(run_id, cash, max_drawdown_pct)
+.\backend\stock_analysis\strategy_run_execution.py:343:    strategy_run_ledger.record_event(
+.\backend\stock_analysis\strategy_run_execution.py:721:            strategy_run_ledger.record_event(run_id, "ORDER_EXECUTION_BLOCKED",
+.\backend\stock_analysis\strategy_run_execution.py:757:            strategy_run_ledger.record_event(
+.\backend\stock_analysis\strategy_run_execution.py:790:            result = strategy_run_ledger.record_fill(run_id, fill_record)
+.\backend\stock_analysis\strategy_run_execution.py:794:            strategy_run_ledger.record_event(
+.\backend\stock_analysis\strategy_run_execution.py:804:        # record_fill atomically stores the consumed Bar cursor with the fill.
+.\backend\stock_analysis\strategy_run_execution.py:836:def cancel_order(run_id: str, order_id: str, reason: str = "operator_cancel") -> dict[str, Any]:
+.\backend\stock_analysis\strategy_run_ledger.py:140:def initialize_account(run_id: str, initial_cash: float, max_drawdown_pct: float = 8) -> dict[str, Any]:
+.\backend\stock_analysis\strategy_run_ledger.py:185:def record_event(run_id: str, event_type: str, payload: dict[str, Any] | None = None,
+.\backend\stock_analysis\strategy_run_ledger.py:432:def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
+.\backend\stock_analysis\strategy_run_ledger.py:454:        # 破坏 record_fill 文档承诺的幂等重放语义（重启/重试后重复成交必须安全跳过）。
+.\backend\stock_analysis\strategy_run_ledger_audit.py:117:    # in persisted fill order. This mirrors record_fill's accounting semantics.
+.\backend\stock_analysis\strategy_run_lifecycle.py:187:    strategy_run_ledger.initialize_account(run_id, float(account[0]), max_drawdown_pct=8)
+.\backend\stock_analysis\strategy_set_presets.py:86:    from app.dependencies import initialize_v1_strategy_set_presets
+.\backend\stock_analysis\strategy_set_presets.py:88:    return initialize_v1_strategy_set_presets()
+.\backend\strategy_v2\application\backtest_run_service.py:20:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\backend\strategy_v2\application\backtest_run_service.py:48:        self.accounts = SQLitePaperAccountRepository(strategy_database_path)
+.\backend\strategy_v2\application\backtest_runner.py:11:from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
+.\backend\strategy_v2\application\backtest_runner.py:14:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\backend\strategy_v2\application\backtest_runner.py:116:    def __init__(self, suites: SQLiteSuiteRepository, accounts: SQLitePaperAccountRepository,
+.\backend\strategy_v2\application\backtest_runner.py:122:        self.engine = UnifiedExecutionEngine(
+.\backend\strategy_v2\application\backtest_runner.py:209:                account = self.accounts.create_account(account_name, starting_cash)
+.\backend\strategy_v2\application\backtest_runner.py:303:                equity_curve_snapshot = self.accounts.record_equity_snapshot(
+.\backend\strategy_v2\application\backtest_runner.py:465:            reconciliation = self.accounts.reconcile_account(account["account_id"])
+.\backend\strategy_v2\application\backtest_runner.py:466:            fifo_reconciliation = self.accounts.reconcile_fifo_lots(account["account_id"])
+.\backend\strategy_v2\application\backtest_timeline.py:9:    def __init__(self, *, run_repository: Any, paper_account_repository: Any) -> None:
+.\backend\strategy_v2\application\backtest_timeline.py:11:        self._accounts = paper_account_repository
+.\backend\strategy_v2\application\backtest_worker.py:24:from backend.strategy_v2.infrastructure.paper_account_repository import AccountError
+.\backend\strategy_v2\application\external_broker_ingestion.py:20:        self, *, run_repository: Any, paper_account_repository: Any,
+.\backend\strategy_v2\application\external_broker_ingestion.py:25:        self.accounts = paper_account_repository
+.\backend\strategy_v2\application\external_reconciliation.py:18:                 paper_account_repository: Any, rebuild_round_trips: Any) -> None:
+.\backend\strategy_v2\application\external_reconciliation.py:21:        self._accounts = paper_account_repository
+.\backend\strategy_v2\application\native_backtest_review.py:19:        paper_account_repository: Any, context_builder: Any,
+.\backend\strategy_v2\application\native_backtest_review.py:28:        self._accounts = paper_account_repository
+.\backend\strategy_v2\application\review_parity_service.py:132:    v1_open_position_count: int = 0,
+.\backend\strategy_v2\application\review_parity_service.py:220:    open_status = "parity" if v1_open_position_count == 0 and not v2_open_lots else "not_proven"
+.\backend\strategy_v2\application\review_parity_service.py:227:        "open_position_status": open_status,
+.\backend\strategy_v2\application\review_parity_service.py:233:        "v1_open_position_count": v1_open_position_count,
+.\backend\strategy_v2\application\review_parity_service.py:237:        "open_position_note": (
+.\backend\strategy_v2\application\review_parity_service.py:487:            v1_open_position_count=int(v1_replay.get("open_positions") or 0),
+.\backend\strategy_v2\application\trade_reconstructor.py:312:                "holding_period_basis": "open_position_as_of_run_end",
+.\backend\strategy_v2\application\trade_reconstructor.py:402:    paper_account_repository: Any,
+.\backend\strategy_v2\application\trade_reconstructor.py:455:                order = paper_account_repository.get_order(order_id)
+.\backend\strategy_v2\application\unified_engine.py:15:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\backend\strategy_v2\application\unified_engine.py:28:class UnifiedExecutionEngine:
+.\backend\strategy_v2\application\unified_engine.py:32:                 accounts: SQLitePaperAccountRepository) -> None:
+.\backend\strategy_v2\application\unified_engine.py:105:            curve = self.accounts.record_equity_snapshot(
+.\backend\strategy_v2\application\unified_engine.py:169:            expired = self.accounts.expire_order(
+.\backend\strategy_v2\application\unified_engine.py:186:            progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+.\backend\strategy_v2\application\unified_engine.py:188:                progressed = self.accounts.expire_order(
+.\backend\strategy_v2\application\unified_engine.py:197:            recorded.append(self.accounts.record_fill(
+.\backend\strategy_v2\application\unified_engine.py:202:        progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+.\backend\strategy_v2\application\unified_engine.py:204:            progressed = self.accounts.expire_order(
+.\backend\strategy_v2\application\unified_engine.py:272:        order = self.accounts.submit_order(
+.\backend\strategy_v2\application\unified_engine.py:299:    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+.\backend\strategy_v2\application\unified_engine.py:320:class RealtimePaperAdapter:
+.\backend\strategy_v2\application\unified_engine.py:321:    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+.\backend\strategy_v2\application\unified_engine.py:327:            raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
+.\backend\strategy_v2\infrastructure\backtest_job_repository.py:38:        self.initialize()
+.\backend\strategy_v2\infrastructure\backtest_job_repository.py:68:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\backtest_report_repository.py:29:        self.initialize()
+.\backend\strategy_v2\infrastructure\backtest_report_repository.py:39:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\backtest_run_repository.py:41:        self.initialize()
+.\backend\strategy_v2\infrastructure\backtest_run_repository.py:51:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\bar_signal_state_repository.py:26:        self.initialize()
+.\backend\strategy_v2\infrastructure\bar_signal_state_repository.py:32:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\external_broker_evidence_repository.py:18:        self._initialize()
+.\backend\strategy_v2\infrastructure\external_broker_evidence_repository.py:23:    def _initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\monitor_pool_repository.py:33:        self.initialize()
+.\backend\strategy_v2\infrastructure\monitor_pool_repository.py:43:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:25:class SQLitePaperAccountRepository:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:33:        self.initialize()
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:101:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:288:                    key, canonical_json(payload), SQLitePaperAccountRepository._now()))
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:290:    def create_account(self, name: str, starting_cash: float) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:303:    def submit_order(self, *, account_id: str, run_id: str, snapshot_id: str,
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:376:    def record_fill(self, *, order_id: str, timestamp: datetime, quantity: int,
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:475:    def cancel_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:507:    def expire_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:557:    def mark_order_bar_processed(self, order_id: str, timestamp: datetime) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:611:    def reconcile_account(self, account_id: str) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:891:    def record_equity_snapshot(self, *, account_id: str, as_of: datetime,
+.\backend\strategy_v2\infrastructure\paper_account_repository.py:994:    def reconcile_fifo_lots(self, account_id: str) -> dict[str, Any]:
+.\backend\strategy_v2\infrastructure\review_parity_repository.py:31:        self.initialize()
+.\backend\strategy_v2\infrastructure\review_parity_repository.py:41:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\review_report_repository.py:31:        self.initialize()
+.\backend\strategy_v2\infrastructure\review_report_repository.py:41:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\strategy_repository.py:23:    def __init__(self, database_path: str | None = None, *, initialize: bool = True) -> None:
+.\backend\strategy_v2\infrastructure\strategy_repository.py:30:        if initialize:
+.\backend\strategy_v2\infrastructure\strategy_repository.py:31:            self.initialize()
+.\backend\strategy_v2\infrastructure\strategy_repository.py:41:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\suite_repository.py:39:        self.initialize()
+.\backend\strategy_v2\infrastructure\suite_repository.py:49:    def initialize(self) -> None:
+.\backend\strategy_v2\infrastructure\v1_market_data_adapter.py:3:This module never imports stock_analysis.store (whose connection initializer can
+.\scripts\audit_p0_callers.py:7:TARGETS = {"SQLitePaperAccountRepository", "LegacyFusionPaperExecutionGateway",
+.\scripts\audit_p0_callers.py:8:           "FusionPaperExecutionService"}
+.\scripts\audit_p0_callers.py:9:EXTRA = {"apply_paper_exit_fill", "record_paper_no_fill", "expire_pending_paper_orders",
+.\scripts\audit_p0_callers.py:10:         "scan_approved_signals_once", "monitor_paper_exits_once", "match_pending_paper_orders_once",
+.\scripts\audit_p0_callers.py:11:         "RealtimePaperAdapter", "UnifiedExecutionEngine", "paper_account_repository"}
+.\scripts\import_strategy_data.py:27:    repository = SQLiteStrategyRepository(str(database), initialize=not args.dry_run)
+.\scripts\verify_strategy_v2_db_migrations.py:32:    from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\scripts\verify_strategy_v2_db_migrations.py:44:        "paper_accounts": SQLitePaperAccountRepository(database_path),
+.\tests\strategy_v2\test_backtest_run_service.py:15:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_backtest_runner.py:10:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_backtest_runner.py:58:    accounts = SQLitePaperAccountRepository(path)
+.\tests\strategy_v2\test_backtest_runner.py:313:    assert accounts.reconcile_account(result.account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_backtest_runner.py:316:def test_realized_trade_loss_includes_open_positions_marked_at_window_end():
+.\tests\strategy_v2\test_decision_runtime.py:12:from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
+.\tests\strategy_v2\test_decision_runtime.py:16:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_decision_runtime.py:188:    accounts = SQLitePaperAccountRepository(str(tmp_path / "strategy-v2.db"))
+.\tests\strategy_v2\test_decision_runtime.py:189:    account = accounts.create_account("paper", 10000)
+.\tests\strategy_v2\test_decision_runtime.py:190:    engine = UnifiedExecutionEngine(StrategyRuntime(strategies, suites), NextBarExecutionModel(), accounts)
+.\tests\strategy_v2\test_decision_runtime.py:205:    assert accounts.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_decision_runtime.py:444:    accounts = SQLitePaperAccountRepository(str(tmp_path / "paper-exit.db"))
+.\tests\strategy_v2\test_decision_runtime.py:445:    account = accounts.create_account("paper exit", 10000)
+.\tests\strategy_v2\test_decision_runtime.py:447:    buy = accounts.submit_order(
+.\tests\strategy_v2\test_decision_runtime.py:453:    accounts.record_fill(
+.\tests\strategy_v2\test_decision_runtime.py:464:    engine = UnifiedExecutionEngine(StrategyRuntime(strategies, suites), NextBarExecutionModel(), accounts)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:20:    HistoricalBacktestAdapter, RealtimePaperAdapter, UnifiedExecutionEngine,
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:22:from backend.strategy_v2.infrastructure.paper_account_repository import (
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:23:    AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:66:    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:67:    account = repo.create_account("paper", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:69:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:75:    assert repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:82:        repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:89:    first = repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:91:    assert repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:94:        repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:96:    repo.record_fill(order_id=order["order_id"], timestamp=_time(2),
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:102:    assert repo.reconcile_account(account_id)["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:106:    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:107:    account = repo.create_account("paper", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:109:    buy = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:112:    repo.record_fill(order_id=buy["order_id"], timestamp=_time(1), quantity=20,
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:114:    sell = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:118:    repo.cancel_order(sell["order_id"], idempotency_key="cancel-sell")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:120:    assert repo.reconcile_account(account_id)["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:124:    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:125:    account = repo.create_account("small", 100)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:127:        repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:130:    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:134:        repo.record_fill(order_id=order["order_id"], timestamp=_time(0), quantity=1,
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:139:    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:140:    account = repo.create_account("expiry", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:141:    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:145:    expired = repo.expire_order(order["order_id"], idempotency_key="expired-window")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:149:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:185:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:186:    account = repo.create_account("engine", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:196:    engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:226:    recovered_repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:228:    recovered_engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), recovered_repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:244:    assert recovered_repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:249:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:250:    account = repo.create_account("pending", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:251:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:257:    first = repo.mark_order_bar_processed(order["order_id"], _time(1))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:258:    duplicate = repo.mark_order_bar_processed(order["order_id"], _time(1))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:262:        repo.mark_order_bar_processed(order["order_id"], _time(0) + timedelta(seconds=30))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:263:    recovered = SQLitePaperAccountRepository(database).list_open_orders(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:269:    repo = SQLitePaperAccountRepository(str(tmp_path / "risk-exit.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:270:    account = repo.create_account("risk-exit", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:271:    opening = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:276:    repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:291:    engine = UnifiedExecutionEngine(ForcedRiskRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:341:    repo = SQLitePaperAccountRepository(str(tmp_path / "symbol-scope.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:342:    account = repo.create_account("symbol-scope", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:343:    first = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:349:    second = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:360:    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:373:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:374:    account = repo.create_account("expire-recovery", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:375:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:382:    # before it can release the remaining reservation via expire_order().
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:383:    repo.mark_order_bar_processed(order["order_id"], _time(1))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:384:    recovered = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:388:    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), recovered)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:396:    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:400:    repo = SQLitePaperAccountRepository(str(tmp_path / "unclosed.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:401:    account = repo.create_account("unclosed", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:402:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:411:    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:421:    repo = SQLitePaperAccountRepository(str(tmp_path / "adapter.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:422:    account = repo.create_account("adapter", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:423:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:438:    engine = UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:439:    adapter = RealtimePaperAdapter(engine)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:455:    repo = SQLitePaperAccountRepository(str(tmp_path / "historical-adapter.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:464:        UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:478:    repo = SQLitePaperAccountRepository(str(tmp_path / "events.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:479:    account = repo.create_account("events", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:480:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:486:    fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:490:    other = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:514:    repo = SQLitePaperAccountRepository(str(tmp_path / f"race-{terminal_action}.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:515:    account = repo.create_account("race", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:516:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:523:    def apply_fill():
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:526:            return repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:536:            return repo.cancel_order(order["order_id"], idempotency_key="race-cancel")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:537:        return repo.expire_order(order["order_id"], idempotency_key="race-expire")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:540:        fill_future = pool.submit(apply_fill)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:563:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:572:        replayed = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:578:        assert repo.cancel_order(order["order_id"], idempotency_key="race-cancel")["status"] == "cancelled"
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:580:        assert repo.expire_order(order["order_id"], idempotency_key="race-expire")["status"] == "expired"
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:588:    repo = SQLitePaperAccountRepository(str(tmp_path / f"partial-race-{terminal_action}.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:589:    account = repo.create_account("partial-race", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:590:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:602:            return repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:612:            return repo.cancel_order(order["order_id"], idempotency_key="partial-race-cancel")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:613:        return repo.expire_order(order["order_id"], idempotency_key="partial-race-expire")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:638:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:649:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:650:    account = repo.create_account("crash-recovery", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:651:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:659:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:662:repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:663:original = SQLitePaperAccountRepository._event
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:670:SQLitePaperAccountRepository._event = staticmethod(crash_after_event_insert)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:671:repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:683:    recovered = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:694:    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:696:    replay = recovered.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:702:    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:708:    repo = SQLitePaperAccountRepository(str(tmp_path / "invalid-fill-quantity.db"))
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:709:    account = repo.create_account("invalid-fill", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:710:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:717:        repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:723:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:729:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:730:    account = repo.create_account("missing-event", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:731:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:737:    fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:747:    audit = repo.reconcile_account(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:764:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:765:    account = repo.create_account("payload-audit", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:766:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:771:    fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:803:    audit = repo.reconcile_account(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:811:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:812:    account = repo.create_account("amount-audit", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:813:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:819:    fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:829:    audit = repo.reconcile_account(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:842:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:843:    account = repo.create_account("terminal-audit", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:844:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:849:    repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:853:    repo.cancel_order(order["order_id"], idempotency_key="terminal-cancel")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:879:    audit = repo.reconcile_account(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:886:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:887:    account = repo.create_account("cross-process", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:888:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:896:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:897:repo = SQLitePaperAccountRepository(sys.argv[1])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:898:fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:917:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:922:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:923:    account = repo.create_account("expiry-audit", 10000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:924:    order = repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:929:    repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:933:    repo.expire_order(order["order_id"], idempotency_key="expiry-terminal")
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:940:    audit = repo.reconcile_account(account["account_id"])
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:949:    repo = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:950:    account = repo.create_account("fifo-lineage", 100000)
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:954:        return repo.submit_order(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:963:    first_fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:967:    second_fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:972:    exit_fill = repo.record_fill(
+.\tests\strategy_v2\test_execution_and_paper_ledger.py:1004:    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_external_broker_evidence_api.py:19:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_external_broker_evidence_api.py:42:        paper_account_repository=paper_repository or SimpleNamespace(get_order=lambda _id: {}),
+.\tests\strategy_v2\test_external_broker_evidence_api.py:61:        paper_account_repository=paper_repository,
+.\tests\strategy_v2\test_external_broker_evidence_api.py:104:    paper = SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_external_broker_evidence_api.py:106:    account = paper.create_account("paper-run", 10000)
+.\tests\strategy_v2\test_external_broker_evidence_api.py:108:    buy = paper.submit_order(
+.\tests\strategy_v2\test_external_broker_evidence_api.py:113:    paper.record_fill(order_id=buy["order_id"], timestamp=t1, quantity=10,
+.\tests\strategy_v2\test_external_broker_evidence_api.py:115:    sell = paper.submit_order(
+.\tests\strategy_v2\test_external_broker_evidence_api.py:120:    paper.record_fill(order_id=sell["order_id"], timestamp=t3, quantity=10,
+.\tests\strategy_v2\test_external_broker_evidence_api.py:198:        SQLitePaperAccountRepository(database),
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:14:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:248:    paper = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:249:    account = paper.create_account("paper", 10000)
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:251:    buy_order = paper.submit_order(
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:258:    paper.record_fill(
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:263:    sell_order = paper.submit_order(
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:312:    paper_reloaded = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:330:    assert paper_reloaded.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:334:    paper = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:335:    account = paper.create_account("paper", 10000)
+.\tests\strategy_v2\test_external_broker_evidence_repository.py:336:    order = paper.submit_order(
+.\tests\strategy_v2\test_memory_database_repository_targets.py:17:def _assert_initialized(repository):
+.\tests\strategy_v2\test_memory_database_repository_targets.py:32:    _assert_initialized(repository)
+.\tests\strategy_v2\test_memory_database_repository_targets.py:37:    _assert_initialized(manifest)
+.\tests\strategy_v2\test_memory_database_repository_targets.py:45:    _assert_initialized(archive)
+.\tests\strategy_v2\test_memory_database_repository_targets.py:54:    _assert_initialized(research)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:10:from backend.strategy_v2.infrastructure.paper_account_repository import (
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:11:    AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:17:        repository = SQLitePaperAccountRepository(db_path)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:90:    repository = SQLitePaperAccountRepository(path)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:107:    new_order = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:113:    new_fill = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:125:    repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-paper.sqlite"))
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:126:    account = repository.create_account("fifo", 10000)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:132:    buy = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:137:    repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:141:    sell = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:146:    repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:150:    repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:263:        SQLitePaperAccountRepository(path)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:278:    repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-multi-partial.sqlite"))
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:279:    account = repository.create_account("fifo-multi", 20000)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:286:    buy = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:293:    first_entry = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:297:    second_entry = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:301:    sell = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:308:    first_exit = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:312:    second_exit = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:329:    assert repository.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:333:    from backend.strategy_v2.infrastructure import paper_account_repository as module
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:348:        SQLitePaperAccountRepository(database)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:360:    repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-lot-account.sqlite"))
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:361:    account = repository.create_account("fifo lots", 10000)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:367:    buy = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:372:    buy_fill = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:376:    sell = repository.submit_order(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:381:    first_sell = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:385:    second_sell = repository.record_fill(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:405:    assert repository.reconcile_fifo_lots(account["account_id"])["balanced"] is True
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:409:    repository = SQLitePaperAccountRepository(str(tmp_path / "equity-curve.sqlite"))
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:410:    account = repository.create_account("equity", 10000)
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:416:    first = repository.record_equity_snapshot(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:424:    second = repository.record_equity_snapshot(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:431:    duplicate = repository.record_equity_snapshot(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:438:        repository.record_equity_snapshot(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:442:    degraded = repository.record_equity_snapshot(
+.\tests\strategy_v2\test_paper_account_schema_migrations.py:453:        repository.record_equity_snapshot(
+.\tests\strategy_v2\test_review_parity_service.py:111:        }], "open_positions": 0}]}
+.\tests\strategy_v2\test_review_parity_service.py:282:def test_trade_execution_parity_does_not_claim_open_position_equivalence():
+.\tests\strategy_v2\test_review_parity_service.py:299:    assert report["open_position_status"] == "not_proven"
+.\tests\strategy_v2\test_same_input_replay.py:84:        "review": {"closed_trades": 0, "open_positions": 1},
+.\tests\strategy_v2\test_shared_memory_database_target.py:9:from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+.\tests\strategy_v2\test_shared_memory_database_target.py:44:def test_v2_repositories_keep_their_initialized_schema_when_using_memory_database():
+.\tests\strategy_v2\test_shared_memory_database_target.py:50:        SQLitePaperAccountRepository(":memory:"),
+.\tests\strategy_v2\test_sqlite_schema_transactions.py:35:def _initialize_repository_worker(repository_key: str, database_path: str) -> None:
+.\tests\strategy_v2\test_sqlite_schema_transactions.py:117:    _initialize_repository_worker(repository_key, database_path)
+.\tests\strategy_v2\test_sqlite_schema_transactions.py:127:            target=_initialize_repository_worker,
+.\tests\strategy_v2\test_sqlite_schema_transactions.py:140:    _initialize_repository_worker(repository_key, database_path)
+.\tests\strategy_v2\test_sqlite_schema_transactions.py:178:def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
+.\tests\strategy_v2\test_trade_reconstructor.py:42:    assert result["open_lots"][0]["holding_period_basis"] == "open_position_as_of_run_end"
+.\tests\strategy_v2\test_v1_migration_repository.py:127:def test_migration_repositories_initialize_safely_under_concurrent_startup(tmp_path):
+.\tests\strategy_v2\test_v1_migration_repository.py:130:    def initialize(index: int) -> None:
+.\tests\strategy_v2\test_v1_migration_repository.py:136:        list(executor.map(initialize, range(8)))
+.\tests\test_backtest_replay_application.py:58:        run_repository=_Runs(), paper_account_repository=_Accounts(),
+.\tests\test_contract_fastapi.py:540:    monkeypatch.setattr(backtest.fusion_live, "cancel_paper_order",
+.\tests\test_external_broker_ingestion_service.py:70:        run_repository=_Runs(), paper_account_repository=_Accounts(),
+.\tests\test_external_reconciliation_service.py:58:        paper_account_repository=_Accounts(paper, orders),
+.\tests\test_external_reconciliation_service.py:99:    from backend.strategy_v2.infrastructure.paper_account_repository import (
+.\tests\test_external_reconciliation_service.py:100:        SQLitePaperAccountRepository,
+.\tests\test_external_reconciliation_service.py:105:    paper = SQLitePaperAccountRepository(str(tmp_path / "paper-v2.sqlite"))
+.\tests\test_external_reconciliation_service.py:107:    account = paper.create_account("real-reconciliation", 100_000)
+.\tests\test_external_reconciliation_service.py:110:    buy_order = paper.submit_order(
+.\tests\test_external_reconciliation_service.py:117:    buy_fill = paper.record_fill(
+.\tests\test_external_reconciliation_service.py:121:    sell_order = paper.submit_order(
+.\tests\test_external_reconciliation_service.py:129:    sell_fill = paper.record_fill(
+.\tests\test_external_reconciliation_service.py:179:        paper_account_repository=paper, rebuild_round_trips=rebuild_round_trips,
+.\tests\test_external_reconciliation_service.py:201:    assert paper.reconcile_account(account["account_id"])["balanced"] is True
+.\tests\test_fusion_live.py:37:    result = fusion_live.evaluate_live_candidate(
+.\tests\test_fusion_live.py:48:    result = fusion_live.evaluate_live_candidate(
+.\tests\test_fusion_live.py:67:    result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
+.\tests\test_fusion_live.py:82:    result = fusion_live.record_paper_event(event)
+.\tests\test_fusion_live.py:90:    duplicate = fusion_live.record_paper_event({**event, "event_id": result["event_id"]})
+.\tests\test_fusion_live.py:99:    approved = fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:115:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:119:    selected = fusion_live.select_approved_variant("demo", 3, "bull")
+.\tests\test_fusion_live.py:121:    assert fusion_live.select_approved_variant("demo", 2, "bull") is None
+.\tests\test_fusion_live.py:122:    assert fusion_live.select_approved_variant("demo", 3, "bear") is None
+.\tests\test_fusion_live.py:130:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:133:    opened = fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:138:        fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:141:    closed = fusion_live.close_paper_position(
+.\tests\test_fusion_live.py:149:        fusion_live.close_paper_position(opened["position_id"], now, 106.0)
+.\tests\test_fusion_live.py:156:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:160:        fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:172:        fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:186:        fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:189:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:192:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:195:    duplicate = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:201:        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10,
+.\tests\test_fusion_live.py:205:    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001,
+.\tests\test_fusion_live.py:213:    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10,
+.\tests\test_fusion_live.py:224:        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10,
+.\tests\test_fusion_live.py:235:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:238:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:242:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:246:        fusion_live.apply_paper_fill(
+.\tests\test_fusion_live.py:266:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:270:        fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:273:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:277:    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+.\tests\test_fusion_live.py:281:        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+.\tests\test_fusion_live.py:294:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:297:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:302:        fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+.\tests\test_fusion_live.py:305:    fill = fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+.\tests\test_fusion_live.py:313:        fusion_live.evaluate_live_candidate(
+.\tests\test_fusion_live.py:327:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:330:    buy = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:334:    entry = fusion_live.apply_paper_fill(
+.\tests\test_fusion_live.py:338:    sell = fusion_live.enqueue_paper_exit_order(
+.\tests\test_fusion_live.py:343:    duplicate_sell = fusion_live.enqueue_paper_exit_order(
+.\tests\test_fusion_live.py:350:        fusion_live.enqueue_paper_exit_order(
+.\tests\test_fusion_live.py:354:    first = fusion_live.apply_paper_exit_fill(
+.\tests\test_fusion_live.py:377:    open_position = fusion_live.list_paper_positions()["positions"][0]
+.\tests\test_fusion_live.py:378:    assert open_position["quantity"] == 10
+.\tests\test_fusion_live.py:379:    assert open_position["exit_quantity"] == 10
+.\tests\test_fusion_live.py:380:    assert open_position["remaining_quantity"] == 10
+.\tests\test_fusion_live.py:381:    assert open_position["unrealized_pnl"] == pytest.approx(29.0)
+.\tests\test_fusion_live.py:382:    second = fusion_live.apply_paper_exit_fill(
+.\tests\test_fusion_live.py:407:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:410:    buy = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_live.py:414:    entry = fusion_live.apply_paper_fill(
+.\tests\test_fusion_live.py:418:    sell = fusion_live.enqueue_paper_exit_order(
+.\tests\test_fusion_live.py:421:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:424:    result = fusion_live.apply_paper_exit_fill(
+.\tests\test_fusion_live.py:475:    fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:497:        fusion_live.approve_live_variant(
+.\tests\test_fusion_live.py:501:    first = fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:504:    second = fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:509:        fusion_live.open_paper_position(
+.\tests\test_fusion_live.py:518:    connection.execute("DROP INDEX uq_fusion_paper_open_position")
+.\tests\test_fusion_live.py:519:    connection.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+.\tests\test_fusion_live.py:525:        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\tests\test_fusion_live.py:531:        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\tests\test_fusion_live.py:541:    connection.execute("DROP INDEX uq_fusion_paper_open_position")
+.\tests\test_fusion_live.py:542:    connection.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+.\tests\test_fusion_live.py:547:        if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "uq_fusion_paper_open_position":
+.\tests\test_fusion_live.py:557:        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\tests\test_fusion_live.py:576:        CREATE UNIQUE INDEX uq_fusion_paper_open_position
+.\tests\test_fusion_live.py:633:        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\tests\test_fusion_live.py:680:            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+.\tests\test_fusion_paper_engine.py:21:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:113:    fusion_paper_engine.scan_approved_signals_once(now)
+.\tests\test_fusion_paper_engine.py:116:    fusion_paper_engine.scan_approved_signals_once(now)
+.\tests\test_fusion_paper_engine.py:129:    result = fusion_paper_engine.scan_approved_signals_once(now)
+.\tests\test_fusion_paper_engine.py:134:    again = fusion_paper_engine.scan_approved_signals_once(now)
+.\tests\test_fusion_paper_engine.py:141:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:180:    result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
+.\tests\test_fusion_paper_engine.py:189:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:200:    # 会被 enqueue_paper_order 的「信号时间来自未来」校验拒绝，整组用例全红。
+.\tests\test_fusion_paper_engine.py:228:    # 顺延到 1 小时后——否则 enqueue_paper_order 以"委托有效期已过"拒单，整组用例在晚间必然失败。
+.\tests\test_fusion_paper_engine.py:231:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_paper_engine.py:257:    result = fusion_paper_engine.match_pending_paper_orders_once(
+.\tests\test_fusion_paper_engine.py:282:    result = fusion_paper_engine.match_pending_paper_orders_once(
+.\tests\test_fusion_paper_engine.py:295:    first = fusion_live.record_paper_no_fill(order["order_id"], bar_at, "halt")
+.\tests\test_fusion_paper_engine.py:296:    second = fusion_live.record_paper_no_fill(order["order_id"], bar_at, "halt")
+.\tests\test_fusion_paper_engine.py:317:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:325:    buy = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_paper_engine.py:330:    entry = fusion_live.apply_paper_fill(
+.\tests\test_fusion_paper_engine.py:342:    result = fusion_paper_engine.monitor_paper_exits_once(now)
+.\tests\test_fusion_paper_engine.py:357:    fusion_live.apply_paper_fill(
+.\tests\test_fusion_paper_engine.py:364:    # 有效期改为 +6h：enqueue_paper_exit_order 用真实挂钟校验「expiry > now」，
+.\tests\test_fusion_paper_engine.py:369:    exit_order = fusion_live.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_engine.py:389:    result = fusion_paper_engine.match_pending_paper_orders_once(
+.\tests\test_fusion_paper_engine.py:406:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:436:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:441:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_paper_engine.py:493:    cancelled = manual_paper.cancel_order(order["order_id"])
+.\tests\test_fusion_paper_engine.py:739:    fusion_live.record_paper_event({
+.\tests\test_fusion_paper_engine.py:760:    fusion_live.approve_live_variant(
+.\tests\test_fusion_paper_engine.py:765:    order = fusion_live.enqueue_paper_order(
+.\tests\test_fusion_paper_engine.py:771:        fusion_live.apply_paper_fill(
+.\tests\test_fusion_paper_engine.py:845:    result = fusion_live.cancel_paper_order(order["order_id"], "test cancel")
+.\tests\test_fusion_paper_engine.py:859:    fusion_live.record_paper_no_fill(
+.\tests\test_fusion_paper_engine.py:863:    fusion_live.cancel_paper_order(order["order_id"], "trace test cancel")
+.\tests\test_fusion_paper_engine.py:887:    result = fusion_live.expire_pending_paper_orders(expired_at)
+.\tests\test_fusion_paper_engine.py:918:    first = fusion_paper_engine.monitor_paper_exits_once(now)
+.\tests\test_fusion_paper_engine.py:919:    second = fusion_paper_engine.monitor_paper_exits_once(now)
+.\tests\test_fusion_paper_execution_service.py:1:from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
+.\tests\test_fusion_paper_execution_service.py:2:from application.services.fusion_paper_execution import FusionPaperExecutionService
+.\tests\test_fusion_paper_execution_service.py:15:    def select_approved_variant(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:19:    def evaluate_live_candidate(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:23:    def record_paper_event(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:27:    def approve_live_variant(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:31:    def open_paper_position(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:35:    def enqueue_paper_exit_order(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:39:    def close_paper_position(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:43:    def enqueue_paper_order(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:47:    def apply_paper_fill(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:51:    def cancel_paper_order(self, *args, **kwargs):
+.\tests\test_fusion_paper_execution_service.py:59:    def evaluate_candidate_policy(snapshot, account, policy, approval):
+.\tests\test_fusion_paper_execution_service.py:63:    return FusionPaperExecutionService(
+.\tests\test_fusion_paper_execution_service.py:64:        LegacyFusionPaperExecutionGateway(fake),
+.\tests\test_fusion_paper_execution_service.py:65:        evaluate_candidate_policy=evaluate_candidate_policy,
+.\tests\test_fusion_paper_execution_service.py:69:def test_evaluate_candidate_requires_exact_approved_variant_and_records_decision():
+.\tests\test_fusion_paper_execution_service.py:71:    result = service.evaluate_candidate({
+.\tests\test_fusion_paper_execution_service.py:87:def test_evaluate_candidate_attaches_matching_approval_to_result_and_event():
+.\tests\test_fusion_paper_execution_service.py:89:    result = service.evaluate_candidate({
+.\tests\test_fusion_paper_execution_service.py:106:    service.enqueue_order({
+.\tests\test_fusion_paper_execution_service.py:111:    service.apply_fill({
+.\tests\test_fusion_paper_execution_service.py:130:        service.select_variant("demo", 1, "unknown")
+.\tests\test_fusion_paper_exit_order_reservation.py:48:    repo.approve_live_variant(
+.\tests\test_fusion_paper_exit_order_reservation.py:52:    buy = repo.enqueue_paper_order(
+.\tests\test_fusion_paper_exit_order_reservation.py:56:    entry = repo.apply_paper_fill(
+.\tests\test_fusion_paper_exit_order_reservation.py:105:        return repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_exit_order_reservation.py:154:    repo.approve_live_variant(
+.\tests\test_fusion_paper_exit_order_reservation.py:165:        repo.enqueue_paper_order(
+.\tests\test_fusion_paper_growth_index_gate.py:15:    result = fusion_paper_engine.scan_approved_signals_once()
+.\tests\test_fusion_paper_growth_index_gate.py:33:    result = fusion_paper_engine.scan_approved_signals_once()
+.\tests\test_fusion_paper_ledger_repository.py:5:def test_fusion_paper_ledger_repository_initializes_v1_schema():
+.\tests\test_fusion_paper_ledger_transactions.py:35:    repo.approve_live_variant(
+.\tests\test_fusion_paper_ledger_transactions.py:39:    return repo.enqueue_paper_order(
+.\tests\test_fusion_paper_ledger_transactions.py:50:    first = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:54:    second = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:63:    sell = repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_ledger_transactions.py:67:    exited = repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:104:    cancel_order, _, _ = _approved_order(
+.\tests\test_fusion_paper_ledger_transactions.py:108:    cancelled = repo.cancel_paper_order(cancel_order["order_id"], "test-cancel")
+.\tests\test_fusion_paper_ledger_transactions.py:110:    assert repo.get_paper_order_trace(cancel_order["order_id"])["audit_complete"] is True
+.\tests\test_fusion_paper_ledger_transactions.py:116:    expired = repo.expire_pending_paper_orders(now + timedelta(minutes=2))
+.\tests\test_fusion_paper_ledger_transactions.py:130:        repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:199:    first = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:204:    add_order = repo.enqueue_paper_order(
+.\tests\test_fusion_paper_ledger_transactions.py:215:        return repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:251:            queue.put((action, "ok", repo.cancel_paper_order(order_id, "process-race")))
+.\tests\test_fusion_paper_ledger_transactions.py:253:            result = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:269:            result = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:274:            result = repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:350:    fill = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:402:    entry = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:406:    exit_order = repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_ledger_transactions.py:417:        return repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:493:    first = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:502:    replay = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:523:    entry = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:527:    sell = repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_ledger_transactions.py:532:    first = repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:540:    replay = repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:597:    repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:608:    sell = repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_ledger_transactions.py:654:    entry = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:658:    sell = repo.enqueue_paper_exit_order(
+.\tests\test_fusion_paper_ledger_transactions.py:663:    fill = repo.apply_paper_exit_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:695:    first = repo.apply_paper_fill(
+.\tests\test_fusion_paper_ledger_transactions.py:700:        repo.apply_paper_fill(
+.\tests\test_fusion_paper_runtime.py:35:        record_equity_snapshots=lambda: calls.append("equity") or {"accounts": 1},
+.\tests\test_macd_crossover_backtest.py:52:def test_macd_crossover_keeps_open_position_as_unrealized_not_fake_fill():
+.\tests\test_macd_crossover_backtest.py:56:        position = variant["open_position"]
+.\tests\test_manual_paper_ledger_repository.py:114:    cancelled = repo.cancel_order(order["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:170:    cancelled = repo.cancel_order(sell["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:237:    first = repo.expire_order(order["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:238:    second = repo.expire_order(order["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:657:    cancelled = repo.cancel_order(order["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:707:    cancelled = repo.cancel_order(partial["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:715:    expired = repo.expire_order(expiring["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:843:        return worker.cancel_order(order["order_id"])
+.\tests\test_manual_paper_ledger_repository.py:898:            result = worker.cancel_order(order_id)
+.\tests\test_manual_paper_matching_service.py:67:    def expire_order(self, order_id):
+.\tests\test_native_backtest_review_service.py:99:        paper_account_repository=_Accounts(),
+.\tests\test_paper_methods.py:27:    fusion_live.approve_live_variant(
+.\tests\test_paper_methods.py:30:    fusion_live.approve_live_variant(
+.\tests\test_paper_methods.py:52:    fusion_live.approve_live_variant(
+.\tests\test_paper_methods.py:67:        fusion_live.approve_live_variant(
+.\tests\test_paper_methods.py:77:        order = fusion_live.enqueue_paper_order(
+.\tests\test_paper_methods.py:82:        fusion_live.apply_paper_fill(
+.\tests\test_paper_methods.py:118:    fusion_live.record_paper_event({
+.\tests\test_paper_methods.py:158:    fusion_live.approve_live_variant(
+.\tests\test_paper_methods.py:168:    order = fusion_live.enqueue_paper_order(
+.\tests\test_paper_parity.py:14:    fusion_live.approve_live_variant(
+.\tests\test_paper_parity.py:24:    order = fusion_live.enqueue_paper_order(
+.\tests\test_paper_parity.py:28:    fusion_live.apply_paper_fill(
+.\tests\test_paper_parity.py:34:    fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:25:        fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:51:        fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:88:def test_record_equity_snapshots_persists_only_complete_accounts(monkeypatch):
+.\tests\test_paper_reports.py:99:    result = paper_reports.record_equity_snapshots()
+.\tests\test_paper_reports.py:187:        fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:193:        fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:210:    fusion_live.record_paper_event({
+.\tests\test_paper_reports.py:258:    fusion_live.approve_live_variant(
+.\tests\test_paper_reports.py:268:    fusion_live.record_paper_event({
+.\tests\test_paper_risk_domain.py:5:from domains.trading.paper_risk import evaluate_live_candidate
+.\tests\test_paper_risk_domain.py:45:    result = evaluate_live_candidate(
+.\tests\test_paper_risk_domain.py:58:    result = evaluate_live_candidate(
+.\tests\test_paper_risk_domain.py:71:    result = evaluate_live_candidate(
+.\tests\test_paper_risk_domain.py:85:        evaluate_live_candidate(snapshot, account, policy, {"approved": True})
+.\tests\test_portfolio_shared_cash.py:45:    assert result["account"]["open_positions"] == 0
+.\tests\test_portfolio_shared_cash.py:96:    assert result["account"]["open_positions"] == 1
+.\tests\test_strategy_api.py:648:    strategy_run_ledger.initialize_account("cleanup-run", 100000, 8)
+.\tests\test_strategy_api.py:718:        strategy_run_ledger.initialize_account(run_id, 100000, 8)
+.\tests\test_strategy_data_file_import.py:157:def test_dry_run_does_not_initialize_an_empty_v2_database(tmp_path):
+.\tests\test_strategy_data_file_import.py:165:    repository = SQLiteStrategyRepository(str(database), initialize=False)
+.\tests\test_strategy_run_execution.py:65:            # target fill row has been inserted in record_fill's transaction.
+.\tests\test_strategy_run_execution.py:76:    child_ledger.record_fill("run-process-crash", {
+.\tests\test_strategy_run_execution.py:232:    result = strategy_run_ledger.record_fill("run-x", {
+.\tests\test_strategy_run_execution.py:254:    cancelled = execution.cancel_order("run-x", "order-x", "test_cancel")
+.\tests\test_strategy_run_execution.py:306:        strategy_run_ledger.record_fill("run-risk", {
+.\tests\test_strategy_run_execution.py:445:    strategy_run_ledger.initialize_account("run-cancel-rollback", 100000, 8)
+.\tests\test_strategy_run_execution.py:460:        execution.cancel_order("run-cancel-rollback", "order-cancel")
+.\tests\test_strategy_run_execution.py:476:    strategy_run_ledger.initialize_account("run-expire", 100000, 8)
+.\tests\test_strategy_run_execution.py:498:def test_cancel_order_same_intent_is_idempotent_and_conflicting_retry_is_rejected(monkeypatch):
+.\tests\test_strategy_run_execution.py:502:    strategy_run_ledger.initialize_account("run-cancel-idempotent", 100000, 8)
+.\tests\test_strategy_run_execution.py:515:    first = execution.cancel_order(
+.\tests\test_strategy_run_execution.py:521:    second = execution.cancel_order(
+.\tests\test_strategy_run_execution.py:534:        execution.cancel_order(
+.\tests\test_strategy_run_execution.py:542:    strategy_run_ledger.initialize_account("run-stale-cursor", 100000, 8)
+.\tests\test_strategy_run_execution.py:557:    execution.cancel_order("run-stale-cursor", "order-stale-cursor", "operator_cancel")
+.\tests\test_strategy_run_execution.py:577:def test_record_fill_replay_requires_identical_payload_for_same_fill_id(monkeypatch):
+.\tests\test_strategy_run_execution.py:580:    strategy_run_ledger.initialize_account("run-fill-replay", 100000, 8)
+.\tests\test_strategy_run_execution.py:593:    replay = strategy_run_ledger.record_fill("run-fill-replay", original)
+.\tests\test_strategy_run_execution.py:599:        strategy_run_ledger.record_fill("run-fill-replay", conflicting)
+.\tests\test_strategy_run_execution.py:605:def test_record_event_replay_rejects_conflicting_payload_for_same_event_id(monkeypatch):
+.\tests\test_strategy_run_execution.py:610:    first = strategy_run_ledger.record_event(
+.\tests\test_strategy_run_execution.py:615:    replay = strategy_run_ledger.record_event(
+.\tests\test_strategy_run_execution.py:622:        strategy_run_ledger.record_event(
+.\tests\test_strategy_run_execution.py:667:    strategy_run_ledger.initialize_account(run_id, 100000, 8)
+.\tests\test_strategy_run_execution.py:700:    return strategy_run_ledger.record_fill(run_id, {
+.\tests\test_strategy_run_execution.py:710:    execution.cancel_order(run_id, f"{run_id}-sell", "operator_cancel")
+.\tests\test_strategy_run_execution.py:738:    result = execution.cancel_order(run_id, f"{run_id}-sell", "operator_cancel")
+.\tests\test_strategy_run_execution.py:883:    strategy_run_ledger.initialize_account(run_id, 100000, 8)
+.\tests\test_strategy_run_execution.py:901:    return strategy_run_ledger.record_fill(run_id, {
+.\tests\test_strategy_run_execution.py:922:    execution.cancel_order(run_id, f"{run_id}-buy", "operator_cancel")
+.\tests\test_strategy_run_execution.py:941:    execution.cancel_order(run_id, f"{run_id}-buy", "operator_cancel")
+.\tests\test_strategy_run_execution.py:990:    strategy_run_ledger.initialize_account("run-process-crash", 100000, 8)
+.\tests\test_strategy_run_external_broker_repository.py:27:    strategy_run_ledger.initialize_account("run-v1-1", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:21:    first = ledger.initialize_account("run-a", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:22:    again = ledger.initialize_account("run-a", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:23:    second = ledger.initialize_account("run-b", 250_000, 6)
+.\tests\test_strategy_run_ledger.py:33:    event_id = ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "test"},
+.\tests\test_strategy_run_ledger.py:35:    ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "test"},
+.\tests\test_strategy_run_ledger.py:37:    ledger.record_event("run-b", "BUY_SIGNAL", {"reason": "other"},
+.\tests\test_strategy_run_ledger.py:48:    ledger.initialize_account("run-a", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:104:    ledger.initialize_account("run-a", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:105:    ledger.initialize_account("run-b", 50_000, 5)
+.\tests\test_strategy_run_ledger.py:120:    ledger.initialize_account("run-a", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:121:    ledger.initialize_account("run-b", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:148:    applied = ledger.record_fill("run-a", fill)
+.\tests\test_strategy_run_ledger.py:153:    duplicate_fill = ledger.record_fill("run-a", fill)
+.\tests\test_strategy_run_ledger.py:167:    ledger.initialize_account("run-macd", 100_000, 8)
+.\tests\test_strategy_run_ledger.py:193:    partial = ledger.record_fill("run-macd", {
+.\tests\test_strategy_run_ledger.py:202:    complete = ledger.record_fill("run-macd", {
+.\tests\test_strategy_run_ledger_audit.py:99:            result = child_ledger.record_fill("race-run", {
+.\tests\test_strategy_run_ledger_audit.py:137:            result = child_execution.cancel_order("race-run", "race-sell", "same-intent")
+.\tests\test_strategy_run_ledger_audit.py:149:    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:225:    child_ledger.record_fill("after-commit-run", {
+.\tests\test_strategy_run_ledger_audit.py:239:    strategy_run_ledger.initialize_account("after-commit-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:354:    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:434:    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:567:            # event_type is a bound SQL parameter in record_fill(); matching
+.\tests\test_strategy_run_ledger_audit.py:606:        child_execution.cancel_order("crash-run", "crash-order", "crash-test")
+.\tests\test_strategy_run_ledger_audit.py:618:    strategy_run_ledger.initialize_account("crash-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:688:    child_ledger.record_fill("partial-recovery-run", {
+.\tests\test_strategy_run_ledger_audit.py:715:    strategy_run_ledger.initialize_account("partial-recovery-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:768:    replay = strategy_run_ledger.record_fill("partial-recovery-run", {
+.\tests\test_strategy_run_ledger_audit.py:788:        terminal = strategy_run_execution.cancel_order(
+.\tests\test_strategy_run_ledger_audit.py:792:        strategy_run_execution.cancel_order(
+.\tests\test_strategy_run_ledger_audit.py:862:        child_execution.cancel_order(
+.\tests\test_strategy_run_ledger_audit.py:878:    strategy_run_ledger.initialize_account("partial-terminal-run", 100000, 8)
+.\tests\test_strategy_run_ledger_audit.py:893:    strategy_run_ledger.record_fill("partial-terminal-run", {
+.\tests\test_strategy_run_ledger_audit.py:941:        strategy_run_execution.cancel_order(
+.\tests\test_strategy_run_ledger_audit.py:944:        strategy_run_execution.cancel_order(
+.\tests\test_strategy_run_review_repository.py:69:    strategy_run_ledger.initialize_account("run-review-1", 100_000)
+.\tests\test_strategy_run_review_repository.py:180:    strategy_run_ledger.initialize_account("run-review-1", 100_000)
+.\tests\test_strategy_set_api.py:157:    rs_store.record_events([{"event_type": "pool", "strategy_id": "rs_t_api_review", "version": version,
+.\tests\test_strategy_set_engine.py:194:    assert result["open_positions"] == 0 and result["metrics"]["trades"] == 1
+.\tests\test_strategy_set_engine.py:280:        assert item["open_positions"] == 0                    # 不过夜
+.\tests\test_strategy_set_store.py:71:    assert rs_store.record_events([event, {**event, "event_type": "blocked", "category": "gate"}], "paper") == 2
+.\tests\test_strategy_set_store.py:72:    assert rs_store.record_events([event], "paper") == 0               # 重复写入被忽略
+.\tests\test_strategy_set_store.py:73:    assert rs_store.record_events([event], "replay") == 1              # 来源不同，各自记账
+.\tests\test_strategy_set_store.py:88:    rs_store.record_fill(fill, "paper")
+.\tests\test_strategy_set_store.py:89:    rs_store.record_fill(fill, "paper")                                # 同一Bar只记一次
+.\tests\test_strategy_set_store.py:90:    rs_store.record_fill({**fill, "bar_end": "2026-10-22 10:02:00", "quantity": 50}, "paper")
+.\tests\test_strategy_set_store.py:163:    from application.services.strategy_set_preset_initializer import (
+.\tests\test_strategy_set_store.py:164:        initialize_builtin_strategy_set_presets,
+.\tests\test_strategy_set_store.py:205:    first = initialize_builtin_strategy_set_presets(repository, presets.PRESETS)
+.\tests\test_strategy_set_store.py:213:    second = initialize_builtin_strategy_set_presets(repository, presets.PRESETS)
+.\tests\test_strategy_v2_composition.py:36:        "BacktestRunRepository", "SQLitePaperAccountRepository",
+.\tests\test_strategy_v2_composition.py:49:def test_read_only_strategy_catalog_does_not_initialize_strategy_database(monkeypatch, tmp_path):
+.\tests\test_v1_database_adapter.py:11:def test_v1_database_adapter_initializes_existing_schema_and_additive_columns(
+.\tests\test_v1_database_adapter.py:62:    def initialize():
+.\tests\test_v1_database_adapter.py:80:    threads = [threading.Thread(target=initialize) for _ in range(workers)]
+.\tests\test_v1_database_adapter.py:288:    # interrupted additive migration, rather than leaving a half-initialized DB.
+.\tests\test_v2_schema_audit.py:6:from backend.strategy_v2.infrastructure.paper_account_repository import (
+.\tests\test_v2_schema_audit.py:7:    SQLitePaperAccountRepository,
+.\tests\test_v2_schema_audit.py:21:    SQLitePaperAccountRepository(database)
+.\tests\test_v2_schema_audit.py:26:    SQLitePaperAccountRepository(database)

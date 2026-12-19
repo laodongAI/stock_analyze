@@ -6,6 +6,7 @@ The V1 market database and V2 strategy database remain separate settings.
 from __future__ import annotations
 
 import os
+from infrastructure.persistence.sqlite.paths import strategy_market_database_path
 from typing import Any
 
 
@@ -14,7 +15,7 @@ def strategy_database_path() -> str:
 
 
 def market_database_path() -> str:
-    return os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+    return strategy_market_database_path()
 
 
 def strategy_repository() -> Any:
@@ -69,7 +70,7 @@ def external_broker_evidence_repository() -> Any:
 
 def v1_eastmoney_deal_reader() -> Any:
     from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import V1EastMoneyDealReader
-    return V1EastMoneyDealReader(market_database_path())
+    return V1EastMoneyDealReader(os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"))
 
 
 def v1_backtest_preflight() -> Any:
@@ -198,8 +199,12 @@ def strategy_catalog_read_service() -> Any:
     from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
     from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES
 
+    from pathlib import Path
+    from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+
+    path = strategy_database_path()
     return StrategyCatalogService(
-        repository=strategy_repository(),
+        repository=SQLiteStrategyRepository(path, initialize=False) if Path(path).is_file() else None,
         node_registry=BUILTIN_NODE_REGISTRY,
         feature_types=DEFAULT_FEATURE_TYPES,
     )

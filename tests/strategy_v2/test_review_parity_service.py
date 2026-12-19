@@ -194,6 +194,7 @@ def test_parity_service_rejects_uncompleted_run_or_non_five_minute_evidence(tmp_
     evidence = _evidence()
     evidence[0]["timeframe"] = "15m"
     evidence[0]["payload"]["timeframe"] = "15m"
+    evidence[0]["payload"]["market_bar"]["timeframe"] = "15m"
     _rehash(evidence[0])
     with __import__("pytest").raises(service_module.ReviewParityUnavailable, match="5m"):
         service_module._frame_from_evidence(evidence)

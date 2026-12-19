@@ -129,3 +129,34 @@ def test_typed_strategy_import_preserves_all_native_versions_and_is_idempotent(
     repeated = import_v1_typed_strategy_versions_native()
     assert repeated["imported_count"] == 2
     assert len(target.list_versions(asset["asset_id"])) == 2
+
+def test_migrate_four_role_combination_reuses_draft(isolated_legacy_store, tmp_path, monkeypatch):
+    from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+    from backend.strategy_v2.application.v1_typed_strategy_migration import import_v1_typed_strategy_versions_native
+
+    db = str(tmp_path / "combination.db")
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", db)
+    refs = {}
+    for role in ("selection", "buy", "sell", "risk"):
+        sid = "typed." + role
+        refs[role] = {"strategy_id": sid, "version": 1}
+        strategy_repository.create_version(StrategyVersion(
+            strategy_id=sid, version=1, kind=StrategyKind(role),
+            lifecycle=StrategyLifecycle.DRAFT, definition={"role": role},
+        ), sid)
+    strategy_repository.create_version(StrategyVersion(
+        strategy_id="combo", version=1, kind=StrategyKind.COMBINATION,
+        lifecycle=StrategyLifecycle.DRAFT, definition={
+            "refs": refs, "account": {"initial_cash": 123},
+            **{role + "_strategy_id": ref["strategy_id"] for role, ref in refs.items()},
+            **{role + "_version": ref["version"] for role, ref in refs.items()},
+        },
+    ), "Combo")
+    for _ in range(2):
+        result = import_v1_typed_strategy_versions_native(db)
+        assert result["imported_count"] == 5
+        assert result["execution_enabled"] is False
+    suites = SQLiteSuiteRepository(db)
+    rows = suites.list_suites()
+    assert len(rows) == 1 and rows[0]["status"] == "draft"
+    assert set(suites.get_version(rows[0]["suite_id"], 1)["bindings"]) == set(refs)

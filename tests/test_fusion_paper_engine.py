@@ -16,7 +16,7 @@ def _install_memory_db(monkeypatch):
     return connection
 
 
-def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pending(monkeypatch):
+def _prepare_approved_scanner(monkeypatch):
     conn = _install_memory_db(monkeypatch)
     fusion_live.approve_live_variant(
         "scanner-demo", 3, "bull", "approved-variant", "balanced",
@@ -99,6 +99,32 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
                 "score": pd.Series([0.9])}
     monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "build_fusion_signals", fake_signals)
 
+    return conn
+
+
+def test_scanner_recovers_signal_after_event_write_failure(monkeypatch):
+    conn = _prepare_approved_scanner(monkeypatch)
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_signal BEFORE INSERT ON fusion_paper_event
+        WHEN NEW.event_type = 'signal'
+        BEGIN SELECT RAISE(ABORT, 'injected signal failure'); END
+    """)
+    now = datetime.now()
+    fusion_paper_engine.scan_approved_signals_once(now)
+    conn.rollback()
+    conn.execute("DROP TRIGGER fail_signal")
+    fusion_paper_engine.scan_approved_signals_once(now)
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
+    signals = conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='signal'"
+    ).fetchone()[0]
+    if signals == 0:
+        pytest.xfail("FP-MAP-02: pending order prevents signal recovery on rescan")
+    assert signals == 1
+
+
+def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pending(monkeypatch):
+    conn = _prepare_approved_scanner(monkeypatch)
     now = datetime.now()
     result = fusion_paper_engine.scan_approved_signals_once(now)
     assert result["market_regime"] == "bull"
