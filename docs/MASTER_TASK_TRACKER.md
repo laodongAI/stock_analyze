@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `56a70a4ba012fa82229ca4cf239cd2273b73139b`  
+> **最近核对基线：** `364139ea05e1b7316181576bbae797440072347c`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -127,7 +127,7 @@
 | R-03 | V1→V2 策略迁移的完整性和行为等价性尚未证明 | 已发现 | parity 未证明/不同/不支持的策略不得开放执行 |
 | R-04 | Worker 管理与执行安全状态机不是同一能力 | 已发现 | 需要持久化状态、重启恢复和对账门禁 |
 | R-05 | 本地两套 SQLite 数据库未由本轮远端检查核验 | 待本地验收 | 不得假设 schema、历史数据或账本平衡正常 |
-| R-06 | Worker 异常处理策略不一致，线程可能在持久化失败后继续执行，且缺少统一恢复门禁 | 已发现，待故障验证 | Fusion runtime、Strategy Set Live、Strategy Set Evolution 各自捕获异常并继续/记录；Worker Supervisor 只管理进程内线程与 Redis/Mongo，不等于执行安全状态机。需统一定义 degraded/suspended、重启对账与人工恢复条件。 |
+| R-06 | Worker 异常处理策略不一致，线程可能在持久化失败后继续执行，且缺少统一恢复门禁 | 已发现，待故障验证 | Market Sync/Data Scope/EM Sync/公告/CB Events/Terms/Selfopt/T+0/Alert/Trade monitor/Fusion Paper/Strategy Set Live/Evolution 的 retry/skip 行为不同；Fusion 与 Strategy Set 可能在持久化失败后继续循环。`start_background_services` rollback tuple 和 `stop_background_services` 顺序调用未对每个 stop hook 做异常隔离，单个 hook 抛异常可能中断后续清理。需统一定义 degraded/suspended、重启对账与人工恢复条件，并补启动失败/停止失败/线程异常故障注入。 |
 | R-07 | GitHub Actions hosted Runner 未分配，CI job 在步骤执行前失败 | 已确认，阻塞 CI 证据 | 基线 `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987` 的 CI backend/frontend jobs 和 runner-probe Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`；后续提交 `b989f48c628bf974e905d61fba2089e12fe824db` 的 CI/Windows jobs 仍同样失败。不是代码测试失败，也不是测试通过。需恢复 Actions Runner 分配后重跑。 |
 | R-08 | V1 行情数据库路径配置存在双入口 | 已发现，待本地配置核对 | `stock_analysis.store.DB_PATH` 固定为 `data_cache/store.db`；`app.strategy_v2_composition.market_database_path()` 读取 `V1_MARKET_DB_PATH`，默认也是 `data_cache/store.db`。若环境变量被设置为不同文件，V1 与 V2 会读取不同的行情库。审计时必须核对环境变量与真实文件路径。 |
 | R-09 | V2 Paper 仓储操作与 API/应用层执行链未闭环 | 已发现，待调用方核实 | `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`；当前 V2 router 暴露账户创建/查询/对账、外部委托映射和外部成交证据导入；`ExternalBrokerEvidenceIngestionService` 仅持久化外部成交候选，不将其写成 V2 内部 Fill。Composition Root 注入 Paper repo 的服务主要用于时间线/证据/复盘查询。需确认仓储写操作是否存在其他调用方，不能把 repo 方法存在视为 V2 Paper 执行已接通。 |
