@@ -223,3 +223,40 @@ broker order id↔internal order id↔run/strategy/intent 唯一映射；覆盖 
 - [ ] P0-05 本地双库 schema/数据审计完成后才可进入 schema 改造。
 
 **当前结论：P0-03 进行中，不满足关闭条件。**
+
+
+## 10. 2026-12-19 追加核验：V2 Paper Repository 事务与恢复语义
+
+本节基于 main 当前文件 `backend/strategy_v2/infrastructure/paper_account_repository.py` 的逐方法源码核对。它补充 Repository 内部写入语义，但不等于已经闭合所有调用方。
+
+### 10.1 已确认的写入方法与事务边界
+
+| 方法 | 状态/写入行为 | 幂等与事务证据 | 仍需核验 |
+|---|---|---|---|
+| `create_account` | 创建账户并写 ACCOUNT_OPENED event | `BEGIN IMMEDIATE`，账户与事件同事务；event key 为 account-open:{account_id} | Application/Router 调用方与重复创建入口 |
+| `submit_order` | 校验 account/run/snapshot/strategy version；BUY 冻结现金，SELL 冻结可卖数量；写 open order 和 ORDER_SUBMITTED | `BEGIN IMMEDIATE`；idempotency_key 唯一；相同 key 不同参数抛 IdempotencyConflict；冻结与订单/event 同事务 | 订单创建是否由任何 API/worker/CLI 直接调用；是否存在风险评估/Guard admission |
+| `record_fill` | 校验 open/partial、成交时间晚于 signal、数量/限价；更新现金/冻结/持仓/order；写 immutable fill、FIFO lot allocation、FILL_RECORDED | `BEGIN IMMEDIATE`；fill idempotency_key 唯一；同 key 不同参数冲突；fill、position/cash、FIFO、ledger event 同事务 | 调用方、fill source authority、partial fill/duplicate/out-of-order/cancel race 的实际测试证据 |
+| `cancel_order` | 释放 BUY frozen_cash 或 SELL frozen_quantity；订单转 cancelled；写 ORDER_CANCELLED | `BEGIN IMMEDIATE`；有 cancel idempotency_key，但 terminal 状态提前返回；未见独立 cancel receipt 表 | 相同 key 不同参数冲突语义、cancel/fill race、API 调用方 |
+| `expire_order` | 与 cancel 类似，释放 reservation 并转 expired | `BEGIN IMMEDIATE`；event key expire:{idempotency_key} | 到期 worker/调用方及并发边界 |
+| `mark_order_bar_processed` | 每个完成 Bar 只推进一次 bars_waited 与 timestamp | `BEGIN IMMEDIATE`；相同 timestamp 幂等返回，时间倒退拒绝；event key 含 order+timestamp | 撮合 Worker 实际调用位置及提交顺序 |
+| `reconcile_account` | 由 immutable fills 重建现金/持仓，并检查 open order reservation、ledger event 关联 | 只读核对并返回 differences，不自动修复账本 | 是否在 Worker restart/账户启用/下单前强制执行；差异是否阻断新单 |
+
+### 10.2 重要边界与潜在缺口
+
+1. Repository 具备比“简单 CRUD”更完整的事务能力：submit/fill/cancel/expire/Bar progress 均在 SQLite `BEGIN IMMEDIATE` 下执行，成交同时更新 FIFO lot 与 append-only ledger event。不能把它描述成无事务写入。
+2. 这些方法仍然是 Repository 层能力。当前审计尚未取得全仓 Python caller 的完整清单，也未发现 Router 中原生 Paper submit/fill/cancel Application use case 的明确接线；不能据此认定方法无人调用或已经形成可用执行链。
+3. `reconcile_account` 目前是显式只读对账方法；源码存在不等于启动恢复流程必然调用，更不等于 mismatch 会自动触发 Guard SUSPENDED。
+4. `cancel_order` 对已终态订单直接返回现有记录，当前实现没有验证重复 cancel key 是否绑定相同参数；该语义应进入幂等冲突与并发测试矩阵。
+5. `record_fill` 对成交时间仅要求晚于 signal timestamp；是否严格按执行 Bar 顺序拒绝乱序，不能只凭该检查推断。execution_sequence 是落库时分配的序号，不等于外部市场成交时间排序证明。
+6. FIFO lots/allocations 有 immutable trigger，SELL 分配不足会抛错；需要验证 legacy fill 回填遇到缺口时 schema transaction 是否整体回滚，以及历史 lot 已存在但不完整时的修复/阻断策略。
+
+### 10.3 RQ 与整改任务映射
+
+- **RQ-03 / P0-03：** 建立 V2 Paper Repository 全仓调用方矩阵，逐项记录 caller、account scope、risk assessment、Guard、transaction、idempotency、exception handling；在未有原生 Application use case 前，禁止将 repository method 暴露为无门禁直接写入口。
+- **RQ-05 / P0-04：** Worker 恢复必须显式调用 account reconciliation；任何差异进入 DEGRADED/SUSPENDED，不得仅记录日志后继续新开仓。
+- **RQ-09 / P0-03：** 设计并实现 PaperOrderApplicationService（名称可在契约评审时确定），封装 submit/cancel/expire/fill admission、reservation、状态机和审计；外部 OCR/broker evidence 先进入候选/人工映射，不得直接当内部 Fill。
+- **RQ-11 / P3-03：** external order/trade id、internal order/fill id、execution sequence 与 FIFO allocation 建立可审计映射，明确乱序与重复事件规则。
+
+### 10.4 当前结论
+
+V2 Paper Repository 的本地事务和账本能力已进一步细化，但 API/Application caller、worker caller 和外部 evidence 到内部 Fill 的闭环仍未全部核实。P0-03 继续进行中；本节不构成实现验收或账本 schema 修改许可。
