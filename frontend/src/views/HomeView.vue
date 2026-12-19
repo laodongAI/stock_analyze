@@ -148,7 +148,8 @@ function notifySignalArrivals(list: AlertItem[]) {
   fresh.forEach((a) => seenAlertKeys.value.add(`${a.time}${a.code}${a.kind}`));
   if (!alertsInitialized) { alertsInitialized = true; return; }
   // 方向统一使用 alertKind 分类器；未知方向只提示风险，不生成买卖建议。
-  const actionable = fresh.filter((a) => alertSide(a.kind) !== "neutral" || a.kind.includes("止损"));
+  const actionable = fresh.filter((a) => alertSide(a.kind) !== "neutral"
+    || ["止损", "强赎", "退市", "临停", "风险"].some((word) => a.kind.includes(word)));
   actionable.slice(0, 3).forEach((a) => {
     const side = alertSide(a.kind);
     const hint = side === "buy" ? "买入方向信号" : side === "sell" ? "卖出方向/风险信号" : "风险提醒，方向待人工确认";

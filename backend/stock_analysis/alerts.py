@@ -586,7 +586,10 @@ class AlertEngine:
                     sh15 = None
                 sig = build_signals(df, BOND_MINUTE_PARAMS, sh, cyb, "any", index_min_df=sh15)
                 last = sig.iloc[-1]
-                signal_evidence = {key: last.get(key) for key in ("breakout", "stag_bull", "turn_up", "turn_dn")}
+                signal_evidence = {
+                    key: (bool(last.get(key)) if pd.notna(last.get(key)) else None)
+                    for key in ("breakout", "stag_bull", "turn_up", "turn_dn")
+                }
                 if bool(last["breakout"]):
                     found.append((code, name, "放量突破",
                                   f"现价{row['trade']:.2f} 涨{row['changepercent']:.2f}% 突破近32根高点", ""))
@@ -649,7 +652,7 @@ class AlertEngine:
         # 只在盘中提示，作为短线止盈/不追高依据。
         try:
             df15 = fetch_bond_kline(code, "15")
-            snapshot_frames.setdefault("bond_15m", df15)
+            snapshot_frames["bond_15m_q5"] = df15
             if len(df15) >= 25 and trading:
                 b = df15.iloc[-2] if len(df15) > 1 else None   # 最近一根已完成 bar
                 cur = df15.iloc[-1]
