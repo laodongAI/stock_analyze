@@ -1186,6 +1186,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <el-button size="small" text @click="closeSideChart">✕ 收起</el-button>
     </div>
     <div class="sc-body">
+      <div class="sc-legend hint">策略信号（非成交） · 峰谷/支撑阻力为结构参考 · 实盘成交尚未接入此图</div>
       <EastMoneyPanels :chart="sideQuad?.charts?.bond" :swings="sideSwings" :sr-lines="sideSrLines" />
     </div>
   </el-card>
@@ -1213,6 +1214,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .sc-price { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sc-periods { margin-left: auto; }
 .sc-body { flex: 1; min-height: 0; }
+.sc-legend { padding: 2px 4px 5px; }
 /* 预警流行背景色（用户建议 #4）：买入淡红/卖出淡绿/其余淡灰，hover 加深 */
 :deep(.el-table .row-buy td.el-table__td) { background: rgba(231, 76, 60, 0.07); }
 :deep(.el-table .row-sell td.el-table__td) { background: rgba(39, 174, 96, 0.07); }
