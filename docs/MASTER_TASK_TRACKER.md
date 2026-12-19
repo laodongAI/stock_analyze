@@ -301,3 +301,6 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 - P6-01/P6-02：仍阻塞；当前 main 对应 workflow 未提供真实 Runner 执行证据。
 
 本轮只做源码与 workflow 元数据核验，没有修改交易逻辑、数据库 schema 或自动交易开关，也没有运行本地测试。
+
+
+补充核验：CI run 50443808349 的 Backend tests (Ubuntu) job 155646071854 与 Frontend typecheck and build (Ubuntu) job 155646072034 均 runner_id=0、steps=[]；Windows run 50443808350 的 Backend tests (Windows) job 155646071560 同样 runner_id=0、steps=[]。因此当前 main 的 pytest、前端 typecheck/build、Windows backend tests 均没有真实执行证据。
