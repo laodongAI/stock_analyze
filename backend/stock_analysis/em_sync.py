@@ -1180,13 +1180,13 @@ def _age_seconds(ts: str | None) -> int | None:
     return None
 
 
-def list_positions() -> list:
+def list_positions(*, connection=None) -> list:
     """读取本地持仓（已含现价重算的盈亏）。
 
     num==0 的行是「当日已清仓」，客户端仍会显示以保留当日盈亏，
     这里用 cleared 标记出来，前端不应把它当成在持仓位。
     """
-    rows = _conn().execute(
+    rows = (connection if connection is not None else _conn()).execute(
         "SELECT code,name,num,avail,cost,buy_price,last,pnl_amt,pnl_pct,"
         "day_pnl,day_pnl_pct,updated_at FROM em_position ORDER BY code").fetchall()
     keys = ["code", "name", "num", "avail", "cost", "buy_price", "last", "pnl_amt",
@@ -1224,9 +1224,9 @@ def live_held_codes(max_age_seconds: float = 180.0) -> set[str] | None:
         "SELECT code FROM em_position WHERE num > 0")}
 
 
-def latest_account():
+def latest_account(*, connection=None):
     """读取最近一次资金快照；没有则返回 None。"""
-    row = _conn().execute(
+    row = (connection if connection is not None else _conn()).execute(
         "SELECT ts,total,avail,market_value,withdraw,position_pnl,day_pnl "
         "FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
     if not row:

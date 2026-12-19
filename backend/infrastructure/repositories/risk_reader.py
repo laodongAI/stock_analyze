@@ -1,0 +1,127 @@
+"""Pinned, read-only ledger views. Do not initialize databases on a risk query."""
+from contextlib import closing, contextmanager
+from pathlib import Path
+import sqlite3
+
+from application.services.risk_advisor import RiskAccountNotFound
+from backend.strategy_v2.application.errors import BuyReservationError
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from stock_analysis import em_sync
+
+
+@contextmanager
+def snapshot(path):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        yield db
+
+
+def rows(db, sql, *args):
+    return [dict(row) for row in db.execute(sql, args)]
+
+
+class RiskReader:
+    def __init__(self, store, strategy, market):
+        self.store, self.strategy, self.market = store, strategy, market
+
+    def accounts(self):
+        accounts, unavailable = [], []
+        for ledger, path, query in (
+            ("live_account", self.store, "SELECT 'eastmoney', '东方财富' FROM em_account LIMIT 1"),
+            ("manual_paper", self.store, "SELECT account_id,account_name FROM fusion_manual_account ORDER BY created_at DESC"),
+            ("v2_paper", self.strategy, "SELECT account_id,name FROM paper_accounts ORDER BY created_at DESC"),
+        ):
+            try:
+                with snapshot(path) as db:
+                    accounts.extend({"ledger_type": ledger, "account_id": key, "name": name}
+                                    for key, name in db.execute(query))
+            except sqlite3.Error:
+                unavailable.append(ledger)
+        return {"accounts": accounts, "unavailable": unavailable}
+
+    def read(self, ledger, account_id, target=None):
+        path = self.strategy if ledger == "v2_paper" else self.store
+        with snapshot(path) as db:
+            data = {"live_account": self._live, "manual_paper": self._manual,
+                    "v2_paper": self._v2}[ledger](db, account_id)
+        codes = {p["code"] for p in data["positions"] + data["orders"]}
+        if target:
+            codes.add(target)
+        data["market"] = self._market(codes)
+        return data
+
+    @staticmethod
+    def _live(db, key):
+        account = em_sync.latest_account(connection=db)
+        if key != "eastmoney" or not account:
+            raise RiskAccountNotFound
+        positions = [
+            dict(code=p["code"], name=p["name"], quantity=p["num"], cost=p["cost"],
+                 mark=p["last"], as_of=p["updated_at"], available=p["avail"])
+            for p in em_sync.list_positions(connection=db) if p["num"] != 0
+        ]
+        return dict(account=account, positions=positions, orders=[])
+
+    @staticmethod
+    def _manual(db, key):
+        account = db.execute("""SELECT available_cash,frozen_cash,updated_at,status
+            FROM fusion_manual_account WHERE account_id=?""", (key,)).fetchone()
+        if not account:
+            raise RiskAccountNotFound
+        positions = rows(db, """SELECT code,quantity,average_cost cost,last_price mark,updated_at as_of
+            FROM fusion_manual_position WHERE account_id=? AND quantity<>0 ORDER BY code""", key)
+        orders = rows(db, """SELECT code,side,limit_price,stop_price,requested_quantity,filled_quantity,
+            requested_quantity-filled_quantity remaining,reserved_cash,status,updated_at
+            FROM fusion_manual_order WHERE account_id=? AND
+            (status IS NULL OR status NOT IN ('filled','cancelled','expired','rejected')
+             OR reserved_cash IS NULL OR ABS(reserved_cash)>0.000001) ORDER BY created_at""", key)
+        stops = {}
+        for row in db.execute("""SELECT s.code,s.status,s.requested_quantity,s.filled_quantity,
+                s.stop_price,o.limit_price,o.filled_quantity
+            FROM fusion_manual_stop s LEFT JOIN fusion_manual_order o
+                ON o.order_id=s.parent_order_id AND o.account_id=s.account_id AND o.code=s.code AND o.side='BUY'
+            WHERE s.account_id=? AND (s.status IS NULL OR s.status NOT IN ('filled','cancelled'))""", (key,)):
+            stops.setdefault(row[0], []).append(row[1:])
+        return dict(account=dict(account), positions=positions, orders=orders, stops=stops)
+
+    @staticmethod
+    def _v2(db, key):
+        account = db.execute("SELECT * FROM paper_accounts WHERE account_id=?", (key,)).fetchone()
+        if not account:
+            raise RiskAccountNotFound
+        positions = rows(db, """SELECT symbol code,quantity,average_price cost,
+            quantity-frozen_quantity available FROM paper_positions
+            WHERE account_id=? AND quantity<>0 ORDER BY symbol""", key)
+        orders = rows(db, """SELECT symbol code,side,limit_price,remaining_quantity remaining,
+            reserved_cash,status,created_at FROM paper_orders WHERE account_id=?
+            AND (status NOT IN ('cancelled','expired','filled') OR reserved_cash<>0)
+            ORDER BY created_at""", key)
+        try:
+            reserves = SQLitePaperAccountRepository._buy_reservations(db, account)
+        except BuyReservationError as exc:
+            raise ValueError(str(exc)) from exc
+        return dict(account=dict(account), positions=positions, orders=orders, reserves=reserves)
+
+    def _market(self, codes):
+        # Missing partitions must not hide the other evidence or the account itself.
+        result = {code: {} for code in sorted(codes)}
+        if not codes:
+            return result
+        for path, section, sql in (
+            (self.market, "tick", """SELECT ts,price,name,trading_status,market_phase,best_bid,best_ask
+                FROM market_tick WHERE code=? ORDER BY ts DESC LIMIT 1"""),
+            (self.store, "profile", """SELECT name,expire_date,updated_at
+                FROM bond_profile WHERE code=?"""),
+            (self.store, "events", """SELECT event_type,event_status,announced_date,effective_date,
+                last_trade_date,redemption_date,observed_at,source FROM bond_profile_event_history
+                WHERE code=? ORDER BY observed_at DESC,id DESC LIMIT 3"""),
+        ):
+            try:
+                with snapshot(path) as db:
+                    for code in result:
+                        records = rows(db, sql, code)
+                        result[code][section] = records if section == "events" else next(iter(records), None)
+            except sqlite3.Error:
+                continue
+        return result

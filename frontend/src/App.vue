@@ -20,6 +20,7 @@ const primaryTabs = [
   { path: "/detail", label: "行情图表" },
   { path: "/trade", label: "交易工作台" },
   { path: "/positions", label: "资金持仓" },
+  { path: "/risk", label: "风控师" },
 ];
 const combinationTab = { path: "/strategy-combinations", label: "套餐审批与运行（兼容）" };
 const assetTabs = [
@@ -44,7 +45,7 @@ const accountTabs = [
 const systemTabs = [{ path: "/ops", label: "系统运维" }];
 // 数字快捷键固定为七个高频工作区，不再随菜单项数量变化。
 const shortcutTabs = [
-  ...primaryTabs,
+  ...primaryTabs.slice(0, 4),
   assetTabs[0],
   executionTabs[0],
   researchTabs[0],

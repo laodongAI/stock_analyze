@@ -1,0 +1,187 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import sqlite3
+
+from fastapi import FastAPI, Response
+from fastapi.testclient import TestClient
+import pytest
+
+from api.auth.auth import set_auth_cookie
+from api.v1.routers.risk import bp
+from app.dependencies import get_risk_advisor
+from app.middleware import install_middleware
+from application.services.risk_advisor import RiskAdvisor, fresh
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+from infrastructure.repositories.risk_reader import RiskReader, snapshot
+from stock_analysis.config import BOND_COST
+
+ROOT = "/api/v1/risk"
+BUY = dict(ledger_type="manual_paper", code="123001", quantity=100, limit_price=100, stop_price=95)
+
+
+@pytest.fixture
+def env(tmp_path):
+    path = tmp_path / "ledger.db"
+
+    def connect():
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        return db
+
+    fusion = FusionPaperLedgerRepository(connection_factory=connect)
+    fusion.ensure_schema()
+    key = fusion.create_manual_paper_account("测试", 100_000)["account_id"]
+    manual = ManualPaperLedgerRepository(connection_factory=connect)
+    manual.ensure_schema()
+    v2 = SQLitePaperAccountRepository(str(tmp_path / "v2.db"))
+    reader = RiskReader(path, v2.database_path, path)
+    service = RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage)
+    app = FastAPI()
+    install_middleware(app)
+    app.include_router(bp)
+    app.dependency_overrides[get_risk_advisor] = lambda: service
+
+    @app.get("/auth")
+    def auth():
+        return set_auth_cookie(Response())
+
+    client = TestClient(app)
+    client.get("/auth")
+    return client, key, manual, v2, path
+
+
+def preview(env, **kwargs):
+    client, key, *_ = env
+    return client.post(ROOT + "/assessments/orders", json={**BUY, "account_id": key, **kwargs})
+
+
+def assess(env, ledger="manual_paper", key=None):
+    return env[0].get(f"{ROOT}/accounts/{ledger}/{key or env[1]}/assessment")
+
+
+def codes(report):
+    return {r["rule_id"] for r in report["rule_results"]}
+
+
+def test_cookie_scope_no_writes_and_empty_book(env):
+    client, key, _, _, path = env
+    before = path.read_bytes()
+    assert client.get(ROOT + "/accounts").json()["unavailable"] == ["live_account"]
+    assert assess(env, "v2_paper").status_code == 404
+    assert assess(env, "unknown").status_code == 422
+    result = assess(env)
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json()["positions"] == [] and result.json()["decision"] == "WARN"
+    report = preview(env).json()
+    assert report["decision"] == "DATA_UNAVAILABLE" and not report["execution_authorized"]
+    assert report["guard"] is None
+    assert {"MARKET_STATUS", "QUOTE_TIME", "EVENT_COVERAGE"} <= codes(report)
+    assert report["trial"]["risk_budget"] == 2000
+    assert path.read_bytes() == before
+    with snapshot(path) as db, pytest.raises(sqlite3.OperationalError):
+        db.execute("DELETE FROM fusion_manual_account")
+    client.cookies.clear()
+    assert client.get(ROOT + "/accounts").status_code == 401
+    assert assess(env).status_code == preview(env).status_code == 401
+
+
+@pytest.mark.parametrize("change", [
+    {"code": "abc123"}, {"code": "１２３００１"}, {"quantity": 15}, {"quantity": True},
+    {"quantity": -10}, {"limit_price": "NaN"}, {"stop_price": 100}, {"stop_price": 0},
+    {"ledger_type": "live_account"}, {"ledger_type": "v2_paper"}, {"risk_reducing": True},
+    {"side": "SELL"}, {"equity": 900000}, {"stop_price": 0.1234},
+])
+def test_order_contract(env, change):
+    assert preview(env, **change).status_code == 422
+
+
+def test_multiple_blockers_and_no_missing_db_creation(env, tmp_path):
+    report = preview(env, quantity=1200).json()
+    assert report["decision"] == "DATA_UNAVAILABLE"
+    assert {"CASH", "STOP_BUDGET"} <= codes(report)
+    assert report["trial"]["budget_max"] == 390
+    cash = preview(env, quantity=1000, stop_price=99.99).json()
+    assert cash["trial"]["budget_max"] == 990
+    assert "CASH" in codes(cash) and "STOP_BUDGET" not in codes(cash)
+    missing = tmp_path / "unknown.db"
+    assert not RiskReader(missing, missing, missing).accounts()["accounts"]
+    assert not missing.exists()
+
+
+def test_partial_fill_reservations_and_broken_protection(env):
+    _, key, repo, _, path = env
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(key, "123001", "BUY", 100, 100,
+                              (now - timedelta(minutes=2)).isoformat(),
+                              (now + timedelta(minutes=20)).isoformat(), stop_price=95)
+    before = preview(env).json()["trial"]
+    assert Decimal(before["pending_risk"]) == Decimal("512")
+    assert Decimal(before["protected_risk"]) == 0
+    assert Decimal(preview(env, code="123002").json()["trial"]["pending_risk"]) == 0
+    repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now - timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda order, position: dict(
+            filled=True, quantity=50, price=99, fee=1, slippage=0.001,
+            reserve_part=order["reserved_cash"] / 2, cash_cost=4951, position_quantity=50,
+            average_cost=99, entry_fee=1))
+    report = preview(env).json()
+    assert report["orders"][0]["remaining"] == 50
+    assert report["positions"][0]["protected_risk"] == 256
+    assert Decimal(report["trial"]["pending_risk"]) == Decimal("256")
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE fusion_manual_stop SET status='triggered'")
+    broken = preview(env).json()
+    assert broken["trial"] is None and "RESERVATIONS" in codes(broken)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE fusion_manual_account SET frozen_cash=0")
+    assert "BALANCE" in codes(preview(env).json())
+
+
+def test_v2_frozen_in_cash_and_missing_mark(env):
+    _, _, _, repo, _ = env
+    key = repo.create_account("V2", 10000)["account_id"]
+    repo.submit_order(account_id=key, run_id="r", snapshot_id="s", symbol="123001", side="BUY",
+                      quantity=10, limit_price=100, fee_rate=0.001, idempotency_key="buy",
+                      signal_timestamp=datetime.now(timezone.utc), strategy_version="v")
+    report = assess(env, "v2_paper", key).json()
+    assert report["metrics"]["equity"] == 10000
+    assert report["metrics"]["available_cash"] == pytest.approx(8999)
+    assert report["metrics"]["exposure"] == pytest.approx(1001)
+    with sqlite3.connect(repo.database_path) as db:
+        db.execute("INSERT INTO paper_positions VALUES(?, '123002',10,0,93)", (key,))
+    incomplete = assess(env, "v2_paper", key).json()
+    assert "MARK" in codes(incomplete)
+    assert incomplete["metrics"]["equity"] is None
+    assert incomplete["positions"][0]["mark"] is None
+
+
+def test_live_snapshot_stale_cleared_and_unverified_event(env):
+    with sqlite3.connect(env[-1]) as db:
+        db.executescript("""
+            CREATE TABLE em_account(ts,total,avail,market_value,withdraw,position_pnl,day_pnl);
+            INSERT INTO em_account VALUES('2020-01-01 10:00:00',5000,3000,2000,0,20,10);
+            CREATE TABLE em_position(code,name,num,avail,cost,buy_price,last,pnl_amt,pnl_pct,
+                                     day_pnl,day_pnl_pct,updated_at);
+            INSERT INTO em_position VALUES('123001','A',20,10,98,98,100,40,2,10,1,'2020-01-01 10:00:00');
+            INSERT INTO em_position VALUES('123002','B',0,0,99,99,100,10,1,10,1,'2020-01-01 10:00:00');
+            CREATE TABLE bond_profile_event_history(id,code,event_type,event_status,announced_date,
+                            effective_date,last_trade_date,redemption_date,observed_at,source);
+            INSERT INTO bond_profile_event_history VALUES(1,'123001','redeem','announced',NULL,NULL,
+                            '2100-01-11','2100-01-10','2020-01-01','test');
+        """)
+    assert assess(env, "live_account", "unrelated").status_code == 404
+    result = assess(env, "live_account", "eastmoney").json()
+    assert len(result["positions"]) == 1 and result["positions"][0]["weight"] == 40
+    assert result["metrics"]["exposure"] is None and result["orders"] is None
+    assert {"ACCOUNT_TIME", "STOP_UNKNOWN", "BROKER_ORDERS", "REDEMPTION", "EVENT_CONFLICT"} <= codes(result)
+    assert "BROKER_RECONCILIATION" not in codes(result)
+
+
+def test_freshness_assumes_china_time_and_rejects_future():
+    now = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
+    assert fresh("2026-01-01 09:57:00", now)
+    assert not fresh("2026-01-01 09:56:59", now)
+    assert not fresh("2026-01-01 10:01:00", now)
+    assert not fresh(None, now)

@@ -7,6 +7,7 @@ export const router = createRouter({
     { path: "/", name: "home", component: () => import("@/views/HomeView.vue"), meta: { title: "预警中心" } },
     { path: "/detail", name: "detail", component: () => import("@/views/DetailView.vue"), meta: { title: "图表详情" } },
     { path: "/trade", name: "trade", component: () => import("@/views/TradeView.vue"), meta: { title: "交易下单" } },
+    { path: "/risk", name: "risk", component: () => import("@/views/RiskAdvisorView.vue"), meta: { title: "风控师" } },
     { path: "/positions", name: "positions", component: () => import("@/views/PositionsView.vue"), meta: { title: "资金持仓" } },
     { path: "/data-audit", name: "data_audit", component: () => import("@/views/DataAuditView.vue"), meta: { title: "数据审查" } },
     { path: "/em", name: "em", component: () => import("@/views/EmView.vue"), meta: { title: "持仓同步" } },

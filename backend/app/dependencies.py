@@ -1166,3 +1166,14 @@ def get_postgres_unit_of_work_dependency(request):
     from app.postgres import get_postgres_unit_of_work
 
     return get_postgres_unit_of_work(request)
+
+
+def get_risk_advisor():
+    from application.services.risk_advisor import RiskAdvisor
+    from infrastructure.repositories.risk_reader import RiskReader
+    from stock_analysis import store
+    from stock_analysis.config import BOND_COST
+    from app.strategy_v2_composition import market_database_path, strategy_database_path
+
+    reader = RiskReader(store.DB_PATH, strategy_database_path(), market_database_path())
+    return RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage)

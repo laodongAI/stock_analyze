@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RiskTrial from "@/components/RiskTrial.vue";
 import { formatPaperNumber as fmt } from "@/utils/paperFormat";
 
 defineProps<{
@@ -99,10 +100,12 @@ defineEmits<{
         <template v-if="manualRiskEstimate">
           预计单笔风险 {{ fmt(manualRiskEstimate.amount) }} 元（{{ (manualRiskEstimate.pct * 100).toFixed(2) }}%），
           账户2%风险预算 {{ fmt(manualRiskEstimate.budget) }} 元
-          <b>{{ manualRiskEstimate.within ? "风险预算内" : "超过风险上限" }}</b>
+          <b>{{ manualRiskEstimate.within ? "粗估未超限，未扣在途与持仓占用" : "超过风险上限" }}</b>
         </template>
         <span v-else>请填写低于买入限价的止损价，系统按止损价差、双边费用和滑点估算单笔风险</span>
       </div>
+      <RiskTrial v-if="manualForm.side === 'BUY'" :account-id="manualForm.account_id" :intent="manualForm"
+        :revision="JSON.stringify([manualOrders, manualAccounts])" />
       <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。买入成交后自动建立保护止损；后续本地分钟Bar触及止损价时按成交量上限模拟卖出，跳空低开按开盘价并计入不利滑点。若本地行情或成交量口径不可信，止损会保持触发待执行并显示告警，不伪造成交。</div>
       <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
         <el-table-column prop="created_at" label="创建时间" min-width="145" />
