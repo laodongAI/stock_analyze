@@ -69,6 +69,10 @@ def import_strategy_lab_research_native(
             "source_digest": digest, "research_kind": kind,
             "definition": definition, "builder_id": builder_id,
             "builder_sha256": builder_hash,
+            "equivalence_scope": "native_trade_execution",
+            "equivalence_status": "unsupported",
+            "equivalence_label": "暂不支持",
+            "preservation_status": "research_definition_preserved",
         }
         prior = ledger.get("strategy_lab", source_id, source_version)
         if prior and prior["source_digest"] != digest:
@@ -83,6 +87,10 @@ def import_strategy_lab_research_native(
         ledger.put("strategy_lab", source_id, source_version, digest, targets,
                    "imported_blocked", {
                        "classification": "event_research_only" if kind == "event" else "trade_research_only",
+                       "equivalence_scope": "native_trade_execution",
+                       "equivalence_status": "unsupported",
+                       "equivalence_label": "暂不支持",
+                       "preservation_status": "research_definition_preserved",
                        "execution_gate": "research_only_no_strategy_asset_or_order_permission",
                        "parity": "not_proven",
                    })
@@ -90,6 +98,8 @@ def import_strategy_lab_research_native(
             "strategy_id": source_id, "version": source_version,
             "research_id": saved["research_id"], "research_kind": kind,
             "builder_id": builder_id, "builder_sha256": builder_hash,
+            "equivalence_status": "unsupported", "equivalence_label": "暂不支持",
+            "preservation_status": "research_definition_preserved",
             "status": "imported_blocked", "execution_status": "research_only",
         })
     return {
