@@ -260,3 +260,30 @@ broker order id↔internal order id↔run/strategy/intent 唯一映射；覆盖 
 ### 10.4 当前结论
 
 V2 Paper Repository 的本地事务和账本能力已进一步细化，但 API/Application caller、worker caller 和外部 evidence 到内部 Fill 的闭环仍未全部核实。P0-03 继续进行中；本节不构成实现验收或账本 schema 修改许可。
+
+
+## 11. 2026-12-19 追加核验：V2 Paper Router 与外部成交证据服务
+
+进一步逐段核对 `backend/api/v1/routers/strategy_v2.py`、`backend/app/strategy_v2_composition.py`、`backend/strategy_v2/application/external_broker_ingestion.py`：
+
+### 11.1 当前 Router 实际暴露的 Paper 相关接口
+
+| 路由 | 调用 | 审计判断 |
+|---|---|---|
+| POST `/paper/accounts` | `_paper_accounts().create_account` | Router 直接调用 Repository 创建账户；不是 submit order |
+| GET `/paper/accounts/{account_id}` | `get_account` | 只读账户查询 |
+| GET `/paper/accounts/{account_id}/reconciliation` | `reconcile_account` | 只读返回 reconciliation；没有发现自动将 mismatch 置 Guard SUSPENDED 的接线 |
+| POST `/paper/external/order-mappings` | `ExternalBrokerEvidenceIngestionService.create_order_mapping` | 建立 external order ↔ V2 order/run 的映射，不是创建内部订单或成交 |
+| POST `/paper/external/deals` | `ingest_deals` | 规范化外部成交并持久化 candidate evidence |
+| POST `/paper/external/deals/sync-from-ocr` | `sync_from_ocr` | 读取 V1 `em_deal` OCR 数据并持久化 candidate evidence；不调用 GUI |
+| GET `/paper/external/deals` / mappings | query service | 只读外部证据/映射 |
+
+在该 Router 中未发现原生 Paper `submit_order`、`record_fill`、`cancel_order` API 或 Application use case。当前可确认的直接 Repository write call 是 account creation；订单/Fill Repository 方法仍需通过全仓 caller 盘点确定其他调用方。
+
+### 11.2 外部成交导入的真实语义
+
+`ExternalBrokerEvidenceIngestionService.ingest_deals` 与 `sync_from_ocr` 均先读取 external order mappings，再 normalize deal rows，最后调用 `evidence.persist_candidates`。这两条路径没有调用 `paper_account_repository.submit_order` 或 `record_fill`。因此候选成交证据与 V2 内部 Paper Fill 是两种不同记录；只有后续明确的审核/映射/准入/内部记账流程完成后，才能形成内部 Fill。
+
+### 11.3 对前一节的修订
+
+此前“Router 只暴露账户和外部成交证据接口”的概括现已细化为具体端点与调用方法。仍不能宣称全仓 Repository 调用方为零；需要继续查找 tests/scripts/CLI/worker/service 中的直接调用，并核验 Fusion Paper 的 gateway mutation 方法。
