@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `c5016fe1015edc3a005ff907e5cfd78f88d1a359`  
+> **最近核对基线：** `933ca37da8f25df5ae41da391cbb8d710a92ffdc`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -158,7 +158,10 @@
 - `tests/test_strategy_run_execution.py`：源码包含 Fill 事务失败回滚、子进程在成交事务提交前崩溃恢复、部分成交后撤单/过期等用例；`tests/test_manual_paper_sqlite_concurrency.py` 包含并发卖出/止损与 Worker 重启后 outbox 恢复用例。此处仅审阅测试源码，未执行。
 - `tests/test_fusion_paper_runtime.py` 目前主要覆盖 runtime orchestration/status；需继续核对 worker 的异常、并发和 ledger 失败用例。
 - `backend/app/worker_supervisor.py` + `backend/stock_analysis/ops.py`：监督线程启动/停止与 Redis/Mongo 自动拉起，不是交易执行持久化状态机。
+- `backend/app/lifespan.py`：ASGI lifespan 获取 Worker 所有权，finally 中停止本轮启动的服务；PostgreSQL pool 另行打开/关闭。
+- `tests/test_background_lifecycle.py`：覆盖 terms/selfopt/T+0/alert/trade/CB events/ops supervisor 的重复启动、停止、重启；未覆盖全量 Worker 启动中途失败的回滚矩阵。
+- `backend/infrastructure/persistence/sqlite/schema_audit.py`：已有只读 SQLite schema/index/FK/fingerprint/可选全表行数快照和在线备份工具；可用来准备 P0-05/P6-03，但本轮未连接用户本机数据库。
 
-**证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。针对 `c5016fe1015edc3a005ff907e5cfd78f88d1a359` 未检索到对应 `push` workflow run；需核对 Actions 是否配置/启用，不能把“无 run”解释为 CI 通过。
+**证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。针对审计前基线 `c5016fe1015edc3a005ff907e5cfd78f88d1a359` 未检索到对应 `push` workflow run；需核对 Actions 是否配置/启用，不能把“无 run”解释为 CI 通过。
 
 **任务状态以本文件为准；聊天中的进度说明必须与本文件一致。**
