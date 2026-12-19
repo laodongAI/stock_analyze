@@ -107,6 +107,13 @@ class SQLiteStrategyRepository:
                   report_json TEXT NOT NULL,
                   imported_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS strategy_asset_import_identities(
+                  namespace TEXT NOT NULL,
+                  strategy_id TEXT NOT NULL,
+                  asset_id TEXT NOT NULL UNIQUE REFERENCES strategy_assets(asset_id),
+                  created_at TEXT NOT NULL,
+                  PRIMARY KEY(namespace,strategy_id)
+                );
                 CREATE TRIGGER IF NOT EXISTS strategy_data_imports_no_update
                   BEFORE UPDATE ON strategy_data_imports
                   BEGIN SELECT RAISE(ABORT,'strategy data import records are append-only'); END;
@@ -145,6 +152,18 @@ class SQLiteStrategyRepository:
                        (asset_id,name.strip(),strategy_type,description,now,now))
             db.execute("INSERT INTO strategy_versions(asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at) VALUES(?,1,NULL,?,?,?,?,?)",
                        (asset_id,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
+            import_identity = meta.get("import_identity")
+            if import_identity is not None:
+                if (not isinstance(import_identity, Mapping)
+                        or not isinstance(import_identity.get("namespace"), str)
+                        or not import_identity["namespace"].strip()
+                        or not isinstance(import_identity.get("strategy_id"), str)
+                        or not import_identity["strategy_id"].strip()):
+                    raise ValueError("import_identity 必须包含非空 namespace 和 strategy_id")
+                db.execute(
+                    "INSERT INTO strategy_asset_import_identities(namespace,strategy_id,asset_id,created_at) VALUES(?,?,?,?)",
+                    (import_identity["namespace"].strip(), import_identity["strategy_id"].strip(), asset_id, now),
+                )
         return self.get_version(asset_id,1)
 
     def create_version(self, asset_id: str, *, expression: Mapping[str,Any],
@@ -352,22 +371,62 @@ class SQLiteStrategyRepository:
         return {**self.get_element(element_id), "lifecycle_reason": reason.strip()}
 
     def find_asset_by_import_identity(self, namespace: str, strategy_id: str) -> dict[str, Any] | None:
-        """Find the stable asset identity recorded by a versioned strategy data file."""
+        """Find a stable imported asset identity, including pre-index legacy imports."""
         with closing(self._connect()) as connection, connection as db:
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_asset_import_identities'"
+            ).fetchone()
+            if table is not None:
+                row = db.execute(
+                    "SELECT asset_id FROM strategy_asset_import_identities WHERE namespace=? AND strategy_id=?",
+                    (namespace, strategy_id),
+                ).fetchone()
+                if row is not None:
+                    return self.get_asset(str(row["asset_id"]))
+            # Compatibility path for assets imported before the unique identity index existed.
             rows = db.execute(
-                "SELECT asset_id FROM strategy_assets ORDER BY created_at,asset_id"
+                """SELECT a.asset_id,v.metadata_json FROM strategy_assets a
+                   JOIN strategy_versions v ON v.asset_id=a.asset_id
+                   WHERE v.version=(SELECT MAX(v2.version) FROM strategy_versions v2 WHERE v2.asset_id=a.asset_id)
+                   ORDER BY a.created_at,a.asset_id"""
             ).fetchall()
             for row in rows:
-                latest = db.execute(
-                    "SELECT metadata_json FROM strategy_versions WHERE asset_id=? ORDER BY version DESC LIMIT 1",
-                    (row["asset_id"],),
-                ).fetchone()
-                metadata = json.loads(latest["metadata_json"]) if latest else {}
-                if metadata.get("import_identity") == {
-                    "namespace": namespace, "strategy_id": strategy_id,
-                }:
+                metadata = json.loads(row["metadata_json"])
+                if metadata.get("import_identity") == {"namespace": namespace, "strategy_id": strategy_id}:
                     return self.get_asset(str(row["asset_id"]))
         return None
+
+    def strategy_import_snapshot(self, namespace: str) -> dict[str, Any]:
+        """Return a deterministic before/after inventory for one import namespace."""
+        with closing(self._connect()) as connection, connection as db:
+            rows = db.execute(
+                """SELECT a.asset_id,a.name,a.strategy_type,a.description,
+                          v.version,v.content_hash,v.metadata_json
+                   FROM strategy_assets a JOIN strategy_versions v ON v.asset_id=a.asset_id
+                   WHERE v.version=(SELECT MAX(v2.version) FROM strategy_versions v2 WHERE v2.asset_id=a.asset_id)
+                   ORDER BY a.asset_id"""
+            ).fetchall()
+            selected = []
+            for row in rows:
+                metadata = json.loads(row["metadata_json"])
+                identity = metadata.get("import_identity", {})
+                if isinstance(identity, Mapping) and identity.get("namespace") == namespace:
+                    versions = db.execute(
+                        "SELECT version,content_hash FROM strategy_versions WHERE asset_id=? ORDER BY version",
+                        (row["asset_id"],),
+                    ).fetchall()
+                    selected.append({
+                        "asset_id": row["asset_id"], "name": row["name"],
+                        "strategy_type": row["strategy_type"], "description": row["description"],
+                        "latest_version": int(row["version"]),
+                        "versions": [{"version": int(v["version"]), "content_hash": v["content_hash"]} for v in versions],
+                    })
+        encoded = canonical_json(selected)
+        return {
+            "asset_count": len(selected),
+            "version_count": sum(len(item["versions"]) for item in selected),
+            "content_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+        }
 
     def get_strategy_data_import(self, file_sha256: str) -> dict[str, Any] | None:
         with closing(self._connect()) as connection, connection as db:
