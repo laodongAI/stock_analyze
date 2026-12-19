@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { amount, displayTime, previewBuy, type RiskReport, type Intent } from "@/api/risk";
+import { apiGet } from "@/api/http";
+import { analyseStructure, type StructureInput } from "@/utils/swing";
 
 const props = defineProps<{ accountId: string; intent: Intent; revision?: string }>();
 const result = ref<RiskReport>();
+const structure = ref<StructureInput>();
+const levels = computed(() => structure.value && analyseStructure(structure.value));
 const busy = ref(false);
 const error = ref("");
 let request = 0;
@@ -12,6 +16,7 @@ const blocks = computed(() => result.value?.rule_results.filter(r => r.decision 
 watch(() => [props.accountId, props.revision, props.intent.code, props.intent.quantity,
   props.intent.limit_price, props.intent.stop_price], () => {
   request++;
+  structure.value = undefined;
   busy.value = false;
   error.value = "";
   result.value = undefined;
@@ -29,8 +34,14 @@ async function calculate() {
   result.value = undefined;
   error.value = "";
   try {
-    const report = await previewBuy(props.accountId, props.intent);
-    if (id === request) result.value = report;
+    const [report, bars] = await Promise.all([
+      previewBuy(props.accountId, props.intent),
+      apiGet<StructureInput>("/api/v1/risk/structure/bond/" + code).catch(() => undefined),
+    ]);
+    if (id === request) {
+      result.value = report;
+      structure.value = bars;
+    }
   } catch (e) {
     if (id === request) error.value = e instanceof Error ? e.message : "试算失败";
   } finally {
@@ -60,6 +71,21 @@ async function calculate() {
         每张预计损失 {{ amount(trial.risk_per_bond, 6) }} 元，风险上限 {{ trial.max_quantity }} 张，资金上限 {{ trial.cash_max }} 张。
         已计双边佣金（单边 {{ amount(trial.commission_rate * 100, 3) }}%）、滑点（单边 {{ amount(trial.slippage_rate * 100, 3) }}%）和 0.01% 缓冲，按未舍入金额判断。
       </p>
+      <div v-if="trial && levels && trial.limit_price && trial.stop_price && !levels.stale" class="position-check">
+        <b>{{ structure?.as_of }} 收盘结构 · {{ levels.next.title }}</b>
+        <div v-if="levels.supports[0]">
+          S1 下沿 {{ amount(levels.supports[0].low,3) }} ·
+          {{ trial.limit_price < levels.supports[0].low ? "限价低于支撑下沿，原支撑假设需重估" :
+            trial.stop_price >= levels.supports[0].low ? "止损在支撑下沿或其上方，区内波动可能触发" : "止损低于支撑下沿，仍需核对跳空风险" }}
+        </div>
+        <div v-if="levels.resistances[0]">
+          R1 下沿 {{ amount(levels.resistances[0].low,3) }} ·
+          {{ trial.limit_price >= levels.resistances[0].low ? "限价已接近或越过阻力，避免沿用区间假设" :
+            "限价至阻力下沿的毛空间 " + amount(levels.resistances[0].low - trial.limit_price,3) + " 元/张" }}
+        </div>
+        <div>{{ levels.next.invalidation }}</div>
+      </div>
+      <p v-else-if="trial">缺少同日完整结构，仅展示账本试算。</p>
       <div class="danger">交易证据不足，试算结果不能用于放行。跳空或无法成交时，实际损失可能更高。</div>
       <details>
         <summary>查看 {{ result.rule_results.length }} 项核验结果</summary>
@@ -78,6 +104,7 @@ async function calculate() {
 .figures { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; margin-top:10px; }
 .figures div { background:var(--el-fill-color-light); padding:8px 12px; border-radius:6px; }
 .figures b { display:block; color:var(--el-text-color-primary); font-size:17px; }
+.position-check { padding:10px 14px; margin-bottom:10px; border-left:3px solid var(--el-color-primary); background:var(--el-fill-color-light); }
 .danger { color:var(--el-color-danger); }
 summary { cursor:pointer; color:var(--el-color-primary); }
 </style>

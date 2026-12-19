@@ -1533,6 +1533,7 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
           <el-radio-button v-for="p in periods" :key="p.v" :value="p.v">{{ p.label }}</el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
+        <el-button v-if="!isAnyReplay && code" size="small" @click="router.push({ path: '/risk', query: { code } })">风控师 · 支撑阻力</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒增量" inline-prompt />
         <el-radio-group v-model="chartEngine" size="small" aria-label="K线渲染引擎">
           <el-radio-button value="echarts">ECharts</el-radio-button>

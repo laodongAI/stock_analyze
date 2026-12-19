@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+import PriceStructure from "@/components/PriceStructure.vue";
 import { Refresh, FirstAidKit } from "@element-plus/icons-vue";
 import RiskTrial from "@/components/RiskTrial.vue";
 import { amount, assessAccount, displayTime, ledgerNames, listAccounts,
   type Account, type Intent, type RiskReport } from "@/api/risk";
 
+const route = useRoute();
+const structure = ref<InstanceType<typeof PriceStructure>>();
+const initialCode = computed(() => String(route.query.code || report.value?.positions[0]?.code || ""));
 const accounts = ref<Account[]>([]);
 const unavailable = ref<string[]>([]);
 const selected = ref("");
@@ -70,6 +75,12 @@ function inspect(code: string) {
   filter.value = code;
   tab.value = "checks";
 }
+async function startTrial(code: string) {
+  intent.value = { code, quantity: 10 };
+  tab.value = "trial";
+  await nextTick();
+  document.querySelector(".advisor .el-tabs")?.scrollIntoView({behavior:"smooth"});
+}
 onMounted(() => load(true));
 </script>
 
@@ -89,6 +100,7 @@ onMounted(() => load(true));
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-skeleton v-if="busy" animated :rows="6" />
     <el-empty v-else-if="!error && !report" description="暂无可评估账户，请先同步券商持仓或创建模拟账户" />
+    <PriceStructure v-if="!busy && !report" ref="structure" :initial="initialCode" :manual="false" />
     <template v-if="report">
       <div class="notice" role="status">
         <div>
@@ -110,6 +122,7 @@ onMounted(() => load(true));
       </div>
       <p class="meta">敞口含持仓市值和在途买单预留。横线表示未核实。自动执行状态尚未接入，本页不授权交易、不触发停机或自动止损。</p>
 
+      <PriceStructure ref="structure" :initial="initialCode" :revision="report.assessment_id" :manual="manual" @trial="startTrial" />
       <section class="panel">
         <div class="section-head"><h2>持仓健康</h2><span>{{ report.positions.length }} 只持仓 · 按市值排序</span></div>
         <div v-if="report.positions.length" class="scroll">
@@ -117,7 +130,7 @@ onMounted(() => load(true));
             <th>证券</th><th>持有数量</th><th>成本 / 估值</th><th>市值</th><th>占账户权益</th><th>保护止损</th><th>估值记录时间</th><th>核验</th>
           </tr></thead>
           <tbody><tr v-for="p in report.positions" :key="p.code">
-            <td><b>{{ p.name || p.code }}</b><small>{{ p.code }}</small></td>
+            <td><el-button link type="primary" @click="structure?.select(p.code)">{{ p.name || p.code }}</el-button><small>{{ p.code }} · 支撑阻力</small></td>
             <td>{{ p.quantity }}<small v-if="p.available != null">可用 {{ p.available }}</small></td>
             <td>{{ amount(p.cost,3) }} / {{ amount(p.mark,3) }}</td>
             <td>{{ amount(p.value) }}</td>

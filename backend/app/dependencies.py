@@ -1168,6 +1168,13 @@ def get_postgres_unit_of_work_dependency(request):
     return get_postgres_unit_of_work(request)
 
 
+def get_structure_query():
+    from functools import partial
+    from infrastructure.repositories.structure_reader import structure_inputs
+
+    return partial(structure_inputs, get_risk_advisor().reader)
+
+
 def get_risk_advisor():
     from application.services.risk_advisor import RiskAdvisor
     from infrastructure.repositories.risk_reader import RiskReader

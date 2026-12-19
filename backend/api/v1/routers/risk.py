@@ -3,12 +3,12 @@ from decimal import Decimal
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Path, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.responses import err
 from application.services.risk_advisor import RiskAccountNotFound
-from app.dependencies import get_risk_advisor
+from app.dependencies import get_risk_advisor, get_structure_query
 
 Ledger = Literal["manual_paper", "v2_paper", "live_account"]
 
@@ -18,6 +18,15 @@ def no_cache(response: Response):
 
 
 bp = APIRouter(prefix="/api/v1/risk", dependencies=[Depends(no_cache)])
+
+
+@bp.get("/structure/{asset}/{code}")
+def structure(asset: Literal["bond", "stock"], code: str = Path(pattern=r"^[0-9]{6}$"),
+              query=Depends(get_structure_query)):
+    try:
+        return query(asset, code)
+    except (sqlite3.Error, ValueError, TypeError):
+        return err("无法获取有效的收盘行情，请核对代码、资产类别和本地行情库", 409)
 
 
 class ManualBuy(BaseModel):

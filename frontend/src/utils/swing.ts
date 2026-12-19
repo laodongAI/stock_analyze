@@ -219,3 +219,152 @@ export function pickTopNSupportResistanceWithPeriod(
 
   return { resistances: peaksAbove, supports: valleysBelow };
 }
+
+// 风控师与行情图共用上面的峰谷检测。日线设定观察区，分钟只补充位置证据。
+export interface StructureBar { time: string; ohlc: number[] }
+export interface StructureInput {
+  code: string; asset: "bond" | "stock"; name?: string; stock_code?: string; stock_name?: string;
+  daily: StructureBar[]; periods: Record<string, StructureBar[]>; stock: StructureBar[]; index: StructureBar[];
+  volume_ratio: number | null; volume_source: string | null; as_of: string; latest_session: string | null;
+}
+interface Anchor {
+  price: number; kind: SwingPoint["kind"]; time: string; confirmed: string; source: string;
+}
+export interface PriceZone {
+  low: number; high: number; center: number; kind: SwingPoint["kind"];
+  anchors: Anchor[]; minutePeriods: string[]; days: number; distance: number;
+}
+const closeOf = (b: StructureBar) => b.ohlc[1];
+const highOf = (b: StructureBar) => b.ohlc[3];
+const lowOf = (b: StructureBar) => b.ohlc[2];
+const lastBar = (bars: StructureBar[]) => bars[bars.length - 1];
+const fixed = (n: number) => n.toFixed(3);
+const mean = (values: number[]) => values.reduce((a,b) => a+b, 0) / values.length;
+
+function confirmed(bars: StructureBar[], period: string): (Anchor & SwingPoint)[] {
+  const params = paramsForPeriod(period);
+  return findSwingsFromOhlc(bars.map(b => b.ohlc), params).map(p => ({
+    ...p, time: bars[p.i].time, confirmed: bars[p.i + params.lookbackRight].time, source: period,
+  }));
+}
+
+function dailyZones(history: StructureBar[], price: number, width: number, minute: Anchor[]) {
+  const anchors = confirmed(history, "daily");
+  const recent = history.slice(-20);
+  const levels: PriceZone[] = [];
+  for (const kind of ["peak", "valley"] as const) {
+    const peak = kind === "peak";
+    const value = peak ? highOf : lowOf;
+    const extreme = recent.reduce((a,b) => (peak ? value(a) > value(b) : value(a) < value(b)) ? a : b);
+    const points: Anchor[] = anchors.filter(p => p.kind === kind);
+    const duplicate = points.find(p => p.time === extreme.time);
+    if (duplicate) duplicate.source = "daily+20";
+    else points.push({ price:value(extreme), kind, time:extreme.time, confirmed:lastBar(history).time, source:"20" });
+    // Bound the whole group's span. Chained near-neighbours must not fuse distant zones.
+    const groups: Anchor[][] = [];
+    for (const p of points.sort((a,b) => a.price - b.price)) {
+      const group = groups.at(-1);
+      if (!group || p.price - group[0].price > width * 2) groups.push([p]);
+      else group.push(p);
+    }
+    for (const group of groups) {
+      const center = (group[0].price + group.at(-1)!.price) / 2;
+      const low = center - width, high = center + width;
+      const same = minute.filter(p => p.kind === kind && p.price >= low && p.price <= high);
+      const distance = (price < low ? low - price : price > high ? high - price : 0) / price * 100;
+      levels.push({ low, high, center, kind, anchors: group, distance,
+        days: new Set(group.map(p => p.time)).size,
+        minutePeriods: [...new Set(same.map(p => p.source))] });
+    }
+  }
+  return levels;
+}
+
+function trend(bars: StructureBar[], day: string) {
+  if (bars.length < 21 || lastBar(bars).time !== day) return null;
+  const price = closeOf(lastBar(bars)), previous = bars.slice(-21, -1);
+  const floor = Math.min(...previous.map(lowOf)), ceiling = Math.max(...previous.map(highOf));
+  const ma5 = mean(bars.slice(-5).map(closeOf));
+  return { price, floor, ceiling, ma5, below: price < floor, firm: price >= ma5 && price >= closeOf(lastBar(previous)) };
+}
+
+export function analyseStructure(input: StructureInput) {
+  const bars = input.daily;
+  if (bars.length < 21 || lastBar(bars).time !== input.as_of) return null;
+  const now = lastBar(bars), previous = bars.slice(0, -1);
+  const price = closeOf(now), prior = closeOf(lastBar(previous));
+  const tr = previous.slice(-14).map((b,i) => {
+    const prev = closeOf(previous[previous.length - 15 + i]);
+    return Math.max(highOf(b), prev) - Math.min(lowOf(b), prev);
+  });
+  const atr = mean(tr);
+  const width = Math.max(prior * 0.0015, Math.min(prior * 0.01, atr * 0.15));
+  const minutes: Anchor[] = [];
+  const minuteSwings: Record<string, SwingPoint[]> = {};
+  for (const [period, series] of Object.entries(input.periods)) {
+    if (!series.length || lastBar(series).time.slice(0,10) !== now.time) continue;
+    const points = confirmed(series, period);
+    minutes.push(...points);
+    minuteSwings[period] = points;
+  }
+  const intraday = pickTopNSupportResistanceWithPeriod(minuteSwings, price, 1);
+  const levels = dailyZones(previous, price, width, minutes);
+  const supports = levels.filter(z => z.kind === "valley" && z.low <= price)
+    .sort((a,b) => b.center - a.center).slice(0,3);
+  const resistances = levels.filter(z => z.kind === "peak" && z.high >= price)
+    .sort((a,b) => a.center - b.center).slice(0,3);
+  const broken = levels.filter(z => z.kind === "valley" && price < z.low && prior >= z.low)
+    .sort((a,b) => a.low - b.low)[0];
+  const crossed = levels.filter(z => z.kind === "peak" && price > z.high && prior <= z.high)
+    .sort((a,b) => b.high - a.high)[0];
+  const support = supports[0], resistance = resistances[0];
+  const stock = input.asset === "bond" && input.stock.at(-2)?.time === lastBar(previous).time
+    ? trend(input.stock, now.time) : null;
+  const index = trend(input.index, now.time);
+  const indexHistory = input.index.slice(-21,-1);
+  const stale = input.latest_session !== now.time || !index ||
+    previous.slice(-20).some((b,i) => b.time !== indexHistory[i]?.time);
+  const riskOff = index?.below || stock?.below;
+  const aligned = !stale && !riskOff && (input.asset === "stock" || !!stock?.firm);
+  const ratio = input.volume_ratio;
+  const volume = ratio == null ? "量能不可比" : ratio >= 1.5 ? "放量" : ratio < 1 ? "缩量" : "常量";
+  const upper = resistance ? fixed(resistance.high) : null;
+  const lower = support ? fixed(support.low) : null;
+  const rejected = resistance && highOf(now) > resistance.high && price < resistance.low;
+  const rebound = support && lowOf(now) <= support.high && price > support.high && price > prior;
+  const conflict = support && resistance && support.high >= resistance.low;
+  const plan = (state: string, title: string, action: string, invalidation: string) =>
+    ({ state, title, action, invalidation });
+  function scenario() {
+    if (stale) return plan("stale", "交易日未对齐", "仅保留历史价区，暂停判断。", "更新标的与指数日线后重新评估。");
+    if (broken) return plan("breakdown", "收盘跌破原支撑",
+      `原支撑下沿 ${fixed(broken.low)} 已失守。暂停加仓，复核持仓保护和减仓条件。`,
+      `收盘重新站上 ${fixed(broken.high)} 才重新评估原支撑，反抽不回则观察其阻力作用。`);
+    if (riskOff) return plan("risk_off", "外部支撑失守", "正股或上证指数跌破前 20 日低点，优先复核敞口，暂停新增风险。", "等待对应品种收复前低并核对量价。");
+    if (crossed) {
+      const confirmedBreak = ratio != null && ratio >= 1.5 && aligned;
+      return plan(confirmedBreak ? "retest" : "unconfirmed",
+        confirmedBreak ? "放量越过阻力，等待回踩" : "越过阻力，确认不足",
+        `收盘越过 ${fixed(crossed.high)}。` + (confirmedBreak ?
+          "等待回踩原阻力区并收回上沿，再评估支撑转换。" : "量能或联动条件不完整，暂不追价。"),
+        `收盘跌回 ${fixed(crossed.low)} 下方则突破假设失效。`);
+    }
+    if (conflict) return plan("overlap", "支撑与阻力重叠", "双向空间有限，等待收盘脱离重叠区。", `上破 ${upper} 或下破 ${lower} 后重估。`);
+    if (rejected || resistance?.distance === 0)
+      return plan("resistance", rejected ? "冲高回落，突破未维持" : "进入阻力区",
+        "复核止盈与回撤保护，避免在上沿前追高。", `放量收于 ${upper} 上方并通过联动检查后，转为观察回踩。`);
+    if (rebound || support?.distance === 0)
+      return plan("support", rebound ? "触及支撑后收复" : "进入支撑区",
+        rebound && aligned && ratio != null && ratio >= 1.2 ? "量价与外部结构配合，观察二次回踩及剩余空间。" :
+          "等待收回支撑上沿、量比达到 1.2 且联动确认，避免直接抄底。",
+        `收盘跌破 ${lower} 则支撑假设失效，复核退出条件。`);
+    return plan("range", support && resistance ? "区间内观察" : "单侧结构不足",
+      support && resistance ? "等待支撑回踩或阻力突破后再核对量能，不在区间中部追价。" : "缺失一侧不外推目标。等待新峰谷确认。",
+      [lower && `跌破 ${lower} 复核风险`, upper && `突破 ${upper} 等待回踩`].filter(Boolean).join("，") || "等待有效价区。");
+  }
+  const next = scenario();
+  return { supports, resistances, price, prior, atr, width, stock, index, volume, next,
+    reference: broken || crossed, aligned, stale, intraday,
+    room: !stale && !broken && !crossed && support && resistance && !conflict && price < resistance.low && price > support.high
+      ? (resistance.low - price) / (price - support.low) : null };
+}
