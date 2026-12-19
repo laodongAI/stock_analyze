@@ -107,6 +107,13 @@ def _classify_sources(source: dict) -> dict:
                 "execution_enabled": False,
             })
     families["legacy_typed_strategy"] = typed_rows
+    families["legacy_typed_orphan_definitions"] = [{
+        **item, "equivalence_status": "unsupported",
+        "equivalence_label": "暂不支持",
+        "preservation_status": "definition_without_version_history",
+        "reason": "存在定义记录但没有对应版本快照；原始定义保留，不能推断或伪造历史版本。",
+        "execution_enabled": False,
+    } for item in typed.get("orphan_definitions", [])]
     return families
 
 
@@ -144,6 +151,7 @@ def main() -> int:
             "strategy_set_versions": len(classified["strategy_set_store"]),
             "strategy_set_builtin_presets": len(classified["strategy_set_presets"]),
             "legacy_typed_versions": len(classified["legacy_typed_strategy"]),
+            "legacy_typed_orphan_definitions": len(classified["legacy_typed_orphan_definitions"]),
             "historical_tables": source_inventory.get("history_and_references", {}).get("table_counts", {}),
         },
         "strategy_families": classified,
