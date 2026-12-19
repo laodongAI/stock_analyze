@@ -692,6 +692,7 @@ onMounted(() => {
   loadOverview(); loadPulse(); loadTable(); loadSectors(); loadMarketEmotion(); loadFavoriteGroups();
   overviewPoll.start();
   usePolling(() => loadPulse(), 10000).start();
+  usePolling(() => { if (homeTab.value === "bonds") loadMarketEmotion(); }, 30000).start();
   window.addEventListener("keydown", onKey);   // J/K 预警导航快捷键
   // 拉取后端扫描周期白名单与当前值（前后端校验口径同源，默认值也被纠正为后端真值）
   apiGet<{ ok: boolean; interval: number; choices: number[] }>("/api/scan/interval")
