@@ -87,6 +87,8 @@ def import_v1_typed_strategy_versions_native(
                 results.append({
                     "strategy_id": strategy_id, "source_version": version,
                     "kind": kind, "status": "archived_only_blocked",
+                    "equivalence_status": "unsupported", "equivalence_label": "暂不支持",
+                    "preservation_status": "raw_history_archived",
                 })
             continue
 
@@ -115,6 +117,8 @@ def import_v1_typed_strategy_versions_native(
                 results.append({
                     "strategy_id": strategy_id, "source_version": version,
                     "kind": kind, "status": "archived_only_blocked",
+                    "equivalence_status": "unsupported", "equivalence_label": "暂不支持",
+                    "preservation_status": "raw_history_archived",
                 })
             continue
 
@@ -138,6 +142,8 @@ def import_v1_typed_strategy_versions_native(
                 results.append({
                     "strategy_id": strategy_id, "source_version": version,
                     "kind": kind, "status": "archived_only_blocked",
+                    "equivalence_status": "unsupported", "equivalence_label": "暂不支持",
+                    "preservation_status": "raw_history_archived",
                 })
             continue
 
