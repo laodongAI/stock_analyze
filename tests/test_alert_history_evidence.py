@@ -16,12 +16,13 @@ def _repository(db_path):
     def row_to_dict(columns, row):
         return dict(zip(columns, row))
 
-    return SQLiteV1AlertHistoryRepository(connect, row_to_dict)
+    return SQLiteV1AlertHistoryRepository(connect, row_to_dict, db_path.parent / "alert_snapshots")
 
 
 def test_alert_push_persists_immutable_point_in_time_evidence(monkeypatch, tmp_path):
     db_path = tmp_path / "alert-evidence.db"
     monkeypatch.setattr(alerts.store, "connect", lambda: sqlite3.connect(str(db_path)))
+    monkeypatch.setattr(alerts.store, "DB_PATH", str(db_path))
     monkeypatch.setattr(alerts.docstore, "insert_alert", lambda record: None)
 
     engine = alerts.AlertEngine()
