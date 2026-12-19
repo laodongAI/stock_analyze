@@ -19,7 +19,6 @@ for candidate in (ROOT, ROOT / "backend"):
 from backend.strategy_v2.application.serialization import content_hash
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
 from backend.strategy_v2.application.v1_fusion_migration import _contracts
-from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from stock_analysis import store
 
 
@@ -127,7 +126,6 @@ def main() -> int:
         parser.error("V1/V2 must remain separate and output must not overwrite either database")
 
     store.DB_PATH = str(v1)
-    target = SQLiteStrategyRepository(str(v2), initialize=False)
     inventory = audit_v1_strategy_inventory(target_database_path=str(v2))
     source_inventory = inventory["source_inventory"]
     classified = _classify_sources(source_inventory)
