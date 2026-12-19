@@ -304,3 +304,44 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 
 
 补充核验：CI run 50443808349 的 Backend tests (Ubuntu) job 155646071854 与 Frontend typecheck and build (Ubuntu) job 155646072034 均 runner_id=0、steps=[]；Windows run 50443808350 的 Backend tests (Windows) job 155646071560 同样 runner_id=0、steps=[]。因此当前 main 的 pytest、前端 typecheck/build、Windows backend tests 均没有真实执行证据。
+
+
+## 10. 2026-12-19 P0-03/P0-04 正式审计报告与 Runner 重试
+
+### 10.1 正式审计报告
+
+- P0-03 六条交易链路调用图与风险边界审计：docs/P0_03_EXECUTION_CHAIN_AUDIT.md
+- P0-04 Worker 生命周期、异常、重试、超时与恢复审计：docs/P0_04_WORKER_LIFECYCLE_AUDIT.md
+
+两份报告均以当前主干源码为依据，明确区分源码可见关系、已确认缺陷、未闭合证据和关闭标准。它们是正式静态审计交付物，不是运行验收报告。
+
+### 10.2 P0-03 当前判定
+
+- 六条链路均已整理入口和主要执行边界：Manual Paper、Fusion Paper、V1 Strategy Run、Strategy Set Live、V2 Paper、Real Broker。
+- Strategy Set Live 的内存先变更/多 sink 分步写/吞异常缺陷已确认，必须先设计单事务 TransitionProposal + receipt/outbox。
+- V2 Paper 原生 repository write methods 存在，但当前 Router 没有原生 submit/fill/cancel use case 接线；全仓调用点仍未完全闭合，不能宣称零调用方。
+- Manual Paper 创建/撤单 API 直接触及 repository，撮合才经 Application Matching Service；需补统一应用层风险入口。
+- Real Broker unknown order 需人工 resolve，不允许自动重试；stop-loss monitor 是 alert path，不是自动卖出。
+- P0-03 仍为进行中，关闭标准见正式报告第 9 节。
+
+### 10.3 P0-04 当前判定
+
+- 已形成 worker 清单及机制表，覆盖 supervisor 管理的 legacy workers 与 V2 Backtest worker。
+- 已确认 supervisor rollback tuple 立即求值、stop hook 抛异常中断后续清理、rollback dict truthiness 风险、checkpoint exception 可能令线程静默退出、calendar refresh 无 retained handle。
+- 已明确 Worker Registry、per-hook safe stop、结构化 outcome、bounded retry、RECOVERING/对账门禁设计。
+- ops 与 EastMoney position sync 的部分异常细节仍需继续逐函数核验；worker 运行时健康/账本恢复尚未实测。
+- P0-04 仍为进行中，关闭标准见正式报告第 6 节。
+
+### 10.4 Runner 重试
+
+对 main SHA 797c284a0480e20653394619cbfda31a2e4a2715 的三个失败 workflow 已请求 rerun failed jobs。最新由新提交触发的 runs：CI 50445375775、Windows compatibility 50445375765、Runner allocation probe 50445375804，当前状态 queued。尚未分配 Runner，因此暂不能记录测试执行结果；后续需轮询 job runner_id/steps/logs/exit code。
+
+### 10.5 状态与门禁
+
+- P0-03：进行中（报告已形成，调用方/执行故障矩阵未闭合）。
+- P0-04：进行中（报告已形成，部分 Worker 细节及真实运行验收未完成）。
+- P0-05：待本地验收；未访问本地双 SQLite 数据库。
+- P0-06：未开始；不得冻结最终统一领域契约，直至 P0-03/P0-04/P0-05 证据齐备并完成评审。
+- P6-01/P6-02：等待当前 queued workflow 分配 Runner。
+
+本轮未改交易逻辑、未改数据库 schema、未启用自动交易、未运行本地 pytest/typecheck/build。
