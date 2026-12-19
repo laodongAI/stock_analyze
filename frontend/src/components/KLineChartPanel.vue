@@ -59,10 +59,8 @@ const OVERLAY_GROUP = "kline-business-overlays";
 const BUSINESS_MARKER_OVERLAY = "bondBusinessMarker";
 let businessMarkerRegistered = false;
 
-// 需求2（2026-12-01 用户确认）：klinecharts 面板只保留 成交量/MACD/KDJ/RSI 四个副图，
-// 主图保留 MA 均线，隐藏全部业务标注（信号、峰谷、支撑/阻力线）。
-// 绘制逻辑整体保留：如需恢复业务标注，把此开关改回 true 即可。
-const SHOW_BUSINESS_OVERLAYS = false;
+// 预警中心图表恢复业务标注：策略信号、峰谷与支撑/阻力线；真实成交仍由独立成交图层提供。
+const SHOW_BUSINESS_OVERLAYS = true;
 
 function ensureBusinessMarkerOverlay() {
   if (businessMarkerRegistered) return;
@@ -302,7 +300,8 @@ function refreshBusinessOverlays() {
       extendData: {
         text: mark.text,
         type: mark.type,
-        color: (mark.type || "").includes("up") || mark.type === "entry" ? "#e76b68" : "#38b879",
+        color: (mark.type || "").includes("up") || mark.type === "entry" ? "#e76b68"
+          : (mark.type || "").includes("down") || mark.type === "exit" ? "#38b879" : "#e6a23c",
       },
     });
   });
