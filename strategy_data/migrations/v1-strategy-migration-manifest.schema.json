@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stock-analyze.local/schemas/v1-strategy-migration-manifest.schema.json",
+  "title": "V1 Strategy Migration Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_schema_version",
+    "manifest_kind",
+    "source_database",
+    "target_database",
+    "source_inventory_sha256",
+    "source_summary",
+    "strategy_families",
+    "historical_records",
+    "rule_engines",
+    "source_inventory",
+    "acceptance"
+  ],
+  "properties": {
+    "manifest_schema_version": { "const": 1 },
+    "manifest_kind": { "const": "v1_strategy_migration_inventory" },
+    "source_database": {
+      "type": "object",
+      "required": ["path", "read_only"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "read_only": { "const": true }
+      },
+      "additionalProperties": false
+    },
+    "target_database": {
+      "type": "object",
+      "required": ["path", "read_only_inventory", "must_remain_separate"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "read_only_inventory": { "const": true },
+        "must_remain_separate": { "const": true }
+      },
+      "additionalProperties": false
+    },
+    "source_inventory_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "source_summary": { "type": "object" },
+    "strategy_families": {
+      "type": "object",
+      "required": [
+        "fusion_strategy_version",
+        "paper_strategy_presets",
+        "strategy_lab",
+        "strategy_set_store",
+        "strategy_set_presets",
+        "legacy_typed_strategy"
+      ],
+      "properties": {
+        "fusion_strategy_version": { "type": "array" },
+        "paper_strategy_presets": { "type": "array" },
+        "strategy_lab": { "type": "array" },
+        "strategy_set_store": { "type": "array" },
+        "strategy_set_presets": { "type": "array" },
+        "legacy_typed_strategy": { "type": "array" }
+      }
+    },
+    "historical_records": { "type": "object" },
+    "rule_engines": { "type": "object" },
+    "source_inventory": { "type": "object" },
+    "acceptance": {
+      "type": "object",
+      "required": [
+        "source_inventory_exported",
+        "semantic_equivalence_proven",
+        "v1_v2_parity_proven",
+        "execution_enabled"
+      ],
+      "properties": {
+        "source_inventory_exported": { "const": true },
+        "semantic_equivalence_proven": { "const": false },
+        "v1_v2_parity_proven": { "const": false },
+        "execution_enabled": { "const": false }
+      }
+    }
+  }
+}
