@@ -200,6 +200,25 @@ function closeSideChart() {
 watch(sidePeriod, () => { if (sideCode.value) void loadSideQuad(); });
 
 // ---- 全市场表：服务端分页 + 排序 + 过滤（/api/bonds?rows&total 契约）----
+interface MarketEmotion {
+  source: string; snapshot_as_of_estimate: string | null; cache_age_seconds: number | null;
+  sample_count: number; valid_change_count: number; missing_change_count: number;
+  coverage_ratio: number; up_count: number; down_count: number; flat_count: number;
+  mean_change_pct: number | null; median_change_pct: number | null;
+  quality_status: "unknown" | "complete" | "partial"; quality_note: string;
+}
+const marketEmotion = ref<MarketEmotion | null>(null);
+const marketEmotionError = ref("");
+async function loadMarketEmotion() {
+  try {
+    marketEmotion.value = await apiGet<MarketEmotion>("/api/market/emotion");
+    marketEmotionError.value = "";
+  } catch (error) {
+    marketEmotionError.value = (error as Error).message || "全市场统计读取失败";
+    marketEmotion.value = null;
+  }
+}
+
 const tableRows = ref<BondRow[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -438,7 +457,7 @@ async function loadFavTable() {
   finally { favLoading.value = false; }
 }
 watch(homeTab, (t) => {
-  if (t === "bonds") loadTable();
+  if (t === "bonds") { loadTable(); loadMarketEmotion(); }
   if (t === "selection") loadSelection();
   if (t === "fav") loadFavTable();
 });
@@ -487,7 +506,7 @@ const overviewPoll = usePolling(() => loadOverview(),
   () => Math.min(scanInterval.value * 1000, 10000));
 
 onMounted(() => {
-  loadOverview(); loadPulse(); loadTable(); loadSectors();
+  loadOverview(); loadPulse(); loadTable(); loadSectors(); loadMarketEmotion();
   overviewPoll.start();
   usePolling(() => loadPulse(), 10000).start();
   window.addEventListener("keydown", onKey);   // J/K 预警导航快捷键
@@ -592,6 +611,24 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </el-table>
     </el-tab-pane>
     <el-tab-pane :label="`全市场（${total}）`" name="bonds">
+      <div class="market-emotion" v-if="marketEmotion" aria-label="全市场涨跌统计">
+        <div class="market-emotion-head">
+          <b>全市场涨跌统计</b>
+          <span class="hint">完整样本 {{ marketEmotion.sample_count }} 只 · 有效涨跌 {{ marketEmotion.valid_change_count }} 只 · 覆盖 {{ (marketEmotion.coverage_ratio * 100).toFixed(1) }}%</span>
+          <span class="hint">缓存年龄 {{ marketEmotion.cache_age_seconds == null ? "未知" : `${marketEmotion.cache_age_seconds.toFixed(1)} 秒` }}</span>
+          <span class="hint">缓存时间估算 {{ marketEmotion.snapshot_as_of_estimate || "未知" }}</span>
+        </div>
+        <div class="market-emotion-stats">
+          <span class="market-up">上涨 {{ marketEmotion.up_count }}</span>
+          <span class="market-down">下跌 {{ marketEmotion.down_count }}</span>
+          <span>平盘 {{ marketEmotion.flat_count }}</span>
+          <span>均涨跌 {{ marketEmotion.mean_change_pct == null ? "-" : `${marketEmotion.mean_change_pct.toFixed(2)}%` }}</span>
+          <span>中位涨跌 {{ marketEmotion.median_change_pct == null ? "-" : `${marketEmotion.median_change_pct.toFixed(2)}%` }}</span>
+        </div>
+        <div class="hint">{{ marketEmotion.quality_note }} · 质量状态：{{ marketEmotion.quality_status }}</div>
+      </div>
+      <el-alert v-else-if="marketEmotionError" type="warning" :closable="false"
+        :title="`全市场统计不可用：${marketEmotionError}`" style="margin-bottom:8px" />
       <!-- 过滤条件行（用户 2026-11-17）：板块/正股名称/涨幅/溢价率/换手率/退市警告，
            服务端过滤防抖 400ms；条件多时 flex-wrap 自适应换行 -->
       <div class="filter-bar">
@@ -890,6 +927,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .fav-col.on { color: #f1c40f; }
 .fav-col:hover { transform: scale(1.2); }
 /* 过滤条件行：紧凑 flex，窄屏自动换行 */
+.market-emotion { border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.market-emotion-head, .market-emotion-stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.market-emotion-stats { font-size: 13px; font-variant-numeric: tabular-nums; }
+.market-up { color: #e74c3c; } .market-down { color: #27ae60; }
 .filter-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
   margin-bottom: 8px; }
 .f-label { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 4px; }

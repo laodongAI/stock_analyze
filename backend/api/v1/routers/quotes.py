@@ -97,6 +97,42 @@ def overview():
             "scan_interval": engine.scan_interval, "store": get_v1_store_status()}
 
 
+@bp.get("/api/market/emotion")
+def market_emotion():
+    """全市场涨跌统计：基于完整 bond_spot 样本，不受前端分页影响。
+
+    as_of 仅是按缓存年龄推算的时间估计，不冒充行情源逐条时间戳；
+    同时返回样本覆盖率与缓存年龄，调用方必须据此判断数据质量。
+    """
+    try:
+        df = fetch_bond_spot().copy()
+        total = int(len(df))
+        changes = pd.to_numeric(df.get("changepercent", pd.Series(dtype="float64")), errors="coerce")
+        valid = changes.dropna()
+        age = get_quote_response_cache_service().age("bond_spot")
+        freshness = _freshness(age)
+        valid_count = int(valid.size)
+        coverage = (valid_count / total) if total else 0.0
+        return {
+            "source": "bond_spot_cache",
+            "snapshot_as_of_estimate": freshness["as_of"],
+            "cache_age_seconds": freshness["stale_seconds"],
+            "sample_count": total,
+            "valid_change_count": valid_count,
+            "missing_change_count": max(0, total - valid_count),
+            "coverage_ratio": round(coverage, 6),
+            "up_count": int((valid > 0).sum()),
+            "down_count": int((valid < 0).sum()),
+            "flat_count": int((valid == 0).sum()),
+            "mean_change_pct": round(float(valid.mean()), 4) if valid_count else None,
+            "median_change_pct": round(float(valid.median()), 4) if valid_count else None,
+            "quality_status": "unknown" if age is None else ("complete" if valid_count == total else "partial"),
+            "quality_note": "统计覆盖完整 bond_spot 样本；时间为缓存年龄推算值，非逐标的原始行情时间。",
+        }
+    except Exception:
+        log.exception("读取全市场情绪统计失败")
+        return err("全市场统计暂不可用，详情见服务端日志", 502)
+
 @bp.get("/api/bonds")
 def bonds_list(q: str = "", page: int | None = Query(default=None),
                page_size: int = 50, sort: str = "", order: str = "desc",
