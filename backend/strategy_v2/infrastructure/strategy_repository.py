@@ -151,6 +151,13 @@ class SQLiteStrategyRepository:
                        validation: Mapping[str,Any], metadata: Mapping[str,Any]|None=None) -> dict[str,Any]:
         meta=dict(metadata or {})
         deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars","node_contracts","feature_contracts","feature_contract_manifest_hash","node_contract_manifest_hash")}
+        contract = meta.get("native_contract", {})
+        if isinstance(contract, Mapping):
+            deps["contract_dependencies"] = {
+                "required_features": list(contract.get("required_features", [])),
+                "required_timeframes": list(contract.get("required_timeframes", [])),
+                "required_state_fields": list(contract.get("required_state_fields", [])),
+            }
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
         with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
