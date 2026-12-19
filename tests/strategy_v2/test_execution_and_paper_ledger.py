@@ -1002,3 +1002,33 @@ def test_persisted_account_fills_keep_order_run_snapshot_lineage_through_fifo_re
     assert reconstruction["summary"]["buy_quantity"] == 20
     assert reconstruction["summary"]["sell_quantity"] == 15
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+@pytest.mark.parametrize(("changes", "code"), [
+    ({"volume_multiplier": 10}, "INVALID_VOLUME_UNIT"),
+    ({"is_suspended": True}, "SUSPENDED"),
+    ({"volume": 1}, "BELOW_LOT_SIZE"),
+    ({"limit_up": 100}, "AT_LIMIT_UP"),
+    ({"high": 100}, "PRICE_OUTSIDE_BAR"),
+    ({"volume": float("nan")}, "INVALID_NUMERIC_DATA"),
+])
+def test_v2_rejection_is_repeatable_and_preserves_block(changes, code):
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10)
+    bars = [replace(_bar(1), **changes)]
+    result = NextBarExecutionModel().execute(request, bars)
+    assert result == NextBarExecutionModel().execute(request, bars)
+    assert result.status is FillStatus.BLOCKED and not result.fills
+    assert result.reason_code == "NO_EXECUTABLE_LIQUIDITY"
+    assert result.rejection_codes == (code,)
+
+
+def test_v2_rejections_count_once_per_order_and_only_within_window():
+    bars = [replace(_bar(i), status_trusted=False, volume_trusted=False, limits_trusted=False)
+            for i in range(3)] + [_bar(3, suspended=True), _bar(4)]
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, max_wait_bars=2)
+    result = NextBarExecutionModel().execute(request, bars)
+    assert result.rejection_codes == ("STATUS_UNTRUSTED", "VOLUME_UNTRUSTED", "LIMITS_UNTRUSTED")
+    assert result.status is FillStatus.BLOCKED
+    later = NextBarExecutionModel().execute(replace(request, max_wait_bars=4), bars)
+    assert later.status is FillStatus.FILLED and later.fills[0].timestamp == _time(4)
+    assert later.rejection_codes == result.rejection_codes + ("SUSPENDED",)

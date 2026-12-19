@@ -73,7 +73,16 @@ def _approved_snapshot(tmp_path, *, buy_confirm_bars=1, buy_cooldown_bars=0):
             "read_only": True, "point_in_time": True,
             "preflight": {"ready": True},
         },
-        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 2, "max_trade_loss_pct": 1},
+        "account_state_evidence_schema_version": 1,
+        "metrics": {
+            "ledger_balanced": True, "max_drawdown_pct": 2, "max_trade_loss_pct": 1,
+            "account_state_snapshot_count": 120, "account_state_snapshot_ready_count": 120,
+            "account_state_snapshot_degraded_count": 0,
+            "account_equity_curve_snapshot_count": 120,
+            "account_equity_curve_ready_count": 120, "account_equity_curve_ready": True,
+            "account_equity_curve_revision": "a" * 64,
+            "fifo_lots_balanced": True, "fifo_reconciliation": {"balanced": True},
+        },
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
     report = RiskReviewService(suites, loader).review(suite["suite_id"], 1, backtest_report_id="bt-verified-1")
@@ -275,10 +284,13 @@ def _native_runtime_fixture(snapshot_id="native-snapshot-1", *, ready=False):
         bindings[kind] = {
             "asset_id": asset_id, "version": 1, "content_hash": version_hash,
         }
+        expression = {"type": "feature", "key": MIGRATION_FEATURE}
+        validation = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression)
         versions[asset_id] = {
             "asset_id": asset_id, "version": 1, "content_hash": version_hash,
-            "expression": {"type": "feature", "key": MIGRATION_FEATURE},
-            "dependencies": {"feature_dependencies": [], "contract_dependencies": {}},
+            "expression": expression,
+            "dependencies": {"feature_dependencies": [], "contract_dependencies": {},
+                             "node_contract_manifest_hash": validation.node_contract_manifest_hash},
             "metadata": {
                 "migration_status": "native_ready" if ready else "blocked_until_native_evaluator",
                 "native_contract": contract,
@@ -324,7 +336,8 @@ def test_runtime_routes_all_four_ready_native_contracts_through_native_pipeline(
         contract = strategies.get_version(snapshot["bindings"][kind]["asset_id"], 1)["metadata"]["native_contract"]
         for key in contract.get("required_features", []):
             valid[key] = True
-    feature_meta["feature_validity"] = valid
+    feature_meta.update(feature_validity=valid, feature_fresh=dict(valid),
+                        feature_warmup_complete=dict(valid))
     features = {**context.features, "__meta__": feature_meta}
     candidates = tuple({
         "symbol": f"123{i:03d}", "amount": 30_000_000 + i,
@@ -368,6 +381,7 @@ def test_runtime_blocks_native_combo_when_candidate_pool_snapshot_differs(monkey
         valid.update({key: True for key in contract.get("required_features", [])})
     features = {**context.features, "__meta__": {
         **context.features["__meta__"], "feature_validity": valid,
+        "feature_fresh": dict(valid), "feature_warmup_complete": dict(valid),
     }}
     context = DecisionContext(**{
         **{field: getattr(context, field) for field in context.__dataclass_fields__},
@@ -417,7 +431,8 @@ def test_missing_account_snapshot_blocks_new_buy_but_never_blocks_required_sell(
     assert blocked.signal is SignalType.BLOCKED
     assert blocked.reason_code == "ACCOUNT_STATE_NOT_READY"
 
-    sell_context = _context(snapshot, macd_hist=-0.2, position=10)
+    sell_context = _context(snapshot, macd_hist=-0.2, position=10, bar_index=1,
+                            timestamp=buy_context.bar_timestamp + timedelta(minutes=5))
     missing_sell_snapshot = DecisionContext(**{
         **{field: getattr(sell_context, field) for field in sell_context.__dataclass_fields__},
         "account_state_snapshot": None,

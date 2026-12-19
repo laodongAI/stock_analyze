@@ -80,6 +80,7 @@ def replay(source, market, adapter):
             checks["tick_missing_status_or_phase"] += tick is not None and not all(tick)
     model = NextBarExecutionModel()
     outcomes = Counter()
+    rejection_counts = Counter()
     for order in source.execute("SELECT * FROM rs_order"):
         fills = stream.pop(order["order_id"], [])
         if not fills:
@@ -95,6 +96,7 @@ def replay(source, market, adapter):
             continue
         request = ExecutionRequest(signal, OrderSide(order["side"]), order["quantity"])
         result = model.execute(request, eligible)
+        rejection_counts.update(result.rejection_codes)
         for attr in ("status_trusted", "limits_trusted", "volume_trusted"):
             checks["orders_without_" + attr] += not any(getattr(b, attr) for b in eligible)
         match = len(result.fills) == len(fills) and all(
@@ -104,6 +106,7 @@ def replay(source, market, adapter):
         outcomes["equal" if match else result.status.value + "_different"] += 1
     return {"checks": dict(checks), "unlinked_orders": len(stream),
             "missing_reference_bars": dict(missing), "v2_order_outcomes": dict(outcomes),
+            "orders_by_rejection_code": dict(rejection_counts),
             "scope": "V2 defaults through last recorded fill, original order signals only",
             "strategy_equivalence_proven": False, "execution_enabled": False}
 

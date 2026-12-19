@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import math
 from typing import Any, Mapping, Sequence
 
+from backend.strategy_v2.indicators.feature_specs import build_all_feature_specs
+
 from .node_registry import NodeRegistry
 from .node_version_contracts import build_node_contract_manifest
 
@@ -132,6 +134,7 @@ class ExpressionTypeChecker:
         node_manifest = build_node_contract_manifest(
             self.registry, tuple(sorted(self._nodes)),
             feature_dependencies=tuple(sorted(self._features)),
+            feature_specs=build_all_feature_specs(),
         )
         return ValidationReport(
             valid=not self._issues and result is not None,

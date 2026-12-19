@@ -85,6 +85,27 @@ class AccountStateSnapshot:
     can_increase_risk: bool
 
 
+def _validated_lot(raw_lot: Mapping[str, Any], symbol: str, as_of: datetime):
+    lot_id = str(raw_lot.get("lot_id") or "").strip()
+    source_fill_id = str(raw_lot.get("source_fill_id") or "").strip()
+    opened_at = _aware_datetime(raw_lot.get("opened_at"), f"{symbol}.lot.opened_at")
+    sequence = raw_lot.get("execution_sequence")
+    original_quantity = raw_lot.get("original_quantity")
+    remaining_quantity = raw_lot.get("remaining_quantity")
+    unit_cost = _number(raw_lot.get("unit_cost"), f"{symbol}.lot.unit_cost", minimum=0)
+    if (not lot_id or not source_fill_id or not isinstance(sequence, int) or isinstance(sequence, bool)
+            or sequence < 0 or not isinstance(original_quantity, int) or isinstance(original_quantity, bool)
+            or original_quantity <= 0 or not isinstance(remaining_quantity, int)
+            or isinstance(remaining_quantity, bool) or remaining_quantity < 0
+            or remaining_quantity > original_quantity):
+        raise ValueError("invalid FIFO lot identity or quantity")
+    holding_seconds = (as_of - opened_at).total_seconds()
+    if holding_seconds < 0:
+        raise ValueError("FIFO lot opened after account snapshot as_of")
+    return (lot_id, source_fill_id, opened_at, sequence, original_quantity,
+            remaining_quantity, unit_cost, holding_seconds)
+
+
 def build_account_state_snapshot(
     account_state: Mapping[str, Any],
     marks: Mapping[str, Mapping[str, Any]],
@@ -143,9 +164,18 @@ def build_account_state_snapshot(
         missing.append("fifo_lots")
     position_symbols = {str(item.get("symbol") or "").strip() for item in raw_positions}
     orphan_symbols = sorted(set(raw_lots_by_symbol) - position_symbols)
-    if orphan_symbols:
-        fifo_complete = False
-        missing.extend(f"fifo_lots.orphan_position:{symbol}" for symbol in orphan_symbols)
+    # The ledger retains closed lots after a position disappears.
+    for symbol in orphan_symbols:
+        try:
+            for lot in raw_lots_by_symbol[symbol]:
+                _validated_lot(lot, symbol, as_of)
+                if lot["remaining_quantity"] != 0:
+                    fifo_complete = False
+                    missing.append(f"fifo_lots.orphan_position:{symbol}")
+                    break
+        except (TypeError, ValueError):
+            fifo_complete = False
+            missing.append(f"positions.{symbol}.fifo_lot_invalid")
 
     for raw in sorted(raw_positions, key=lambda item: str(item.get("symbol") or "")):
         symbol = str(raw.get("symbol") or "").strip()
@@ -161,6 +191,20 @@ def build_account_state_snapshot(
         mark = marks.get(symbol)
         mark_price = mark_timestamp = mark_source = mark_revision = price_basis = None
         valid = False
+        if mark is not None:
+            try:
+                candidate_price = _number(mark.get("price"), f"{symbol}.mark.price", minimum=0.0000001)
+                candidate_time = _aware_datetime(mark.get("timestamp"), f"{symbol}.mark.timestamp")
+                age = (as_of - candidate_time).total_seconds()
+                candidate_source = str(mark.get("source") or "").strip()
+                candidate_revision = str(mark.get("source_revision") or "").strip()
+                candidate_basis = str(mark.get("price_basis") or "").strip()
+                if (0 <= age <= max_age and candidate_source and candidate_revision and candidate_basis):
+                    mark_price, mark_timestamp = candidate_price, candidate_time
+                    mark_source, mark_revision, price_basis = candidate_source, candidate_revision, candidate_basis
+                    valid = True
+            except (TypeError, ValueError):
+                valid = False
         position_pnl = None
         position_fifo_pnl = 0.0
         lot_snapshots: list[AccountLotSnapshot] = []
@@ -171,24 +215,10 @@ def build_account_state_snapshot(
             str(item.get("lot_id", "")),
         )):
             try:
-                lot_id = str(raw_lot.get("lot_id") or "").strip()
-                source_fill_id = str(raw_lot.get("source_fill_id") or "").strip()
-                opened_at = _aware_datetime(raw_lot.get("opened_at"), f"{symbol}.lot.opened_at")
-                sequence = raw_lot.get("execution_sequence")
-                original_quantity = raw_lot.get("original_quantity")
-                remaining_quantity = raw_lot.get("remaining_quantity")
-                unit_cost = _number(raw_lot.get("unit_cost"), f"{symbol}.lot.unit_cost", minimum=0)
-                if (not lot_id or not source_fill_id or not isinstance(sequence, int) or isinstance(sequence, bool)
-                        or sequence < 0 or not isinstance(original_quantity, int) or isinstance(original_quantity, bool)
-                        or original_quantity <= 0 or not isinstance(remaining_quantity, int)
-                        or isinstance(remaining_quantity, bool) or remaining_quantity < 0
-                        or remaining_quantity > original_quantity):
-                    raise ValueError("invalid FIFO lot identity or quantity")
+                (lot_id, source_fill_id, opened_at, sequence, original_quantity,
+                 remaining_quantity, unit_cost, holding_seconds) = _validated_lot(raw_lot, symbol, as_of)
                 if remaining_quantity == 0:
                     continue
-                holding_seconds = (as_of - opened_at).total_seconds()
-                if holding_seconds < 0:
-                    raise ValueError("FIFO lot opened after account snapshot as_of")
                 lot_quantity += remaining_quantity
                 lot_market_value = remaining_quantity * mark_price if valid else None
                 lot_unrealized = remaining_quantity * (mark_price - unit_cost) if valid else None
@@ -210,20 +240,6 @@ def build_account_state_snapshot(
             fifo_pnl += position_fifo_pnl
         else:
             position_fifo_pnl = None
-        if mark is not None:
-            try:
-                candidate_price = _number(mark.get("price"), f"{symbol}.mark.price", minimum=0.0000001)
-                candidate_time = _aware_datetime(mark.get("timestamp"), f"{symbol}.mark.timestamp")
-                age = (as_of - candidate_time).total_seconds()
-                candidate_source = str(mark.get("source") or "").strip()
-                candidate_revision = str(mark.get("source_revision") or "").strip()
-                candidate_basis = str(mark.get("price_basis") or "").strip()
-                if (0 <= age <= max_age and candidate_source and candidate_revision and candidate_basis):
-                    mark_price, mark_timestamp = candidate_price, candidate_time
-                    mark_source, mark_revision, price_basis = candidate_source, candidate_revision, candidate_basis
-                    valid = True
-            except (TypeError, ValueError):
-                valid = False
         if valid:
             market_value += quantity * mark_price
             gross_exposure += abs(quantity * mark_price)

@@ -104,5 +104,14 @@ def test_decision_evidence_is_snapshot_bound_hashed_and_append_only(tmp_path):
     event_types = [item["event_type"] for item in repository.list_events("run-evidence")]
     assert event_types == [
         "RUN_CREATED", "RUN_RUNNING", "DECISION_EVIDENCE_RECORDED",
-        "MONITOR_POOL_MEMBERSHIP_OBSERVED", "DECISION_EVALUATED",
+        "DECISION_EVALUATED", "MONITOR_POOL_MEMBERSHIP_OBSERVED",
     ]
+
+
+def test_equal_recording_times_preserve_append_order(tmp_path):
+    repository = BacktestRunRepository(str(tmp_path / "runs.db"))
+    with sqlite3.connect(tmp_path / "runs.db") as db:
+        for event_id, kind in [("z", "DECISION_EVIDENCE_RECORDED"), ("a", "DECISION_EVALUATED")]:
+            db.execute("INSERT INTO strategy_backtest_run_events VALUES (?, ?, ?, ?, ?)",
+                       (event_id, "run-1", kind, "{}", "2026-04-01T00:00:00+00:00"))
+    assert [row["event_id"] for row in repository.list_events("run-1")] == ["z", "a"]

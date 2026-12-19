@@ -315,7 +315,7 @@ class BacktestRunRepository:
             rows = db.execute(
                 """SELECT event_id,run_id,event_type,payload_json,created_at
                    FROM strategy_backtest_run_events WHERE run_id=?
-                   ORDER BY created_at,event_id""", (run_id,)
+                   ORDER BY created_at,rowid""", (run_id,)
             ).fetchall()
         return [{**dict(row), "payload": json.loads(row["payload_json"])}
                 for row in rows]

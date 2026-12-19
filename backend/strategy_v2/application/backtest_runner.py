@@ -373,15 +373,23 @@ class BacktestRunner:
                 # A fill is timestamped at the next Bar close. Mark the account at
                 # that Bar before advancing the equity curve; never book a future fill
                 # against the signal Bar's stale close.
-                for fill in outcome.fills:
+                fill_times = [datetime.fromisoformat(fill["timestamp"]) for fill in outcome.fills]
+                for fill_time in fill_times:
                     execution_bar = next(
-                        (bar for bar in future_bars if bar.timestamp == fill.source_bar_timestamp),
+                        (bar for bar in future_bars if bar.timestamp == fill_time),
                         None,
                     )
                     if execution_bar is not None:
                         last_prices[context.symbol] = float(execution_bar.close)
                         last_price_timestamps[context.symbol] = execution_bar.timestamp
+                execution = outcome.execution
+                execution_detail = {
+                    "status": execution.status.value,
+                    "reason_code": execution.reason_code,
+                    "rejection_codes": list(execution.rejection_codes),
+                } if execution else None
                 decision_payload = {
+                    "execution": execution_detail,
                     "evidence_schema_version": 1,
                     "run_id": run_id,
                     "snapshot_id": snapshot_id,
@@ -428,6 +436,7 @@ class BacktestRunner:
                     "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
                     "order_id": outcome.order.get("order_id") if outcome.order else None,
                     "fill_count": len(outcome.fills),
+                    "execution": execution_detail,
                     "decision_evidence_id": persisted_evidence["evidence_id"],
                     "decision_evidence_hash": persisted_evidence["payload_hash"],
                     "risk_state": {
@@ -449,7 +458,7 @@ class BacktestRunner:
                 current_drawdown = (peak - current_equity) / peak * 100.0 if peak > 0 else 0.0
                 max_drawdown = max(max_drawdown, current_drawdown)
                 equity_timestamp = max(
-                    [context.bar_timestamp] + [fill.timestamp for fill in outcome.fills]
+                    [context.bar_timestamp] + fill_times
                 )
                 equity_point = {
                     "timestamp": equity_timestamp.isoformat(),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from backend.strategy_v2.api import router
+from backend.strategy_v2.application.backtest_timeline import BacktestTimelineQueryService
 
 
 class _RunRepository:
@@ -51,8 +52,9 @@ class _AccountRepository:
 
 
 def test_run_timeline_merges_market_and_ledger_clocks_without_conflating_them(monkeypatch):
-    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository())
-    monkeypatch.setattr(router, "_paper_accounts", lambda: _AccountRepository())
+    monkeypatch.setattr(router, "backtest_timeline_query_service", lambda: BacktestTimelineQueryService(
+        run_repository=_RunRepository(), paper_account_repository=_AccountRepository(),
+    ))
 
     result = router.get_strategy_backtest_run_timeline("run-1")
 

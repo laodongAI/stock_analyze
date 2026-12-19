@@ -76,3 +76,24 @@ def test_account_snapshot_blocks_new_risk_when_fifo_lots_do_not_reconcile():
     assert snapshot.unrealized_pnl_fifo_after_entry_fee_before_exit_fee is None
     assert snapshot.fifo_lot_reconciliation_status == "not_reconciled"
     assert snapshot.can_increase_risk is False
+
+
+def test_closed_fifo_history_without_position_requires_valid_zero_balance():
+    as_of = datetime(2026, 12, 18, 10, tzinfo=timezone.utc)
+    account = {"account_id": "paper-1", "cash": 10000, "frozen_cash": 0, "positions": []}
+    lot = {"lot_id": "l1", "source_fill_id": "f1", "symbol": "123001",
+           "opened_at": as_of.isoformat(), "execution_sequence": 1,
+           "original_quantity": 10, "remaining_quantity": 0, "unit_cost": 100}
+
+    def snapshot(**changes):
+        return build_account_state_snapshot(
+            account, {}, as_of=as_of, portfolio_drawdown_pct=0, equity_curve_revision="v1",
+            fifo_lots=[{**lot, **changes}],
+        )
+
+    assert snapshot().can_increase_risk
+    assert snapshot().fifo_lot_count == 0
+    assert not snapshot(remaining_quantity=1).can_increase_risk
+    assert not snapshot(remaining_quantity=False).can_increase_risk
+    assert not snapshot(source_fill_id="").can_increase_risk
+    assert not snapshot(opened_at=(as_of + timedelta(minutes=1)).isoformat()).can_increase_risk

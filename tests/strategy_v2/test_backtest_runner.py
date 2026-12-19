@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -59,7 +61,8 @@ def _setup(path):
     return strategies, suites, reports, accounts, suite
 
 
-def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
+@pytest.mark.parametrize("trusted", [True, False])
+def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted):
     path = str(tmp_path / "strategy-v2.db")
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
@@ -117,6 +120,9 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
                            "is_suspended": True, "is_redeem_risk": True,
                            "bond_amount": True, "remaining_years": True}},
         }
+        meta = features["__meta__"]
+        meta["feature_fresh"] = dict(meta["feature_validity"])
+        meta["feature_warmup_complete"] = dict(meta["feature_validity"])
         contexts.append(DecisionContext(
             run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], symbol="123001",
             timeframe="5m", as_of=timestamp, bar_timestamp=timestamp, closed_bar=True,
@@ -128,15 +134,24 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
         if i < 99:
             next_time = timestamp + timedelta(minutes=5)
             future[timestamp] = [ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
-                102, 99, 100, 1000, volume_trusted=True, status_trusted=True, limits_trusted=True, limit_up=120, limit_down=80)]
+                102, 99, 100, 1000, volume_trusted=True, status_trusted=trusted or i > 0, limits_trusted=True, limit_up=120, limit_down=80)]
     runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
     result = runner.run(
         run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], account_name="oos-test",
         starting_cash=100000, contexts=contexts, future_bars_by_timestamp=future,
         window_type="out_of_sample", out_of_sample_start=start,
+        data_provenance={"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
         participation_rate=1, slippage_bps=0, fee_rate=0,
     )
-    assert result.report["status"] == "passed"
+    if not trusted:
+        detail = result.report["decisions"][0]["execution"]
+        assert detail == {"status": "blocked", "reason_code": "NO_EXECUTABLE_LIQUIDITY",
+                          "rejection_codes": ["STATUS_UNTRUSTED"]}
+        saved = runner.runs.list_decision_evidence("backtest-1")[0]["payload"]
+        assert saved["execution"] == detail and not saved["fills"]
+        assert saved["decision"]["signal"] == "BUY"
+        return
+    assert result.report["status"] == "passed", result.report["blockers"]
     assert result.report["out_of_sample"] is True
     assert result.report["sample_count"] == 100
     assert result.report["metrics"]["ledger_balanced"] is True
@@ -282,6 +297,9 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
                     "bond_amount": True, "remaining_years": True},
             },
         }
+        meta = features["__meta__"]
+        meta["feature_fresh"] = dict(meta["feature_validity"])
+        meta["feature_warmup_complete"] = dict(meta["feature_validity"])
         return DecisionContext(
             run_id="stop-run", snapshot_id=snapshot["snapshot_id"], symbol="123001",
             timeframe="5m", as_of=timestamp, bar_timestamp=timestamp, closed_bar=True,
