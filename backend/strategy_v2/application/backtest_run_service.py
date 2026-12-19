@@ -174,7 +174,7 @@ class BacktestRunService:
             )
             diagnostic = {
                 "ready": False,
-                "database": "configured V1 market database",
+                "database": "configured market database",
                 "blockers": [{
                     "code": failure_code,
                     "message": "无法读取或检查配置的 V1 历史行情数据库",
@@ -202,7 +202,7 @@ class BacktestRunService:
         if lease_guard is not None:
             lease_guard()
         # Do not disclose host filesystem paths in the API result or persisted evidence.
-        preflight["database"] = "configured V1 market database"
+        preflight["database"] = "configured market database"
         request_base = {
             "code": code.strip(), "timeframe": timeframe,
             "start": start.isoformat(), "end": end.isoformat(),

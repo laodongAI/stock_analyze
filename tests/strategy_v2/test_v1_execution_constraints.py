@@ -138,3 +138,24 @@ def test_execution_constraint_database_schema_error_is_not_reported_as_missing_e
 def test_execution_constraint_provider_rejects_invalid_tick_age_configuration(max_age):
     with pytest.raises(ValueError, match="finite non-negative"):
         V1ExecutionConstraintProvider("unused.db", max_tick_age_seconds=max_age)
+
+
+@pytest.mark.parametrize("listing", ["2026-04-03", "invalid"])
+def test_unverifiable_listing_blocks_limits(tmp_path, listing):
+    path = tmp_path / "store.db"
+    _make_db(path, listing_date=listing)
+    result = V1ExecutionConstraintProvider(str(path)).for_timestamp(
+        code="123001", timestamp=datetime.fromisoformat("2026-04-02T10:00:00+08:00"))
+    assert result.status_trusted and not result.limits_trusted
+
+
+def test_do_not_bridge_known_missing_daily_reference(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE daily_bar SET date='2026-03-31'")
+        db.execute("INSERT INTO daily_bar VALUES('bond','123002','2026-04-01',100,101,99,100,10)")
+    result = V1ExecutionConstraintProvider(str(path)).for_timestamp(
+        code="123001", timestamp=datetime.fromisoformat("2026-04-02T10:00:00+08:00"))
+    assert result.status_trusted and not result.limits_trusted
+    assert result.limit_up is None and result.limit_down is None

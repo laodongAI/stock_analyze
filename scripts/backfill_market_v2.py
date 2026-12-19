@@ -91,8 +91,8 @@ def slots(day, period):
             for start in (570, 780) for m in range(start + period, start + 121, period)]
 
 
-def valid_group(bars, reference):
-    if reference is None or len(bars) != 3:
+def valid_group(bars, reference, *, expected=3):
+    if reference is None or len(bars) != expected:
         return False
     for bar in bars:
         if not bar or len(bar) != 5 or not all(math.isfinite(x) for x in bar):

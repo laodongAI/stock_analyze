@@ -105,3 +105,22 @@ def test_adapter_rejects_non_finite_daily_values(tmp_path):
         assert "non-finite OHLCV values" in str(exc)
     else:
         raise AssertionError("non-finite OHLC row must be rejected")
+
+
+def test_execution_limits_must_stay_verified_through_close(tmp_path, monkeypatch):
+    from backend.strategy_v2.infrastructure.v1_execution_constraints import (
+        ExecutionConstraints, V1ExecutionConstraintProvider,
+    )
+    path = tmp_path / "store.db"
+    _db(path)
+
+    def constraints(self, *, code, timestamp):
+        return ExecutionConstraints(False, True, 120 if timestamp.minute < 35 else 121,
+                                    80, timestamp.minute != 40, "fixture")
+
+    monkeypatch.setattr(V1ExecutionConstraintProvider, "for_timestamp", constraints)
+    bars = V1SQLiteMarketDataAdapter(str(path)).execution_bars(
+        asset="bond", code="123001", timeframe="5m",
+        as_of=datetime.fromisoformat("2026-04-01T09:40:00+08:00"))
+    assert len(bars) == 2
+    assert all(b.status_trusted and not b.limits_trusted for b in bars)

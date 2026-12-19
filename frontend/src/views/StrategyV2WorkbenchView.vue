@@ -128,6 +128,26 @@ async function runSuiteRiskReview(): Promise<void> {
   }
 }
 
+const executionLabels: Record<string, string> = {
+  filled: "全部成交", partial: "部分成交", blocked: "未成交", expired: "已过期",
+};
+const rejectionLabels: Record<string, string> = {
+  STATUS_UNTRUSTED: "核查交易状态与交易阶段", LIMITS_UNTRUSTED: "核查涨跌停价及参考价",
+  VOLUME_UNTRUSTED: "核查成交量来源", INVALID_VOLUME_UNIT: "核对手、张换算",
+  SUSPENDED: "停牌", AT_LIMIT_UP: "涨停", AT_LIMIT_DOWN: "跌停",
+  PARTIAL_FILL: "有效窗口内仅部分成交", NO_EXECUTABLE_LIQUIDITY: "核查可成交流动性",
+  BELOW_LOT_SIZE: "参与率下不足一手", PRICE_OUTSIDE_BAR: "滑点后价格超出行情区间",
+  PRICE_ABOVE_LIMIT: "超过涨停价", PRICE_BELOW_LIMIT: "低于跌停价",
+  INVALID_FLAGS: "行情标记异常", INVALID_NUMERIC_DATA: "行情数值缺失或无效",
+  INVALID_OHLCV_OR_LIMITS: "核对量价与涨跌停区间", NO_NEXT_BAR: "缺少下一根已完成行情",
+};
+function executionHint(execution: NonNullable<BacktestRunStartResponse["decisions"]>[number]["execution"]) {
+  if (!execution) return "—";
+  const codes = execution.rejection_codes?.length ? execution.rejection_codes
+    : execution.status === "filled" ? [] : [execution.reason_code];
+  return codes.map(code => rejectionLabels[code] ?? code).join("、") || "—";
+}
+
 async function loadRunReport(runId: string): Promise<void> {
   const run = await fetchStrategyBacktestRun(runId);
   try {
@@ -395,6 +415,11 @@ watch(selectedSuiteId, () => {
               :title="preflightResult.ready ? '基础数据结构与覆盖检查通过（仍需逐 Bar 验证）' : '历史数据不满足回测预检条件'"
               :type="preflightResult.ready ? 'success' : 'error'" :closable="false" show-icon />
             <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="行情来源" :span="2">
+                {{ preflightResult.market_source === "v2_replica" ? "V2 行情副本" :
+                  preflightResult.market_source === "collector" ? "采集库" :
+                  preflightResult.market_source === "unavailable" ? "行情库不可用" : "未标明" }}
+              </el-descriptions-item>
               <el-descriptions-item label="标的">{{ preflightResult.code }}</el-descriptions-item>
               <el-descriptions-item label="周期">{{ preflightResult.timeframe }}</el-descriptions-item>
               <el-descriptions-item label="开始">{{ preflightResult.start }}</el-descriptions-item>
@@ -402,7 +427,9 @@ watch(selectedSuiteId, () => {
             </el-descriptions>
             <el-table :data="Object.entries(preflightResult.tables).map(([name, value]) => ({ name, ...value }))"
               size="small" stripe>
-              <el-table-column prop="name" label="数据表" min-width="200" />
+              <el-table-column label="预检项" min-width="200">
+                <template #default="{ row }">{{ row.name === "continuous_trading_ticks" ? "正常连续交易快照" : row.name }}</template>
+              </el-table-column>
               <el-table-column label="表状态" width="100">
                 <template #default="{ row }">{{ row.exists ? "存在" : "缺失" }}</template>
               </el-table-column>
@@ -488,8 +515,21 @@ watch(selectedSuiteId, () => {
                 :data="backtestRunResult.decisions" size="small" stripe max-height="320">
                 <el-table-column prop="bar_timestamp" label="信号 Bar" min-width="180" />
                 <el-table-column prop="signal" label="信号" width="90" />
-                <el-table-column prop="reason_code" label="原因" min-width="190" />
+                <el-table-column prop="reason_code" label="信号原因" min-width="190" />
+                <el-table-column label="撮合结果" width="110">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.execution" :type="row.execution.status === 'filled' ? 'success' : 'warning'">
+                      {{ executionLabels[row.execution.status] ?? row.execution.status }}
+                    </el-tag>
+                    <span v-else>—</span>
+                  </template>
+                </el-table-column>
                 <el-table-column prop="fill_count" label="成交数" width="90" />
+                <el-table-column label="跳过原因与核查建议" min-width="255">
+                  <template #default="{ row }">
+                    <span :title="row.execution?.rejection_codes?.join(', ')">{{ executionHint(row.execution) }}</span>
+                  </template>
+                </el-table-column>
               </el-table>
               <el-table v-if="backtestRunResult.report?.fills?.length"
                 :data="backtestRunResult.report.fills" size="small" stripe max-height="260">

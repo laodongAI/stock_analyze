@@ -881,7 +881,7 @@ def preflight_v1_backtest_data(
     try:
         result = v1_backtest_preflight().inspect(code=code, timeframe=timeframe, start=start, end=end)
         # Do not expose server filesystem paths through the public API.
-        result["database"] = "configured V1 market database"
+        result["database"] = "configured market database"
         return {"ok": True, "preflight": result}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

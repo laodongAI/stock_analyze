@@ -1032,3 +1032,58 @@ def test_v2_rejections_count_once_per_order_and_only_within_window():
     later = NextBarExecutionModel().execute(replace(request, max_wait_bars=4), bars)
     assert later.status is FillStatus.FILLED and later.fills[0].timestamp == _time(4)
     assert later.rejection_codes == result.rejection_codes + ("SUSPENDED",)
+
+
+def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path):
+    class FrozenSignals:
+        def evaluate(self, context):
+            signal = {0: SignalType.BUY, 3: SignalType.SELL}.get(context.bar_index, SignalType.HOLD)
+            return DecisionResult(
+                signal, "FROZEN", "fixed input", context.run_id, context.snapshot_id,
+                context.symbol, context.timeframe, context.bar_timestamp,
+                {kind: {"asset_id": kind, "version": 1} for kind in ("buy", "sell")}, {},
+            )
+
+    def trace(mode):
+        path = str(tmp_path / (mode + ".db"))
+        repo = SQLitePaperAccountRepository(path)
+        account_id = repo.create_account(mode, 100000)["account_id"]
+        events = []
+        for i in range(6):
+            # Reopen the SQLite account on every Bar, including partial orders.
+            repo = SQLitePaperAccountRepository(path)
+            engine = UnifiedExecutionEngine(FrozenSignals(), NextBarExecutionModel(), repo)
+            process = (RealtimePaperAdapter(engine).process_completed_bar if mode == "paper"
+                       else HistoricalBacktestAdapter(engine).process_bar)
+            price = 102 if i >= 4 else 100
+            bar = replace(_bar(i, open_price=price), status_trusted=i != 1)
+            position = sum(p["quantity"] for p in repo.get_account(account_id)["positions"])
+            context = DecisionContext(
+                run_id="run", snapshot_id="frozen", symbol="123001", timeframe="1m",
+                as_of=_time(i), bar_timestamp=_time(i), closed_bar=True, bar_index=i,
+                features={"bond_price": price, "__meta__": {
+                    "source": "fixture", "source_revision": "v1", "price_basis": "raw"}},
+                position_quantity=position, execution_mode=mode,
+            )
+            result = process(context, account_id=account_id, completed_bar=bar, order_quantity=80,
+                             participation_rate=0.05, slippage_bps=5, fee_rate=0.0005, max_wait_bars=3)
+            for pending in result.pending_orders:
+                execution = pending["execution"]
+                state = repo.get_account(account_id)
+                events.append((execution.status.value, execution.filled_quantity,
+                               execution.rejection_codes, execution.fills, state["cash"],
+                               state["frozen_cash"], sum(p["quantity"] for p in state["positions"])))
+        allocations = sorted((a["quantity"], a["realized_pnl"], a["allocated_exit_fee"])
+                             for a in repo.list_fill_lot_allocations(account_id))
+        assert [e[1] for e in events] == [0, 50, 30, 50, 30]
+        assert events[0][2] == ("STATUS_UNTRUSTED",)
+        assert [e[-1] for e in events] == [0, 50, 80, 30, 0]
+        assert events[-1][-2] == 0
+        expected_cash = 100000 + 80 * (102 * 0.9995 * 0.9995 - 100 * 1.0005 * 1.0005)
+        assert events[-1][4] == pytest.approx(expected_cash, abs=1e-7)
+        assert sum(a[0] for a in allocations) == 80
+        assert events[-1][4] == pytest.approx(100000 + sum(a[1] for a in allocations))
+        assert all(lot["remaining_quantity"] == 0 for lot in repo.list_position_lots(account_id))
+        return events, allocations
+
+    assert trace("backtest") == trace("paper")

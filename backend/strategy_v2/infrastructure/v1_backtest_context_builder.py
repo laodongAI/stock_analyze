@@ -325,7 +325,7 @@ class V1BacktestContextBuilder:
             raise V1ContextContractError("存在未证明已收盘的特征 Bar")
         provenance = {
             "source": "v1_sqlite_read_only",
-            "database": "configured V1 market database",
+            "database": "configured market database",
             "bond_code": str(bond_code),
             "stock_code": next(iter(stock_codes)),
             "index_code": selected_index_code,

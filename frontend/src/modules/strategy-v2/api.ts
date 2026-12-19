@@ -389,6 +389,7 @@ export async function fetchStrategyDependencyGraph(
 }
 
 export interface BacktestDataPreflight {
+  market_source?: "v2_replica" | "collector" | "unavailable";
   ready: boolean;
   database: string;
   code: string;
@@ -476,6 +477,11 @@ export interface BacktestRunStartResponse {
     reason_code: string;
     order_id: string | null;
     fill_count: number;
+    execution?: {
+      status: string;
+      reason_code: string;
+      rejection_codes: string[];
+    } | null;
   }>;
   preflight?: BacktestDataPreflight;
   provenance?: Record<string, unknown>;

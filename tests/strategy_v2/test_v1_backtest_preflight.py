@@ -168,6 +168,19 @@ def test_intraday_preflight_counts_bar_by_close_time_and_requires_stock_linkage(
     assert result["tables"]["stock_mapping"]["rows_in_window"] == 1
     assert result["tables"]["stock_bars"]["rows_in_window"] == 1
     assert result["tables"]["bond_volume_provenance"]["rows_in_window"] == 1
+    assert result["tables"]["continuous_trading_ticks"]["rows_in_window"] == 1
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE market_tick SET trading_status=NULL,market_phase=NULL")
+        db.execute("UPDATE daily_bar SET close=0")
+        db.execute("""INSERT INTO market_tick(ts,code,stock_code,trading_status,market_phase)
+                      VALUES('2026-03-01 09:41:00','123001','123000','正常','连续竞价')""")
+    result = V1BacktestDataPreflight(str(path)).inspect(
+        code="123001", timeframe="5m", start=start, end=end)
+    assert not result["ready"]
+    assert {"NO_WINDOW_DATA:daily_bar", "NO_CONTINUOUS_TRADING_EVIDENCE"} <= {
+        item["code"] for item in result["blockers"]
+    }
+
 
 @pytest.mark.parametrize("table", ["bond_profile_history", "bond_profile_event_history"])
 def test_preflight_blocks_malformed_historical_observation_timestamps(tmp_path, table):

@@ -55,3 +55,34 @@ def test_read_only_strategy_catalog_does_not_initialize_strategy_database(monkey
     assert service.list_nodes()["nodes"]
     assert service.list_features()["features"]
     assert not database_path.exists()
+
+
+def test_preflight_route_switch_missing_replica_and_recovery(monkeypatch, tmp_path):
+    from contextlib import closing
+    import sqlite3
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.api.v1.routers.strategy_v2 import bp
+
+    source, replica = tmp_path / "source.db", tmp_path / "replica.db"
+    with closing(sqlite3.connect(source)) as db:
+        db.execute("CREATE TABLE collector_marker(id INTEGER)")
+    with closing(sqlite3.connect(replica)) as db:
+        db.execute("CREATE TABLE market_snapshot_v2(source_table TEXT)")
+    monkeypatch.setenv("V1_MARKET_DB_PATH", str(source))
+    app = FastAPI()
+    app.include_router(bp)
+    with TestClient(app) as client:
+        for path, expected in [("", "collector"), (replica, "v2_replica"),
+                               (tmp_path / "absent.db", "unavailable"),
+                               ("", "collector"), (replica, "v2_replica")]:
+            monkeypatch.setenv("V2_MARKET_DB_PATH", str(path))
+            response = client.get("/api/v2/strategy/backtests/data-preflight", params={
+                "code": "123001", "timeframe": "1m", "start": "2026-04-02T09:30:00+08:00",
+                "end": "2026-04-02T15:00:00+08:00",
+            })
+            assert response.status_code == 200
+            data = response.json()["preflight"]
+            assert not data["ready"] and data["market_source"] == expected
+            assert data["policy"]["read_only"] and str(tmp_path) not in data["database"]
+    assert not (tmp_path / "absent.db").exists()

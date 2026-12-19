@@ -14,6 +14,8 @@ import sqlite3
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .v1_execution_constraints import continuous_status, previous_close
+
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
 _REQUIRED_COLUMNS = {
@@ -77,7 +79,7 @@ class V1BacktestDataPreflight:
         if timeframe in {"1d", "daily"}:
             blockers_for_daily = {
                 "code": "DAILY_EXECUTION_CONSTRAINTS_UNAVAILABLE",
-                "message": "当前 V1 日线执行 Bar 无法验证逐 Bar 停复牌、涨跌幅限制和可信成交量，不能用于可成交回测",
+                "message": "当前日线执行 Bar 无法验证逐 Bar 停复牌、涨跌幅限制和可信成交量，不能用于可成交回测",
             }
         else:
             blockers_for_daily = None
@@ -91,11 +93,15 @@ class V1BacktestDataPreflight:
                 "ready": False, "database": self.database_path,
                 "code": str(code), "timeframe": timeframe,
                 "start": start_local.isoformat(), "end": end_local.isoformat(),
-                "tables": {}, "blockers": [{"code": "V1_DATABASE_MISSING", "message": "V1 行情数据库不存在"}],
+                "market_source": "unavailable",
+                "policy": {"read_only": True, "no_current_state_backfill": True,
+                           "note": "检查行情库配置与挂载状态，恢复后重新预检。"},
+                "tables": {}, "blockers": [{"code": "V1_DATABASE_MISSING", "message": "所选行情数据库不存在"}],
             }
 
         uri = path.as_uri() + "?mode=ro"
         with closing(connect_sqlite(uri, uri=True, timeout=10, query_only=True)) as db:
+            db.execute("BEGIN")
             existing = {row["name"] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             required_tables = dict(_REQUIRED_COLUMNS)
@@ -123,12 +129,8 @@ class V1BacktestDataPreflight:
                     elif table == "daily_bar":
                         if timeframe in periods:
                             # Intraday limit checks need the last completed daily close before the window.
-                            row_count = db.execute(
-                                """SELECT COUNT(*) FROM (SELECT date FROM daily_bar
-                                   WHERE asset='bond' AND code=? AND date<?
-                                   ORDER BY date DESC LIMIT 1)""",
-                                (str(code), start_local.date().isoformat()),
-                            ).fetchone()[0]
+                            reference = previous_close(db, code, start_local.date())
+                            row_count = int(reference is not None)
                         else:
                             row_count = db.execute(
                                 """SELECT COUNT(*) FROM daily_bar WHERE asset='bond' AND code=?
@@ -208,12 +210,13 @@ class V1BacktestDataPreflight:
             tick_info = tables.get("market_tick", {})
             if tick_info.get("exists") and not tick_info.get("missing_columns"):
                 mapping_rows = db.execute(
-                    "SELECT ts,stock_code FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
+                    "SELECT ts,stock_code,trading_status,market_phase FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
                     (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
                 ).fetchall()
                 mapped_codes: set[str] = set()
                 mapping_observations = 0
                 missing_mapping_observations = 0
+                continuous_ticks = 0
                 for item in mapping_rows:
                     try:
                         observed = datetime.fromisoformat(str(item["ts"]))
@@ -227,11 +230,21 @@ class V1BacktestDataPreflight:
                     if not start_local <= observed <= end_local:
                         continue
                     mapping_observations += 1
+                    continuous_ticks += continuous_status(item["trading_status"], item["market_phase"])
                     stock_code = str(item["stock_code"] or "").strip()
                     if stock_code:
                         mapped_codes.add(stock_code)
                     else:
                         missing_mapping_observations += 1
+                if timeframe in periods:
+                    tables["continuous_trading_ticks"] = {
+                        "exists": True, "missing_columns": [], "rows_in_window": continuous_ticks,
+                    }
+                    if not continuous_ticks:
+                        blockers.append({
+                            "code": "NO_CONTINUOUS_TRADING_EVIDENCE",
+                            "message": "窗口内无可验证的正常连续交易快照。核查停牌、交易状态及市场阶段，禁止用当前状态回填。",
+                        })
                 tables["stock_mapping"] = {
                     "exists": bool(mapped_codes), "missing_columns": [],
                     "rows_in_window": mapping_observations,
@@ -266,6 +279,7 @@ class V1BacktestDataPreflight:
 
         return {
             "ready": not blockers, "database": self.database_path,
+            "market_source": "v2_replica" if "market_snapshot_v2" in existing else "collector",
             "code": str(code), "timeframe": timeframe,
             "start": start_local.isoformat(), "end": end_local.isoformat(),
             "tables": tables, "blockers": blockers,

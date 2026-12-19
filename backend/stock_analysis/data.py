@@ -170,7 +170,6 @@ _daily_market_data_service = None
 _stock_market_data_service = None
 _stock_kline_history_service = None
 _stock_daily_sync_service = None
-_akshare_daily_provider = None
 
 
 def _get_market_data_services(force: bool = False):
@@ -178,7 +177,7 @@ def _get_market_data_services(force: bool = False):
     global _market_data_services
     global _market_sync_service, _daily_market_data_service
     global _stock_market_data_service, _stock_kline_history_service
-    global _stock_daily_sync_service, _akshare_daily_provider
+    global _stock_daily_sync_service
     if force or _market_data_services is None:
         _market_data_services = get_market_data_services(force=force)
         _market_sync_service = _market_data_services.market_sync
@@ -186,7 +185,6 @@ def _get_market_data_services(force: bool = False):
         _stock_market_data_service = _market_data_services.stock_minute
         _stock_kline_history_service = _market_data_services.stock_kline_history
         _stock_daily_sync_service = _market_data_services.stock_daily_sync
-        _akshare_daily_provider = _market_data_services.akshare_daily_provider
     return _market_data_services
 
 
@@ -202,37 +200,6 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
     return _get_market_sync_service().accumulate_minute(
         asset, code, period, fetch_window, ttl_seconds, volume_metadata, page_limit
     )
-
-
-def _akshare_daily(symbol: str, start: str, end: str) -> pd.DataFrame:
-    return _get_market_data_services().akshare_daily_provider.fetch_daily(
-        symbol, start, end,
-    )
-
-
-def _akshare_sina_daily(symbol: str) -> pd.DataFrame:
-    return _get_market_data_services().akshare_daily_provider.fetch_sina_daily(symbol)
-
-
-def _akshare_sina_stock_daily(symbol: str) -> pd.DataFrame:
-    return _get_market_data_services().akshare_daily_provider.fetch_sina_stock_daily(
-        symbol, _sina.stock_symbol,
-    )
-
-
-def _akshare_index_daily() -> pd.DataFrame:
-    return _get_market_data_services().akshare_daily_provider.fetch_index_daily()
-
-
-def _eastmoney_stock_daily(symbol: str) -> pd.DataFrame:
-    return em_kline(stock_secid(symbol), "101")
-
-
-def _tencent_stock_daily(symbol: str) -> pd.DataFrame:
-    frame = _tencent.kline(_tencent.stock_symbol(symbol), 240, _tencent.MAX_BARS)
-    frame = frame.rename(columns={"datetime": "date"})
-    frame["date"] = frame["date"].dt.normalize()
-    return frame[["date", "open", "high", "low", "close", "volume"]]
 
 
 def _get_daily_market_data_service():
@@ -255,11 +222,6 @@ def fetch_minute(symbol: str, period: str = "15",
     )
 
 
-def _stock_daily_sina(symbol: str) -> pd.DataFrame:
-    """兼容入口：正股全量日线的新浪兜底，成交量统一换算为手。"""
-    return _get_daily_market_data_service().stock_daily_sina(symbol)
-
-
 def _stock_daily(symbol: str) -> pd.DataFrame:
     """兼容入口：正股全量日线东财→新浪→腾讯三级降级。"""
     return _get_daily_market_data_service().stock_daily(symbol)
@@ -279,10 +241,6 @@ def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None
     return _get_stock_kline_history_service().fetch_page(
         symbol, period, before, limit,
     )
-
-
-def _fetch_stock_daily_eastmoney(symbol: str, beg: str, end: str) -> pd.DataFrame:
-    return em_kline(stock_secid(symbol), "101", fq="1", beg=beg, end=end)
 
 
 def _get_stock_daily_sync_service():

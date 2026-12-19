@@ -34,7 +34,7 @@ class UnifiedExecutionEngine:
         self.execution_model = execution_model
         self.accounts = accounts
 
-    def _prepare_paper_context(self, context: DecisionContext, account_id: str) -> DecisionContext:
+    def prepare_account_context(self, context: DecisionContext, account_id: str) -> DecisionContext:
         account = self.accounts.get_account(account_id)
         metadata = context.features.get("__meta__", {})
         metadata = metadata if isinstance(metadata, dict) else {}
@@ -237,7 +237,7 @@ class UnifiedExecutionEngine:
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
                     fee_rate: float = 0.0005, max_wait_bars: int = 3) -> EngineResult:
         if context.execution_mode == "paper":
-            context = self._prepare_paper_context(context, account_id)
+            context = self.prepare_account_context(context, account_id)
         decision = self.runtime.evaluate(context)
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
@@ -309,6 +309,9 @@ class HistoricalBacktestAdapter:
             account_id=account_id, symbol=context.symbol,
             completed_bar=completed_bar, run_id=context.run_id,
         )
+        # An earlier order can fill on this Bar. The caller's pre-Bar position
+        # and frozen cash no longer describe the ledger used for this decision.
+        context = self.engine.prepare_account_context(context, account_id)
         result = self.engine.process_bar(
             context, account_id=account_id, future_bars=(), **kwargs,
         )

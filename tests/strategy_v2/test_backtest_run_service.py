@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 import sqlite3
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from backend.strategy_v2.application.backtest_run_service import BacktestRunService
 from backend.strategy_v2.api.router import create_strategy_backtest_review
 from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.application.serialization import content_hash
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
@@ -74,7 +76,16 @@ def _approved_snapshot(path):
         "out_of_sample_start": "2026-04-01T00:00:00+00:00",
         "window_start": "2026-04-01T00:00:00+00:00",
         "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
-        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "account_state_evidence_schema_version": 1,
+        "metrics": {
+            "ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1,
+            "account_state_snapshot_count": 120, "account_state_snapshot_ready_count": 120,
+            "account_state_snapshot_degraded_count": 0,
+            "account_equity_curve_snapshot_count": 120,
+            "account_equity_curve_ready_count": 120, "account_equity_curve_ready": True,
+            "account_equity_curve_revision": "a" * 64,
+            "fifo_lots_balanced": True, "fifo_reconciliation": {"balanced": True},
+        },
         "execution_model": {"fill_rule": "next_executable_bar_only"},
         "data_provenance": {
             "read_only": True, "point_in_time": True,
@@ -122,6 +133,13 @@ def _built(snapshot, run_id):
             "bond_rating": "AA", "macd_hist": 1.0 if i < 50 else -1.0,
             "is_suspended": False, "is_redeem_risk": False,
             "bond_amount": 2_000_000, "remaining_years": 2.0, "bond_price": 100.0,
+            "__market_bar__": {
+                "timestamp": stamp.isoformat(), "timeframe": "5m", "is_closed": True,
+                "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1000,
+                "volume_source": "test", "volume_unit": "张", "volume_mode": "per_bar",
+                "volume_period": "5", "volume_trusted": True, "source_revision": "rev-1",
+                "source": "test", "price_basis": "raw", "indicator_implementation": "v2-indicators-1",
+            },
             "__meta__": {
                 "closed_bar": True, "fresh": True, "validity": "valid",
                 "warmup_complete": True, "source": "test", "source_revision": "rev-1",
@@ -393,7 +411,11 @@ def test_completed_runtime_report_passes_native_review_end_to_end(tmp_path, monk
     assert reviewed["ok"] is True
     assert reviewed["review"]["run_id"] == "native-review-e2e"
     assert reviewed["review"]["snapshot_id"] == snapshot["snapshot_id"]
-    assert reviewed["review"]["evidence_manifest_hash"]
+    metadata = json.loads(reviewed["review"]["metadata_json"])
+    expected = [{"evidence_id": entry["evidence_id"], "payload_hash": entry["payload_hash"]}
+                for entry in report["decision_evidence_manifest"]]
+    assert len(expected) == 100
+    assert metadata["evidence_manifest_hash"] == content_hash(expected)
 
 
 def test_service_persists_empty_server_context_as_failed_run(tmp_path):

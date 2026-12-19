@@ -5,7 +5,7 @@ from infrastructure.persistence.sqlite import connect_sqlite
 
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 import json
 import math
@@ -20,6 +20,33 @@ _NORMAL_STATUS = {"交易中", "正常", "交易"}
 _SUSPENDED_STATUS = {"停牌", "暂停交易", "停牌中"}
 _CONTINUOUS_PHASES = {"连续竞价", "连续匹配"}
 _RULE_EFFECTIVE_DATE = "2022-08-01"
+
+
+def continuous_status(status, phase):
+    return (str(status or "").strip() in _NORMAL_STATUS
+            and str(phase or "").strip() in _CONTINUOUS_PHASES)
+
+
+def previous_close(db, code, day):
+    """Reject invalid references and gaps demonstrated by other bond sessions."""
+    previous = db.execute("""SELECT date,close FROM daily_bar
+        WHERE asset='bond' AND code=? AND date<? ORDER BY date DESC LIMIT 1""",
+        (str(code), day.isoformat())).fetchone()
+    if (previous is None or not isinstance(previous["close"], (int, float))
+            or not math.isfinite(previous["close"]) or previous["close"] <= 0):
+        return None
+    try:
+        reference_day = date.fromisoformat(previous["date"])
+    except (ValueError, TypeError):
+        return None
+    if reference_day >= day:
+        return None
+    if (day - reference_day).days > 1 and db.execute(
+        "SELECT 1 FROM daily_bar WHERE asset='bond' AND date>? AND date<? LIMIT 1",
+        (previous["date"], day.isoformat()),
+    ).fetchone():
+        return None
+    return reference_day, float(previous["close"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +125,7 @@ class V1ExecutionConstraintProvider:
             phase = str(tick["market_phase"] or "").strip()
             if status in _SUSPENDED_STATUS:
                 return ExecutionConstraints(True, True, None, None, False, "标的停牌")
-            if status not in _NORMAL_STATUS or phase not in _CONTINUOUS_PHASES:
+            if not continuous_status(status, phase):
                 return ExecutionConstraints(False, False, None, None, False,
                                             f"交易状态或市场阶段未识别: {status}/{phase}")
             try:
@@ -109,11 +136,16 @@ class V1ExecutionConstraintProvider:
                 raise ValueError("历史债券档案 profile_json 必须是对象")
             listing_date = str(profile.get("listing_date") or profile.get("list_date") or "")[:10]
             issue_price = profile.get("issue_price") or profile.get("issuePrice")
-            if local.date().isoformat() < _RULE_EFFECTIVE_DATE or not listing_date:
+            try:
+                listed = date.fromisoformat(listing_date)
+            except ValueError:
+                return ExecutionConstraints(False, True, None, None, False, "上市日期不可验证")
+            if local.date().isoformat() < _RULE_EFFECTIVE_DATE or listed > local.date():
                 return ExecutionConstraints(False, True, None, None, False,
                                             "规则生效日期或上市日期不可验证")
-            if local.date().isoformat() == listing_date:
-                if not isinstance(issue_price, (int, float)) or isinstance(issue_price, bool) or issue_price <= 0:
+            if local.date() == listed:
+                if (not isinstance(issue_price, (int, float)) or isinstance(issue_price, bool)
+                        or not math.isfinite(issue_price) or issue_price <= 0):
                     return ExecutionConstraints(False, True, None, None, False, "上市首日发行价缺失")
                 reference = float(issue_price)
                 upper, lower = reference * 1.573, reference * 0.567
@@ -145,12 +177,10 @@ class V1ExecutionConstraintProvider:
                 if ex_event:
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "除息/付息日缺少交易所除息参考价")
-                previous = db.execute("""SELECT date,close FROM daily_bar
-                    WHERE asset='bond' AND code=? AND date<? ORDER BY date DESC LIMIT 1""",
-                    (str(code), local.date().isoformat())).fetchone()
-                if previous is None or previous["close"] is None or float(previous["close"]) <= 0:
-                    return ExecutionConstraints(False, True, None, None, False, "缺少上一交易日收盘参考价")
-                reference = float(previous["close"])
+                previous = previous_close(db, code, local.date())
+                if previous is None or previous[0] < listed:
+                    return ExecutionConstraints(False, True, None, None, False, "缺少上一交易日收盘参考价或日期无效")
+                reference = previous[1]
                 upper, lower = reference * 1.2, reference * 0.8
             return ExecutionConstraints(
                 False, True, self._price(upper), self._price(lower), True,
