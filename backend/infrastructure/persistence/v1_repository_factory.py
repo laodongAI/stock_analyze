@@ -53,6 +53,7 @@ class V1RepositoryFactory:
     def alert_history(self):
         return SQLiteV1AlertHistoryRepository(
             self._connection_factory, self._row_to_dict,
+            snapshot_directory=Path(self._database_path()).parent / "alert_snapshots",
         )
 
     def universe(self):
