@@ -99,6 +99,19 @@ class SQLiteStrategyRepository:
                 CREATE TABLE IF NOT EXISTS strategy_element_versions(element_id TEXT NOT NULL REFERENCES strategy_elements(element_id),version INTEGER NOT NULL CHECK(version>0),parent_version INTEGER,expression_json TEXT NOT NULL,metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,content_hash TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(element_id,version),UNIQUE(element_id,content_hash));
                 CREATE TRIGGER IF NOT EXISTS strategy_element_versions_no_update BEFORE UPDATE ON strategy_element_versions BEGIN SELECT RAISE(ABORT,'strategy element versions are immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS strategy_element_versions_no_delete BEFORE DELETE ON strategy_element_versions BEGIN SELECT RAISE(ABORT,'strategy element versions are immutable'); END;
+                CREATE TABLE IF NOT EXISTS strategy_data_imports(
+                  import_id TEXT PRIMARY KEY,
+                  file_sha256 TEXT NOT NULL UNIQUE,
+                  source_path TEXT NOT NULL,
+                  report_json TEXT NOT NULL,
+                  imported_at TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS strategy_data_imports_no_update
+                  BEFORE UPDATE ON strategy_data_imports
+                  BEGIN SELECT RAISE(ABORT,'strategy data import records are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS strategy_data_imports_no_delete
+                  BEFORE DELETE ON strategy_data_imports
+                  BEGIN SELECT RAISE(ABORT,'strategy data import records are append-only'); END;
                 CREATE TABLE IF NOT EXISTS strategy_element_lifecycle_events(event_id TEXT PRIMARY KEY,element_id TEXT NOT NULL REFERENCES strategy_elements(element_id),from_status TEXT NOT NULL,to_status TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL);
                 CREATE TRIGGER IF NOT EXISTS strategy_element_lifecycle_events_no_update BEFORE UPDATE ON strategy_element_lifecycle_events BEGIN SELECT RAISE(ABORT,'strategy element lifecycle events are append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS strategy_element_lifecycle_events_no_delete BEFORE DELETE ON strategy_element_lifecycle_events BEGIN SELECT RAISE(ABORT,'strategy element lifecycle events are append-only'); END;
@@ -321,6 +334,62 @@ class SQLiteStrategyRepository:
             if row["status"] != status: db.execute("INSERT INTO strategy_element_lifecycle_events VALUES(?,?,?,?,?,?)", (str(uuid.uuid4()), element_id, row["status"], status, reason.strip(), now))
             db.execute("UPDATE strategy_elements SET status=?,updated_at=? WHERE element_id=?", (status, now, element_id)); db.execute("COMMIT")
         return {**self.get_element(element_id), "lifecycle_reason": reason.strip()}
+
+    def find_asset_by_import_identity(self, namespace: str, strategy_id: str) -> dict[str, Any] | None:
+        """Find the stable asset identity recorded by a versioned strategy data file."""
+        with closing(self._connect()) as connection, connection as db:
+            rows = db.execute(
+                "SELECT asset_id FROM strategy_assets ORDER BY created_at,asset_id"
+            ).fetchall()
+            for row in rows:
+                latest = db.execute(
+                    "SELECT metadata_json FROM strategy_versions WHERE asset_id=? ORDER BY version DESC LIMIT 1",
+                    (row["asset_id"],),
+                ).fetchone()
+                metadata = json.loads(latest["metadata_json"]) if latest else {}
+                if metadata.get("import_identity") == {
+                    "namespace": namespace, "strategy_id": strategy_id,
+                }:
+                    return self.get_asset(str(row["asset_id"]))
+        return None
+
+    def get_strategy_data_import(self, file_sha256: str) -> dict[str, Any] | None:
+        with closing(self._connect()) as connection, connection as db:
+            row = db.execute(
+                "SELECT * FROM strategy_data_imports WHERE file_sha256=?",
+                (file_sha256,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "import_id": row["import_id"], "file_sha256": row["file_sha256"],
+            "source_path": row["source_path"], "report": json.loads(row["report_json"]),
+            "imported_at": row["imported_at"],
+        }
+
+    def record_strategy_data_import(
+        self, *, file_sha256: str, source_path: str, report: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Append an immutable import receipt; repeated hashes return the first receipt."""
+        if len(file_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in file_sha256):
+            raise ValueError("file_sha256 必须是小写 SHA-256 十六进制摘要")
+        now = self._now()
+        with closing(self._connect()) as connection, connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT import_id FROM strategy_data_imports WHERE file_sha256=?",
+                (file_sha256,),
+            ).fetchone()
+            if existing is None:
+                import_id = str(uuid.uuid4())
+                db.execute(
+                    "INSERT INTO strategy_data_imports(import_id,file_sha256,source_path,report_json,imported_at) VALUES(?,?,?,?,?)",
+                    (import_id, file_sha256, source_path, canonical_json(dict(report)), now),
+                )
+            else:
+                import_id = str(existing["import_id"])
+            db.execute("COMMIT")
+        return self.get_strategy_data_import(file_sha256) or {"import_id": import_id}
 
     @staticmethod
     def _decode(row: sqlite3.Row) -> dict[str,Any]:
