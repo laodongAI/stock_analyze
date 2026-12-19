@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `2108290e52214e9188a679ed5b92468a0efdd1ac`  
+> **最近核对基线：** `56a70a4ba012fa82229ca4cf239cd2273b73139b`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -123,7 +123,7 @@
 | 风险 ID | 风险描述 | 状态 | 备注 / 处理要求 |
 |---|---|---|---|
 | R-01 | Strategy Set Live 的 `_sink()` 对部分账本写入异常仅记录日志，可能造成内存 Session 与持久化账本不一致 | 已确认代码路径，高优先级 | `legacy_strategy_set_engine.Session._apply_fill` 先更新内存 position/cash/order/fills，再依次调用 position、fill、order、account 等 sink；`RuleSetLiveEngine._sink` 捕获异常后仅 log。多个独立写入不是一个原子 Fill bundle；需设计原子仓储命令、失败后隔离 Session/禁止继续交易，并做每个写入点故障注入和重启对账。源码：`backend/application/services/legacy_strategy_set_engine.py`、`backend/application/services/strategy_set_live_engine.py`。 |
-| R-02 | 多套执行链路存在不同风险检查，可能有入口绕过统一风控 | 已发现，待完整盘点 | 必须按 P0-03 调用图逐条覆盖 |
+| R-02 | 多套执行链路存在不同风险检查，可能有入口绕过统一风控 | 已确认，待全入口门禁设计 | Manual Paper 有 2% 买入风险预算；Fusion Paper 有独立 EntryDecision/preflight；V1 Run 有单笔/敞口/回撤/行情/事件门禁；Strategy Set Session 有内部风控；实盘 `TradeManager.place_order` 检查未核实委托、交易时段、行情新鲜度、生命周期和可转债数量，但源码路径未见统一账户权益/单笔 2% 风险预算评估；Strategy Set Live 仅在会话内部决策。需要统一只读风险评估契约并逐入口接入，不能假设已有风险检查等价。 |
 | R-03 | V1→V2 策略迁移的完整性和行为等价性尚未证明 | 已发现 | parity 未证明/不同/不支持的策略不得开放执行 |
 | R-04 | Worker 管理与执行安全状态机不是同一能力 | 已发现 | 需要持久化状态、重启恢复和对账门禁 |
 | R-05 | 本地两套 SQLite 数据库未由本轮远端检查核验 | 待本地验收 | 不得假设 schema、历史数据或账本平衡正常 |
