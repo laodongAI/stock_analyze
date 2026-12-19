@@ -68,3 +68,23 @@ def test_invalid_strategy_expression_is_rejected_before_writes(tmp_path):
     with pytest.raises(ValueError, match="静态校验失败"):
         import_strategy_document(repository, data_file)
     assert repository.list_assets() == []
+
+def test_catalog_label_change_is_versioned_and_reflected_on_asset(tmp_path):
+    database = tmp_path / "strategy_v2.db"
+    data_file = tmp_path / "strategies.json"
+    _write(data_file)
+    repository = SQLiteStrategyRepository(str(database))
+    import_strategy_document(repository, data_file)
+    original = repository.find_asset_by_import_identity("tests.import", "selection.demo")
+
+    payload = json.loads(data_file.read_text(encoding="utf-8"))
+    payload["strategies"][0]["name"] = "更新后的选债策略"
+    payload["strategies"][0]["description"] = "updated description"
+    data_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    result = import_strategy_document(repository, data_file)
+
+    assert result["versions_appended"] == 1
+    updated = repository.get_asset(original["asset_id"])
+    assert updated["name"] == "更新后的选债策略"
+    assert updated["description"] == "updated description"
+    assert updated["latest_version"] == 2
