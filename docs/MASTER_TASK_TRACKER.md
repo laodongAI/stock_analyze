@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `d9dcbaeaa7a193f5f942750ba6e00f88a0e0443b`  
+> **最近核对基线：** `e5839aaa1783d4b4bb1097c87c3b97e9da73512a`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -128,7 +128,8 @@
 | R-04 | Worker 管理与执行安全状态机不是同一能力 | 已发现 | 需要持久化状态、重启恢复和对账门禁 |
 | R-05 | 本地两套 SQLite 数据库未由本轮远端检查核验 | 待本地验收 | 不得假设 schema、历史数据或账本平衡正常 |
 | R-06 | Worker 异常处理策略不一致，线程可能在持久化失败后继续执行，且缺少统一恢复门禁 | 已发现，待故障验证 | Fusion runtime、Strategy Set Live、Strategy Set Evolution 各自捕获异常并继续/记录；Worker Supervisor 只管理进程内线程与 Redis/Mongo，不等于执行安全状态机。需统一定义 degraded/suspended、重启对账与人工恢复条件。 |
-| R-07 | GitHub Actions hosted Runner 未分配，CI job 在步骤执行前失败 | 已确认，阻塞 CI 证据 | 基线 `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987` 的 CI backend/frontend jobs 和 runner-probe Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`；不是代码测试失败，也不是测试通过。需恢复 Actions Runner 分配后重跑。 |
+| R-07 | GitHub Actions hosted Runner 未分配，CI job 在步骤执行前失败 | 已确认，阻塞 CI 证据 | 基线 `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987` 的 CI backend/frontend jobs 和 runner-probe Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`；后续提交 `b989f48c628bf974e905d61fba2089e12fe824db` 的 CI/Windows jobs 仍同样失败。不是代码测试失败，也不是测试通过。需恢复 Actions Runner 分配后重跑。 |
+| R-08 | V1 行情数据库路径配置存在双入口 | 已发现，待本地配置核对 | `stock_analysis.store.DB_PATH` 固定为 `data_cache/store.db`；`app.strategy_v2_composition.market_database_path()` 读取 `V1_MARKET_DB_PATH`，默认也是 `data_cache/store.db`。若环境变量被设置为不同文件，V1 与 V2 会读取不同的行情库。审计时必须核对环境变量与真实文件路径。 |
 
 ## 6. 每次更新任务表的规则
 
@@ -163,6 +164,6 @@
 - `tests/test_background_lifecycle.py`：覆盖 terms/selfopt/T+0/alert/trade/CB events/ops supervisor 的重复启动、停止、重启；未覆盖全量 Worker 启动中途失败的回滚矩阵。
 - `backend/infrastructure/persistence/sqlite/schema_audit.py`：已有只读 SQLite schema/index/FK/fingerprint/可选全表行数快照和在线备份工具；可用来准备 P0-05/P6-03，但本轮未连接用户本机数据库。
 
-**证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。工作流已确认配置并触发；但基线 `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987` 的 CI backend/frontend 与 runner-probe Ubuntu/Windows jobs 均在分配 Runner 前失败（`runner_id=0`、无 steps），因此 CI 结果不能评价代码。
+**证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。工作流已确认配置并触发；CI/Windows jobs 多次在分配 Runner 前失败（`runner_id=0`、无 steps），因此 CI 结果不能评价代码。另发现 V1 数据库存在 `V1_MARKET_DB_PATH` 与固定 `store.DB_PATH` 双入口，需本机环境核对。
 
 **任务状态以本文件为准；聊天中的进度说明必须与本文件一致。**
