@@ -20,14 +20,15 @@ from typing import Any, Mapping
 
 class SQLiteStrategyRepository:
     """Append-only strategy version store isolated from the V1 trading database."""
-    def __init__(self, database_path: str | None = None) -> None:
+    def __init__(self, database_path: str | None = None, *, initialize: bool = True) -> None:
         self._database_target = SQLiteDatabaseTarget(
             strategy_v2_database_path(database_path)
         )
         self.database_path = self._database_target.database
         if not self._database_target.is_memory:
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        self.initialize()
+        if initialize:
+            self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
         return self._database_target.connect(
@@ -355,6 +356,11 @@ class SQLiteStrategyRepository:
 
     def get_strategy_data_import(self, file_sha256: str) -> dict[str, Any] | None:
         with closing(self._connect()) as connection, connection as db:
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_data_imports'"
+            ).fetchone()
+            if table is None:
+                return None
             row = db.execute(
                 "SELECT * FROM strategy_data_imports WHERE file_sha256=?",
                 (file_sha256,),
