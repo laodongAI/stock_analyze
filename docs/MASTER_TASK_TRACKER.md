@@ -475,7 +475,7 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 | ID | 任务 | 状态 | 证据与下一步 |
 |---|---|---|---|
 | M-01 | 全量快照与策略导入 | 部分完成 | 88 表 5,256,115 行。market_v2.db 覆盖 21 表 5,251,297 行，history_v2.db 覆盖其余 67 表 4,818 行，独立归档，不作为实时交易账户。96 个资产、19 个草稿套餐、7 条研究定义。迁移接受数据，执行继续关闭。 |
-| M-02 | 行情读写切换 | 进行中 | 第 16 节。已实现批量差异同步，完成正式库更新及重复验证。仍需采集端增量水位、独立调度、延迟告警与读取切换演练。 |
+| M-02 | 行情读写切换 | 进行中 | 第 16、17 节。独立调度、批量同步、过期告警和离线读取切换及回退演练通过。板块行情过期，待排查源端、接入采集增量水位并验证在线切换。 |
 | M-03 | 交易与回放等价 | 进行中 | RS 的 244 笔成交均有委托归属，7 个账户现金对平。原生账本映射仍受身份与来源信息缺失阻塞。待验证真实策略行为及其他账本。 |
 | M-04 | 删除旧代码及旧库 | 阻塞 | V1 仍负责在线写入和券商证据查询。M-02 批量复制依赖旧库，M-03 原生映射未通过。切换后须核验无旧库访问、无旧模块依赖、可回滚且重启不重建旧库。 |
 
@@ -504,4 +504,24 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 python scripts/migrate_market_v2.py data_cache/store.db data_cache/market_v2.db --refresh
 python scripts/verify_v2_snapshot.py data_cache/store.db data_cache/market_v2.db data_cache/history_v2.db data_cache/strategy_v2.db --as-of 2026-12-19T15:00:00+08:00
 python scripts/audit_rs_native_ledger_mapping.py --v1-db data_cache/store.db --v2-db data_cache/strategy_v2.db --output data_cache/migration-20261219/rs-native.json
+~~~
+
+## 17. M-02 行情同步与切换演练（2026-12-19）
+
+首批迁移和回放改动已推送 main，提交 d31447b5。本轮 178 项定向测试通过，未跑全仓和前端构建。
+
+| 项目 | 状态 | 备注与证据 |
+|---|---|---|
+| 独立同步 | 单次实库通过，常驻未启用 | 默认每次扫描全表，目标缺失时建库。--watch 在完成后等待 300 秒，失败逐次加倍至 16 倍。目标旁的 .sync.sqlite 保存上次成功水位和失败记录，并用事务锁互斥。 |
+| 删除保护 | 已修复 | 首次拦截 minute_bar 行号变化。核实 48 条可转债 5 分钟线复合主键均存在。改为核验变更前的业务主键，行号复用也不能绕过删除保护。重跑耗时 22 秒，48 行换位，公告更新 35,319 行，同步状态更新 20 行。 |
+| 时效 | 存在告警 | 16:13 同步成功。股票和转债分钟线截至 12 月 18 日 15:00，逐笔截至 12 月 17 日 23:14:12，板块日线截至 12 月 3 日、分钟线截至 11 月 10 日。默认按自然时间 48 小时检查各资产类别最新值，板块两项告警。仍需按交易日、品种、周期及代码核验完整性。 |
+| 读取与回退 | 隔离进程通过 | 本机 data_cache/migration-20261219/rehearse.json 记录 88 表 5,256,115 行，行情 5,251,297 行。模拟 V1 → V2 → V1，API 和回测 Worker 路径一致，20 组读取结果一致，券商证据沿用 V1。未验证交易行为等价。 |
+| 下一步 | 待执行 | 查明板块和逐笔更新滞后原因，接入采集端增量水位和迟到修正，验证在线运行及回退。M-03 身份映射仍阻塞，M-04 保留在线旧库及其依赖。 |
+
+首条命令执行一次同步，可追加 --watch 独立调度。第二条只读状态，上次成功快照起点超过 900 秒即过期。退出码 0 表示检查通过，2 表示失败或同步过期，3 表示已有同步任务，4 表示同步成功但行情时间触发告警。
+
+~~~powershell
+python -m scripts.sync_market_v2 data_cache/store.db data_cache/market_v2.db
+python -m scripts.sync_market_v2 data_cache/store.db data_cache/market_v2.db --check
+python scripts/verify_v2_snapshot.py data_cache/store.db data_cache/market_v2.db data_cache/history_v2.db data_cache/strategy_v2.db --as-of 2026-12-19T15:00:00+08:00 --rehearse
 ~~~

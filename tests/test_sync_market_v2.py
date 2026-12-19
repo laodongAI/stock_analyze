@@ -1,0 +1,102 @@
+from contextlib import closing
+from datetime import timedelta
+import sqlite3
+import sys
+
+import pytest
+
+from scripts import migrate_market_v2 as migration, sync_market_v2 as worker
+
+
+@pytest.fixture
+def replica(tmp_path, monkeypatch):
+    source, target = tmp_path / "old.db", tmp_path / "new.db"
+    monkeypatch.setattr(migration, "TABLES", ["daily_bar", "minute_bar", "market_tick"])
+    stamp = worker.now()
+    monkeypatch.setattr(worker, "now", lambda: stamp)
+    with closing(sqlite3.connect(source)) as db:
+        db.executescript("""
+            CREATE TABLE daily_bar(asset TEXT, date TEXT, PRIMARY KEY(asset,date));
+            CREATE TABLE minute_bar(asset TEXT, dt TEXT, PRIMARY KEY(asset,dt));
+            CREATE TABLE market_tick(ts TEXT PRIMARY KEY);
+        """)
+        for asset in ("stock", "bond"):
+            db.execute("INSERT INTO daily_bar VALUES (?,?)", (asset, stamp.date().isoformat()))
+            db.execute("INSERT INTO minute_bar VALUES (?,?)", (asset, stamp.isoformat()))
+        db.execute("INSERT INTO market_tick VALUES (?)", (stamp.isoformat(),))
+        db.commit()
+    return source, target
+
+
+def test_cold_start_check_and_expiry(replica, monkeypatch):
+    source, target = replica
+    assert worker.cycle(*replica, check=True)[1] == 2
+    assert not target.exists()
+    report, code = worker.cycle(*replica)
+    assert code == 0 and report["created"]["minute_bar"] == 2
+    assert worker.cycle(*replica, check=True) == (report, 0)
+    later = worker.now() + timedelta(seconds=901)
+    monkeypatch.setattr(worker, "now", lambda: later)
+    assert worker.cycle(*replica, check=True)[1] == 2
+    report, code = worker.cycle(*replica, data_age=900)
+    assert code == 4 and "tick" in report["data_alerts"] and report["changes"] == {}
+    target.unlink()
+    assert worker.cycle(*replica, check=True)[1] == 2
+
+
+def test_row_move_reuse_rollback_and_recovery(replica):
+    source, target = replica
+    worker.cycle(*replica)
+    with closing(sqlite3.connect(source)) as db:
+        db.executescript("UPDATE minute_bar SET rowid=99 WHERE asset='stock';")
+        report, code = worker.cycle(*replica)
+        assert code == 0 and report["changes"]["minute_bar"]["inserted"] == 1
+        db.executescript("""
+            INSERT INTO daily_bar VALUES ('index','2020-01-01');
+            UPDATE minute_bar SET asset='other' WHERE rowid=99;
+        """)
+        failed, code = worker.cycle(*replica)
+        assert code == 2 and "deletion" in failed["error"]
+        assert failed["watermarks"] == report["watermarks"]
+        assert worker.cycle(*replica, check=True)[1] == 2
+        with closing(sqlite3.connect(target)) as dest:
+            assert dest.execute("SELECT count(*) FROM daily_bar").fetchone() == (2,)
+        db.executescript("UPDATE minute_bar SET asset='stock' WHERE rowid=99;")
+        recovered, code = worker.cycle(*replica)
+        assert code == 4 and recovered["failures"] == 0
+        assert recovered["data_alerts"] == ["daily/index"]
+
+
+def test_lock_and_source_binding(replica):
+    source, target = replica
+    worker.cycle(*replica)
+    with closing(sqlite3.connect(str(target) + ".sync.sqlite")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        assert worker.cycle(*replica)[1] == 3
+        assert worker.cycle(*replica, check=True)[1] == 0
+    assert worker.cycle(source.with_name("other.db"), target)[1] == 2
+    with pytest.raises(ValueError):
+        worker.cycle(source, source)
+
+
+def test_watch_backoff_resets_after_success(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["worker", "old", "new", "--watch", "--interval", "10"])
+    codes = iter([2, 2, 0, 4, 3])
+    monkeypatch.setattr(worker, "cycle", lambda *args, **kw: ({}, next(codes)))
+    delays = []
+    monkeypatch.setattr(worker.time, "sleep", delays.append)
+    assert worker.main() == 3
+    assert delays == [20, 40, 10, 10]
+
+
+def test_rehearsal_restores_original_environment(replica, monkeypatch):
+    import os
+    from scripts.verify_v2_snapshot import rehearsal_readers
+
+    source, target = replica
+    monkeypatch.setenv("V1_MARKET_DB_PATH", "original")
+    monkeypatch.setenv("V2_MARKET_DB_PATH", "previous")
+    readers = rehearsal_readers(source, target)
+    assert [reader.database_path for reader in readers] == [str(source), str(target), str(source)]
+    assert os.environ["V1_MARKET_DB_PATH"] == "original"
+    assert os.environ["V2_MARKET_DB_PATH"] == "previous"

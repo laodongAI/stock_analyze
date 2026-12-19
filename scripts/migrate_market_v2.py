@@ -103,7 +103,9 @@ def refresh(source: Path, target: Path, *, allow_delete=False):
             ).fetchone() for alias in ("main", "src")]
             if not schema[0] or schema[0] != schema[1]:
                 raise ValueError(f"schema mismatch: {name}")
-            columns = [quote(row[1]) for row in db.execute(f"PRAGMA main.table_info({table})")]
+            info = db.execute(f"PRAGMA main.table_info({table})").fetchall()
+            columns = [quote(row[1]) for row in info]
+            keys = [quote(row[1]) for row in info if row[5]]
             fields = ",".join(columns)
             changed = " OR ".join(
                 f"a.{col} IS NOT b.{col} OR typeof(a.{col})<>typeof(b.{col})" for col in columns
@@ -117,8 +119,18 @@ def refresh(source: Path, target: Path, *, allow_delete=False):
             db.execute(f"""INSERT INTO delta SELECT b.rowid,'deleted' FROM main.{table} b
                 LEFT JOIN src.{table} a ON a.rowid=b.rowid WHERE a.rowid IS NULL""")
             stats = dict(db.execute("SELECT action,count(*) FROM delta GROUP BY action"))
-            if stats.get("deleted") and not allow_delete:
-                raise ValueError(f"source deletion requires review: {name}")
+            if not allow_delete and (stats.get("deleted") or stats.get("updated")):
+                # REPLACE can move a business key to another rowid. A reused
+                # rowid can also hide a real deletion. Check every old delta key.
+                missing = stats.get("deleted")
+                if keys:
+                    match = " AND ".join(f"a.{k}=b.{k}" for k in keys)
+                    missing = db.execute(
+                        f"SELECT 1 FROM delta d JOIN main.{table} b ON b.rowid=d.id "
+                        f"WHERE NOT EXISTS (SELECT 1 FROM src.{table} a WHERE {match}) LIMIT 1"
+                    ).fetchone()
+                if missing:
+                    raise ValueError(f"source deletion requires review: {name}")
             count = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
             if count != inventory[name]:
                 raise ValueError(f"target row count drift: {name}")
