@@ -7,6 +7,8 @@ authoritative editable catalog.
 
 ## File contract
 
+The machine-readable JSON Schema is `strategy_data/v2/strategy-data.schema.json`; the importer additionally performs semantic AST validation against the published node registry.
+
 - `schema_version`: currently `1`.
 - `namespace`: stable source namespace.
 - `strategies`: list of stable `strategy_id`, name, one of selection/buy/sell/risk,
