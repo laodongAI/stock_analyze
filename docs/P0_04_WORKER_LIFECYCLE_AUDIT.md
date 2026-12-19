@@ -213,3 +213,49 @@ ops 的服务拉起已有指数退避，不应在总表误记为“无退避”�
 ### 8.4 当前结论
 
 V2 Backtest Worker 具备数据库租约、heartbeat、终态 reconciliation 和有限重试；同时存在 heartbeat 非冲突异常未立即 fencing、join 超时未报告、缺少 graceful stop/统一 Guard 等待验证点。以上为源码静态发现，尚无真实 Runner 故障注入日志。P0-04 继续进行中。
+
+
+## 9. 2026-12-19 追加核验：Fusion Paper Runtime 与剩余 Worker 异常矩阵
+
+### 9.1 Fusion Paper Runtime 生命周期
+
+文件：`backend/application/services/fusion_paper_runtime.py`。
+
+- Runtime 使用单一 daemon thread `fusion-paper-engine`、stop Event、Lock；start 检查已有 thread alive，stop 设置 Event 并 join(timeout)，超时返回 False，只有线程确实退出才清空引用。
+- 每轮执行顺序：日报生成（交易日 15:05 后）→ entry scan → exit monitor → strategy order matcher → manual order matcher → degradation evaluation → 每 60 秒 equity snapshot；轮询间隔默认 15 秒、最低 5 秒。
+- **当前整个 stage 序列由一个 try/except 包裹。** 任一 stage 抛异常会直接跳过该轮所有后续阶段；例如 entry scan 抛错会跳过已有持仓退出检查和待成交订单撮合。这是已确认的安全优先级缺陷，不是推测。
+- Runtime catch 后只记录 `last_error` 并继续下一轮；没有按 stage 分别记录 last-success、失败类别、连续失败次数、circuit breaker 或持久化 recovery watermark。
+- `status()` 返回 thread running、last_scan_at、last_result、last_error、market gate；它不能证明账本对账通过或 Worker 可以安全开仓。
+- stop timeout 后 thread reference 保留；start 在旧 thread 仍 alive 时返回 False，旧 thread 已退出时才新建 Event/thread。仍需 deterministic race tests 验证 timeout 边缘和回调中阻塞的行为。
+
+### 9.2 其余 Worker 逐项核验摘要
+
+| Worker | 周期/停止机制 | 重试/异常机制 | Checkpoint/恢复判断 |
+|---|---|---|---|
+| Market Sync | trading-time/forced wake；stop Event + wake Event + join timeout | 主循环 catch Exception，按 quote interval 等待后重试；收盘快照/补采/日常同步分别 catch | 有部分同步 state/last_ts/rows；没有统一 lease；每个子同步失败多为 log 后继续 |
+| Data Scope | 默认 86400s；stop/wake Event + join；支持手动 wake retry | retry base 默认 300s、max 3600s，指数退避；记录 attempts/successes/failures/last_error/next_run_at | 有 last_success_at 和结果状态；无 DB lease，启动时先做 profile sync，失败不推进行业同步 |
+| Terms Sync | 全市场逐只限速；循环每小时唤醒；stop Event + join | 单券异常累积 failed；整轮异常 catch，下一小时重试；profile/industry 子任务异常 catch 后继续 | 依赖 fetched_today 标记，非逐条 cursor/lease；中断会靠下一轮跳过已标记项继续 |
+| Bond Announcements | batch loop + stop Event + join | 每批/每券异常 catch；下一周期继续；每批按 last_success cursor 轮询 | DB sync_state 记录成功时间/transport/semantic/error；cursor 不是严格 lease，失败项后续轮询 |
+| CB Events | loop + stop Event + join（默认 timeout 5s） | loop catch Exception 后下一周期继续 | 有事件历史和同步状态，但尚未证明断点续传/多进程 lease；公告语义不完整时买入仍 fail-closed |
+| Self Optimization | loop + stop Event + join | loop 异常 catch/log，下一轮继续；多处策略/数据异常 catch | 依赖数据库任务/历史结果，未见统一 Worker lease/heartbeat；没有统一 last-success watermark |
+| T+0 Monitor | loop + stop Event + join | loop catch Exception 后下一轮继续 | 只产生交易提醒/候选，不是订单/Fill ledger；不能当成交确认或自动退出 |
+| Alert Engine | scan loop + stop Event + join；手动 scan async 单独 daemon thread | 主循环保存 traceback；部分数据源失败回退/跳过；SQLite alert persistence 失败仍推送 | 启动恢复 dedup/近期预警；手动 `start_scan_async` 未保存 Thread handle，stop 不等待该扫描线程 |
+| Real Trade Stop-loss Monitor | loop + stop Event + join | monitor loop catch Exception 后下一轮继续 | 仅对真实持仓提醒，不下单、不创建成交；持仓 OCR freshness 失败时有 fallback 逻辑需人工注意 |
+| Ops Redis/Mongo Supervisor | stop Event + join，默认周期巡检 | 60s 起步指数退避到 3600s；线程异常 catch/log | 记录 fails/next_try/last_msg；是服务进程恢复，不是交易账本恢复 |
+| Strategy Set Evolution | 交易日 15:20 后检查，等待 600/1800s；stop Event + join | loop catch Exception 后 600s 重试 | run 内部有 candidate/guard/version evidence；没有通用 worker lease，必须确认 run 幂等/多进程 ownership |
+| V2 Backtest CLI Worker | 独立进程，job lease 300s + heartbeat | retryable 分类 + max_attempts，lease expiry 接管 | 有 job-level checkpoint/terminal reconciliation；无 ASGI supervisor 管理/无 graceful stop，详见第 8 节 |
+
+本表为源码静态核验；“未见”不等于系统绝对不存在，具体恢复保证仍需本地故障注入。
+
+### 9.3 已确认整改需求与验收标准
+
+- **WK-01 Worker Registry and lifecycle coordinator（RQ-06）：** 将每个 worker 的 name/owner/scope/start/stop/timeout/health/criticality/retry policy 声明式注册；只回滚本次成功启动的实例，按逆序逐个 stop，逐 hook 捕获异常；rollback 不得覆盖原始 startup exception。验收：每个启动点注入异常，所有已启动资源均有独立 stop outcome；stop hook 连续失败不阻断其他 hook。
+- **WK-02 Stage-level safety isolation（RQ-05/RQ-06）：** Fusion Paper Runtime 将 entry scan、exit monitor、order matching、manual matching、degradation、snapshot 拆分故障边界；定义 exit/matching 的 safety priority；账本异常触发熔断。验收：entry scan failure 不阻断退出监控/已有委托撮合；ledger invariant failure 阻断后续风险增加动作。
+- **WK-03 Health and watermark（RQ-06）：** 每 Worker/每 stage 持久化 last_started/last_success/last_error/error_class/retry_at/last_processed watermark；健康状态不能只依据 thread alive。验收：kill/restart 后能证明数据/任务从 watermark 重放或对账，不跳过、不重复。
+- **WK-04 Stop and thread ownership（RQ-06）：** 为所有 ad-hoc daemon thread 保存 handle，统一 stop/join outcome；start/stop 竞态下不允许同一 worker 出现两个活跃执行体。验收：AlertEngine 手动 scan、calendar refresh、V2 heartbeat 等线程均能被追踪；超时明确上报。
+- **WK-05 Retry classification（RQ-06）：** 将 transient provider/network failure、per-symbol data unavailable、schema/config failure、database write failure、ledger invariant failure 分级；只有 transient 可 bounded retry，write/invariant failure 必须 degraded/suspended。验收：异常类型—重试策略映射完整，故障注入证明无静默 fail-open。
+- **WK-06 Recovery reconciliation（RQ-05/RQ-06）：** 对交易账本 Worker，启动先 RECOVERING；对账 open orders/fills/positions/cash/events/reservations；mismatch 进入 SUSPENDED，人工审批后 READY。数据采集 Worker 不得被错误要求做交易账本对账，但须有数据 freshness/watermark 检查。
+
+### 9.4 P0-04 当前结论
+
+Worker 清单已覆盖主 Supervisor、独立 V2 Backtest CLI、Fusion Paper Runtime 和主要 ad-hoc daemon workers；但真实多进程、超时、异常和 crash recovery 仍未测试。P0-04 继续进行中，不能因有 stop Event 或 DB state 字段就认定恢复安全。
