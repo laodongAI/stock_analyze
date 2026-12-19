@@ -7,6 +7,8 @@ from typing import Any, Protocol
 class AlertHistoryRepository(Protocol):
     def list_recent(self, *, code: str = "", limit: int = 100) -> list[dict[str, Any]]: ...
 
+    def get_snapshot(self, *, alert_id: int) -> dict[str, Any] | None: ...
+
 
 class AlertHistoryQueryService:
     def __init__(self, repository: AlertHistoryRepository) -> None:

@@ -29,9 +29,23 @@ class SQLiteV1AlertHistoryRepository:
             with self._connection_factory() as connection:
                 rows = connection.execute(sql, params).fetchall()
         except sqlite3.OperationalError as exc:
-            if "no such table" in str(exc).lower():
+            if "no such table" not in str(exc).lower():
+                raise
+            if "alert_evidence" not in str(exc).lower():
                 return []
-            raise
+            # 兼容证据表尚未初始化的旧库：保留历史记录，但明确无快照。
+            try:
+                with self._connection_factory() as connection:
+                    rows = connection.execute(
+                        "SELECT id,pushed_at,code,name,kind,detail,NULL "
+                        "FROM recent_alert" + (" WHERE code=?" if code else "")
+                        + " ORDER BY id DESC LIMIT ?",
+                        ([code] if code else []) + [max(1, min(int(limit), 500))],
+                    ).fetchall()
+            except sqlite3.OperationalError as fallback_exc:
+                if "no such table" in str(fallback_exc).lower():
+                    return []
+                raise
         result = []
         for row in rows:
             item = self._row_to_dict(columns, row)
