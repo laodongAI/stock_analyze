@@ -94,6 +94,7 @@ const alertHistoryLoading = ref(false);
 const alertHistoryItems = ref<AlertHistoryItem[]>([]);
 const alertSnapshotLoading = ref(false);
 const selectedAlertSnapshot = ref<AlertSnapshotResponse | null>(null);
+const alertReplayPeriod = ref<"15" | "5" | "daily">("15");
 async function openAlertHistory() {
   alertHistoryVisible.value = true;
   alertHistoryLoading.value = true;
@@ -112,6 +113,7 @@ async function openAlertSnapshot(row: AlertHistoryItem) {
   }
   alertSnapshotLoading.value = true;
   selectedAlertSnapshot.value = null;
+  alertReplayPeriod.value = "15";
   try {
     selectedAlertSnapshot.value = await apiGet<AlertSnapshotResponse>(
       "/api/alerts/history/" + row.id + "/snapshot");
@@ -120,7 +122,9 @@ async function openAlertSnapshot(row: AlertHistoryItem) {
   } finally { alertSnapshotLoading.value = false; }
 }
 const alertReplayChart = computed(() => {
-  const rows = selectedAlertSnapshot.value?.evidence?.source_frames?.bond_15m || [];
+  const frameKey = alertReplayPeriod.value === "5" ? "bond_5m"
+    : alertReplayPeriod.value === "daily" ? "bond_daily" : "bond_15m";
+  const rows = selectedAlertSnapshot.value?.evidence?.source_frames?.[frameKey] || [];
   const valid = rows.filter((row) => row && Number.isFinite(Number(row.open))
     && Number.isFinite(Number(row.close)) && Number.isFinite(Number(row.low))
     && Number.isFinite(Number(row.high)));
@@ -824,6 +828,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             </div>
             <el-alert type="warning" :closable="false"
               title="当前版本为点时行情上下文回看，不执行策略重算；尚未保存的跨资产输入不会被当前行情替代。" />
+            <el-radio-group v-model="alertReplayPeriod" size="small" style="margin:8px 0">
+              <el-radio-button label="15">15分钟</el-radio-button>
+              <el-radio-button label="5">5分钟</el-radio-button>
+              <el-radio-button label="daily">日线</el-radio-button>
+            </el-radio-group>
             <EastMoneyPanels v-if="alertReplayChart" :chart="alertReplayChart"
               :panels="{ vol: true, macd: false, kdj: false, rsi: false }" />
             <el-empty v-else description="该快照没有可绘制的15分钟K线窗口" />
