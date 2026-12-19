@@ -83,3 +83,32 @@ def test_structure_endpoint_requires_auth_and_validates_parameters(inputs):
     with sqlite3.connect(path) as db:
         db.execute("UPDATE daily_bar SET high=30 WHERE asset='bond'")
     assert client.get(uri).status_code == 409
+
+
+def test_volume_windows_do_not_mix_periods_or_look_ahead(inputs):
+    path, query = inputs
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM minute_bar WHERE dt='2026-12-07 10:00:00'")
+        for i in range(1, 8):
+            for slot in _ends(5):
+                db.execute("""INSERT INTO minute_bar VALUES('bond','123001','5',?,101,102,100,105,?,
+                           'five','手','per_bar',5)""", (f"2026-12-{i:02d} "+slot, 30 if i == 7 else 10))
+    data = query("bond", "123001")
+    windows = data["volume_windows"]
+    assert list(sorted(windows)) == ["2026-12-06", "2026-12-07"]
+    assert windows["2026-12-06"]["period"] == 15 and windows["2026-12-06"]["ratio"] == 1
+    assert windows["2026-12-07"]["period"] == 5
+    assert windows["2026-12-07"]["volume"] == 1440
+    assert data["volume_ratio"] == 3
+    assert data["costs"]["lot_size"] == 10
+    assert query("stock", "600001")["costs"]["lot_size"] == 100
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM minute_bar WHERE period='5' AND dt='2026-12-04 10:00:00'")
+    assert query("bond", "123001")["volume_ratio"] is None
+
+
+def test_no_positive_volume_is_not_fill_evidence(inputs):
+    path, query = inputs
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE daily_bar SET volume=0 WHERE date='2026-12-07'")
+    assert not query("bond", "123001")["daily"][-1]["has_volume"]

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import StructureReview from "@/components/StructureReview.vue";
 import { apiGet } from "@/api/http";
 import { amount } from "@/api/risk";
 import { analyseStructure, type PriceZone, type StructureInput } from "@/utils/swing";
@@ -131,14 +132,17 @@ const chart = computed(() => {
             <summary><b :class="g.key">{{ g.key }}{{ i+1 }} {{ g.label }}</b>
               <strong>{{ range(z) }}</strong>
               {{ z.distance === 0 ? "区内" : "距 " + amount(z.distance) + "%" }}
-              · {{ z.days }} 日锚点{{ z.minutePeriods.length ? " · " + z.minutePeriods.join("/") + " 分重合" : "" }}
+              · {{ z.strength.grade }} {{ z.strength.score }} 分
             </summary>
+            <p>独立锚点 {{ z.days }} 日（{{ z.strength.anchors }} 分） · 最近锚点距前收 {{ z.strength.age }} 日（{{ z.strength.recency }} 分） · 前 20 日极值 {{ z.strength.extreme }} 分 · 两日反应 {{ z.strength.reaction }} 分（{{ z.strength.samples }} 个完整样本）</p>
+            <p v-if="z.minutePeriods.length">{{ z.minutePeriods.join("/") }} 分钟峰谷重合，仅作参考</p>
             <p v-for="p in z.anchors" :key="p.time">{{ p.time }} · {{ price(p.price) }} · {{ p.source === "20" ? "前20日极值" : p.source === "daily" ? "日线峰谷" : "日线峰谷与前20日极值" }} · {{ p.confirmed }} 可确认</p>
           </details>
           <p v-if="!g.levels.length">暂无可确认的{{ g.label }}区</p>
         </div>
       </div>
       <p class="caption">分钟位置参考　支撑 {{ price(analysis.intraday.supports[0]?.price) }} · 阻力 {{ price(analysis.intraday.resistances[0]?.price) }}。分钟峰谷不单独触发交易。</p>
+      <StructureReview :key="data.asset + code + data.as_of" :data="data" />
       <details class="method">
         <summary>查看计算依据与局限 · 仅供历史复核，不授权交易</summary>
         <p>以评估日前的日线峰谷（左右各 2 根，同类间隔至少 3 根）及前 20 日极值为锚点。区间半宽为前 14 日平均真实波幅 {{ price(analysis.atr) }} 的 15%，限制在前收的 0.15% 至 1%，本次 {{ price(analysis.width) }}。相邻锚点按完整跨度合并，距收盘最近的价区排在前面。</p>

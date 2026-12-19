@@ -221,10 +221,16 @@ export function pickTopNSupportResistanceWithPeriod(
 }
 
 // 风控师与行情图共用上面的峰谷检测。日线设定观察区，分钟只补充位置证据。
-export interface StructureBar { time: string; ohlc: number[] }
+export interface StructureBar { time: string; ohlc: number[]; has_volume?: boolean }
+export interface VolumeWindow { volume: number; provider: string; unit: string; period: number; ratio: number }
+export interface StructureCosts {
+  commission: number; slippage: number; stamp_tax_sell: number; min_commission: number;
+  lot_size: number; t_plus_1: boolean;
+}
 export interface StructureInput {
   code: string; asset: "bond" | "stock"; name?: string; stock_code?: string; stock_name?: string;
   daily: StructureBar[]; periods: Record<string, StructureBar[]>; stock: StructureBar[]; index: StructureBar[];
+  volume_windows?: Record<string,VolumeWindow>; warmup?: StructureBar[]; costs?: StructureCosts;
   volume_ratio: number | null; volume_source: string | null; as_of: string; latest_session: string | null;
 }
 interface Anchor {
@@ -232,6 +238,7 @@ interface Anchor {
 }
 export interface PriceZone {
   low: number; high: number; center: number; kind: SwingPoint["kind"];
+  strength: ReturnType<typeof rateZone>;
   anchors: Anchor[]; minutePeriods: string[]; days: number; distance: number;
 }
 const closeOf = (b: StructureBar) => b.ohlc[1];
@@ -248,7 +255,28 @@ function confirmed(bars: StructureBar[], period: string): (Anchor & SwingPoint)[
   }));
 }
 
-function dailyZones(history: StructureBar[], price: number, width: number, minute: Anchor[]) {
+// No weight for derived minute periods: all three share the same underlying trades.
+// Strength describes pre-session evidence, not a probability of holding.
+function rateZone(group: Anchor[], history: StructureBar[], atr: number) {
+  const dates = new Set(group.map(p => p.time));
+  const indices = history.flatMap((bar, i) => dates.has(bar.time) ? [i] : []);
+  const age = history.length - 1 - indices.at(-1)!;
+  const anchors = Math.min(3, dates.size) * 15;
+  const recency = age < 10 ? 20 : age < 30 ? 12 : age < 60 ? 6 : 0;
+  const extreme = group.some(p => p.source.includes("20")) ? 10 : 0;
+  // Use completed two-session reactions only, never the assessment bar.
+  const moves = indices.filter(i => i + 2 < history.length).map(i => {
+    const after = history.slice(i+1,i+3).map(closeOf);
+    return group[0].kind === "peak" ? highOf(history[i]) - Math.min(...after)
+      : Math.max(...after) - lowOf(history[i]);
+  });
+  const reaction = moves.length && atr > 0 ? Math.round(25 * Math.min(1, Math.max(0,mean(moves) / (2*atr)))) : 0;
+  const score = anchors + recency + extreme + reaction;
+  return { score, grade:score >= 70 ? "强" : score >= 45 ? "中" : "弱",
+    anchors, recency, extreme, reaction, age, samples:moves.length };
+}
+
+function dailyZones(history: StructureBar[], price: number, width: number, minute: Anchor[], atr: number) {
   const anchors = confirmed(history, "daily");
   const recent = history.slice(-20);
   const levels: PriceZone[] = [];
@@ -272,7 +300,7 @@ function dailyZones(history: StructureBar[], price: number, width: number, minut
       const low = center - width, high = center + width;
       const same = minute.filter(p => p.kind === kind && p.price >= low && p.price <= high);
       const distance = (price < low ? low - price : price > high ? high - price : 0) / price * 100;
-      levels.push({ low, high, center, kind, anchors: group, distance,
+      levels.push({ low, high, center, kind, anchors: group, distance, strength:rateZone(group,history,atr),
         days: new Set(group.map(p => p.time)).size,
         minutePeriods: [...new Set(same.map(p => p.source))] });
     }
@@ -308,7 +336,7 @@ export function analyseStructure(input: StructureInput) {
     minuteSwings[period] = points;
   }
   const intraday = pickTopNSupportResistanceWithPeriod(minuteSwings, price, 1);
-  const levels = dailyZones(previous, price, width, minutes);
+  const levels = dailyZones(previous, price, width, minutes, atr);
   const supports = levels.filter(z => z.kind === "valley" && z.low <= price)
     .sort((a,b) => b.center - a.center).slice(0,3);
   const resistances = levels.filter(z => z.kind === "peak" && z.high >= price)
@@ -318,7 +346,8 @@ export function analyseStructure(input: StructureInput) {
   const crossed = levels.filter(z => z.kind === "peak" && price > z.high && prior <= z.high)
     .sort((a,b) => b.high - a.high)[0];
   const support = supports[0], resistance = resistances[0];
-  const stock = input.asset === "bond" && input.stock.at(-2)?.time === lastBar(previous).time
+  const stock = input.asset === "bond" && input.stock.length >= 21 &&
+    input.stock.slice(-21).every((b,i) => b.time === bars[bars.length-21+i].time)
     ? trend(input.stock, now.time) : null;
   const index = trend(input.index, now.time);
   const indexHistory = input.index.slice(-21,-1);
@@ -342,11 +371,12 @@ export function analyseStructure(input: StructureInput) {
       `收盘重新站上 ${fixed(broken.high)} 才重新评估原支撑，反抽不回则观察其阻力作用。`);
     if (riskOff) return plan("risk_off", "外部支撑失守", "正股或上证指数跌破前 20 日低点，优先复核敞口，暂停新增风险。", "等待对应品种收复前低并核对量价。");
     if (crossed) {
-      const confirmedBreak = ratio != null && ratio >= 1.5 && aligned;
+      const strongEnough = crossed.strength.score >= 45;
+      const confirmedBreak = ratio != null && ratio >= 1.5 && aligned && strongEnough;
       return plan(confirmedBreak ? "retest" : "unconfirmed",
         confirmedBreak ? "放量越过阻力，等待回踩" : "越过阻力，确认不足",
         `收盘越过 ${fixed(crossed.high)}。` + (confirmedBreak ?
-          "等待回踩原阻力区并收回上沿，再评估支撑转换。" : "量能或联动条件不完整，暂不追价。"),
+          "等待回踩原阻力区并收回上沿，再评估支撑转换。" : strongEnough ? "量能或联动条件不完整，暂不追价。" : "阻力证据偏弱，暂不跟踪回踩。"),
         `收盘跌回 ${fixed(crossed.low)} 下方则突破假设失效。`);
     }
     if (conflict) return plan("overlap", "支撑与阻力重叠", "双向空间有限，等待收盘脱离重叠区。", `上破 ${upper} 或下破 ${lower} 后重估。`);
@@ -367,4 +397,24 @@ export function analyseStructure(input: StructureInput) {
     reference: broken || crossed, aligned, stale, intraday,
     room: !stale && !broken && !crossed && support && resistance && !conflict && price < resistance.low && price > support.high
       ? (resistance.low - price) / (price - support.low) : null };
+}
+
+// Rolling analysis uses identical 125-bar windows. Minute pivots are display-only.
+// Never copy the latest volume ratio, stock price or signal backwards into an earlier session.
+export function structureFrames(input: StructureInput) {
+  const bars = [...(input.warmup || []), ...input.daily];
+  const frames = [];
+  for (let i = Math.max(20, bars.length - 30); i < bars.length; i++) {
+    const bar = bars[i], day = bar.time;
+    const index = input.index.filter(b => b.time <= day);
+    const volume = input.volume_windows?.[day] ?? null;
+    const snapshot = analyseStructure({
+      ...input, daily:bars.slice(Math.max(0,i-124),i+1), as_of:day, index,
+      latest_session:day === input.as_of ? input.latest_session : index.at(-1)?.time ?? null,
+      periods:{}, stock:input.stock.filter(b => b.time <= day), volume_ratio:volume?.ratio ?? null,
+    });
+    if (snapshot) frames.push({ bar, volume, snapshot,
+      contiguous:index.at(-2)?.time === bars[i-1].time && index.at(-1)?.time === day });
+  }
+  return frames;
 }
