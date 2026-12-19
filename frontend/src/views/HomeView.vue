@@ -67,6 +67,63 @@ function setFavoriteGroup(code: string, group: string) {
 
 const pulse = ref<{ total: number | null; avail: number | null; held: string; t0: string }>(
   { total: null, avail: null, held: "", t0: "" });
+
+interface AlertHistoryItem {
+  id: number; pushed_at: string; code: string; name: string; kind: string; detail: string;
+  snapshot_id: string | null; snapshot_status: "available" | "missing";
+}
+interface AlertSnapshotResponse {
+  snapshot_id: string; schema_version: number; captured_at: string; source_as_of: string | null;
+  fingerprint: string; evidence: {
+    replay_capability: string; limitations: string[];
+    source_frames: Record<string, Record<string, unknown>[]>;
+    alert?: { code: string; name: string; kind: string; detail: string };
+  };
+}
+const alertHistoryVisible = ref(false);
+const alertHistoryLoading = ref(false);
+const alertHistoryItems = ref<AlertHistoryItem[]>([]);
+const alertSnapshotLoading = ref(false);
+const selectedAlertSnapshot = ref<AlertSnapshotResponse | null>(null);
+async function openAlertHistory() {
+  alertHistoryVisible.value = true;
+  alertHistoryLoading.value = true;
+  selectedAlertSnapshot.value = null;
+  try {
+    const d = await apiGet<{ ok: boolean; items: AlertHistoryItem[] }>("/api/alerts/history?limit=100");
+    alertHistoryItems.value = d.items || [];
+  } catch (error) {
+    ElMessage.error("读取预警历史失败：" + (error as Error).message);
+  } finally { alertHistoryLoading.value = false; }
+}
+async function openAlertSnapshot(row: AlertHistoryItem) {
+  if (row.snapshot_status !== "available") {
+    ElMessage.warning("该历史预警生成时未保存点时行情快照，不能用当前行情补造回放。");
+    return;
+  }
+  alertSnapshotLoading.value = true;
+  selectedAlertSnapshot.value = null;
+  try {
+    selectedAlertSnapshot.value = await apiGet<AlertSnapshotResponse>(
+      "/api/alerts/history/" + row.id + "/snapshot");
+  } catch (error) {
+    ElMessage.error("读取预警快照失败：" + (error as Error).message);
+  } finally { alertSnapshotLoading.value = false; }
+}
+const alertReplayChart = computed(() => {
+  const rows = selectedAlertSnapshot.value?.evidence?.source_frames?.bond_15m || [];
+  const valid = rows.filter((row) => row && Number.isFinite(Number(row.open))
+    && Number.isFinite(Number(row.close)) && Number.isFinite(Number(row.low))
+    && Number.isFinite(Number(row.high)));
+  if (!valid.length) return undefined;
+  const times = valid.map((row) => String(row.datetime || row.date || ""));
+  return {
+    times,
+    ohlc: valid.map((row) => [Number(row.open), Number(row.close), Number(row.low), Number(row.high)]),
+    volume: valid.map((row) => Number(row.volume || 0)),
+    macd: { dif: [], dea: [], hist: [] },
+  };
+});
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
   { trading: false, last_scan: null, scanning: false, error: null });
 const alerts = ref<AlertItem[]>([]);
@@ -669,6 +726,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     <el-tab-pane label="预警流" name="alerts">
       <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px; flex-wrap:wrap">
         <el-select v-model="filterKind" placeholder="全部分类" size="small" style="width:180px" clearable>
+        <el-button size="small" @click="openAlertHistory">历史预警 / 点时回放</el-button>
         <el-select v-model="alertScope" size="small" style="width:130px">
           <el-option label="全部预警" value="all" />
           <el-option label="仅在持" value="held" />
@@ -720,6 +778,52 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </template>
         </el-table-column>
       </el-table>
+
+      <el-dialog v-model="alertHistoryVisible" title="预警历史与点时快照" width="min(1180px, 96vw)"
+                 top="4vh" destroy-on-close>
+        <el-alert type="info" :closable="false" show-icon
+          title="回放只读取预警生成时保存的行情窗口；旧记录或缺少数据的周期不会使用当前行情补齐。" />
+        <el-table :data="alertHistoryItems" size="small" v-loading="alertHistoryLoading"
+                  row-key="id" max-height="300" @row-click="openAlertSnapshot">
+          <el-table-column prop="pushed_at" label="触发时间" width="165" />
+          <el-table-column prop="code" label="代码" width="85" />
+          <el-table-column prop="name" label="名称" width="110" />
+          <el-table-column prop="kind" label="预警类型" width="130" />
+          <el-table-column prop="detail" label="当时记录" min-width="220" show-overflow-tooltip />
+          <el-table-column label="点时快照" width="110">
+            <template #default="{ row }">
+              <el-tag :type="row.snapshot_status === 'available' ? 'success' : 'info'" size="small">
+                {{ row.snapshot_status === "available" ? "已保存" : "无快照" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="95">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" plain
+                         :disabled="row.snapshot_status !== 'available'"
+                         @click.stop="openAlertSnapshot(row)">回看快照</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-loading="alertSnapshotLoading" class="alert-replay">
+          <template v-if="selectedAlertSnapshot">
+            <div class="hint">
+              快照 ID {{ selectedAlertSnapshot.snapshot_id.slice(0, 16) }} ·
+              行情时点 {{ selectedAlertSnapshot.source_as_of || "未知" }} ·
+              保存时间 {{ selectedAlertSnapshot.captured_at }} ·
+              能力 {{ selectedAlertSnapshot.evidence.replay_capability }}
+            </div>
+            <el-alert type="warning" :closable="false"
+              title="当前版本为点时行情上下文回看，不执行策略重算；尚未保存的跨资产输入不会被当前行情替代。" />
+            <EastMoneyPanels v-if="alertReplayChart" :chart="alertReplayChart"
+              :panels="{ vol: true, macd: false, kdj: false, rsi: false }" />
+            <el-empty v-else description="该快照没有可绘制的15分钟K线窗口" />
+            <ul class="alert-replay-limitations">
+              <li v-for="(note, index) in selectedAlertSnapshot.evidence.limitations" :key="index">{{ note }}</li>
+            </ul>
+          </template>
+        </div>
+      </el-dialog>
     </el-tab-pane>
     <el-tab-pane :label="`全市场（${total}）`" name="bonds">
       <div class="market-emotion" v-if="marketEmotion" aria-label="全市场涨跌统计">
@@ -1088,6 +1192,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   margin-bottom: 8px; }
 .f-label { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 4px; }
 .f-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
+.alert-replay { min-height:220px; margin-top:12px; }
+.alert-replay-limitations { color:var(--el-text-color-secondary); font-size:12px; line-height:1.7; }
 .fav-group-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 8px; }
 .fav-backtest-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; }
 .fav-backtest-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
