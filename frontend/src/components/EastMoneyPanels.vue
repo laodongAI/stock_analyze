@@ -348,14 +348,18 @@ function render(preserveZoom = false) {
       data: cachedVma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
   }
   if (macdIdx > 0 && cd.macd) {
+    // Capture the narrowed MACD payload outside the deferred ECharts callback.
+    // TypeScript cannot preserve the optional-property narrowing inside callbacks.
+    const macd = cd.macd;
+    const macdHist = macd.hist;
     series.push({ name: "DIF", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
-      data: cd.macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
+      data: macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
     series.push({ name: "DEA", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
-      data: cd.macd.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
+      data: macd.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
     series.push({ name: "MACD", type: "bar", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
-      data: cd.macd.hist,
+      data: macdHist,
       itemStyle: { color: (p: { dataIndex: number }) =>
-        (cd.macd.hist[p.dataIndex] ?? 0) >= 0 ? "#e74c3c" : "#27ae60" } });
+        (macdHist[p.dataIndex] ?? 0) >= 0 ? "#e74c3c" : "#27ae60" } });
   }
   if (kdjIdx > 0 && cd.kdj) {
     series.push({ name: "K", type: "line", xAxisIndex: kdjIdx, yAxisIndex: kdjIdx,
