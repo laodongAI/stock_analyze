@@ -144,3 +144,37 @@ descriptor 字段：name、start、stop、timeout、dependency order、scope、o
 - [ ] Ubuntu/Windows Runner 实际执行测试并保留日志/exit code。
 
 **当前结论：P0-04 进行中。**
+
+
+## 7. 追加核验：ops / EastMoney / AlertEngine
+
+### 7.1 ops Redis/Mongo supervisor
+
+backend/stock_analysis/ops.py 已进一步核对：
+- AUTO_RETRY_BASE=60s、AUTO_RETRY_MAX=3600s；_ensure_worker 对 Redis/Mongo 拉起失败采用 60/120/240... 秒指数退避，上限 1 小时，并记录 fails/next_try/last_msg。
+- _supervisor_loop 周期调用 ensure_services，异常 catch/log 后继续；等待使用 stop Event。
+- start_supervisor 幂等；stop_supervisor(timeout) join 后按 thread alive 返回 bool。
+- 每个服务自动拉起使用独立 daemon runner thread；_ensure_worker finally 释放 starting 标记。
+- 仍需验证进程关闭时 autostart runner 正在执行的竞态、Redis/Mongo start 过程是否可中断、启动线程退出后的资源清理和超时后服务所有权。
+
+### 7.2 EastMoney position auto-sync
+
+backend/stock_analysis/em_sync.py：
+- 默认 60 秒周期；只在交易时段、客户端窗口存在且 GUI 非 busy 时执行。
+- 快速同步失败会尝试 reanchor=True 一次；第二次失败记录 last_ok=false/last_msg，下一轮再试。
+- 没有指数退避；客户端未启动或 GUI busy 时静默跳过。
+- stop Event + join(timeout)，Supervisor 将 stop timeout 限制为 5 秒。
+- 该线程读取/同步持仓与资金快照，不是券商成交确认，也不能作为 internal Fill 的直接来源。
+- 风险：正在执行的 GUI/OCR 调用可能超过 stop timeout；超时后 thread 仍存活但 Supervisor 继续关闭其他服务，必须将 stop result 标为 incomplete，且不得清除 ownership。
+
+### 7.3 AlertEngine
+
+backend/stock_analysis/alerts.py：
+- start 时恢复持久化去重状态和近期预警；start 幂等，stop Event + join(timeout)。
+- loop 捕获扫描异常并保存 traceback；非交易时段按扫描周期等待，盘中按节点/配置等待。
+- 预警持久化失败会 log 且不影响推送；这对 alert stream 可接受，但不能套用到交易 ledger write。
+- 手动 scan async 使用独立 daemon thread，未纳入主 worker handle/stop join；需确认 shutdown 时是否可能继续写 recent_alert。
+
+### 7.4 更新后的判断
+
+ops 的服务拉起已有指数退避，不应在总表误记为“无退避”；EastMoney position sync 是固定周期 + 单次 reanchor retry；AlertEngine 有异常捕获和状态恢复，但异步手动扫描 thread 没有 retained handle。上述 worker 仍未经过真实 Windows runner 执行故障测试。
