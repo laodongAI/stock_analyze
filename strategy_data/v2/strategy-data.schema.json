@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stock-analyze.local/schemas/strategy-data-v1.json",
+  "title": "Stock Analyze versioned strategy data",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "namespace", "strategies"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "namespace": { "type": "string", "minLength": 1 },
+    "strategies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["strategy_id", "name", "strategy_type", "expression"],
+        "properties": {
+          "strategy_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "strategy_type": { "enum": ["selection", "buy", "sell", "risk"] },
+          "description": { "type": "string" },
+          "expression": { "type": "object" },
+          "metadata": { "type": "object" }
+        }
+      }
+    }
+  }
+}
