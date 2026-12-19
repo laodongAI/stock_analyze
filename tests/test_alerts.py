@@ -53,7 +53,13 @@ def test_scan_bond_includes_rebound_alert_during_trading(monkeypatch):
 
     found = engine._scan_bond(row, {}, (None, None))
 
-    assert any(item[2] == "15分钟反弹过前开" for item in found)
+    rebound = next(item for item in found if item[2] == "15分钟反弹过前开")
+    assert len(rebound) == 6
+    snapshot = rebound[5]
+    assert snapshot["snapshot_type"] == "alert_input_context"
+    assert snapshot["replay_capability"] == "context_only"
+    assert len(snapshot["source_frames"]["bond_15m"]) == len(df)
+    assert snapshot["source_frames"]["bond_15m"][-1]["close"] == pytest.approx(100.6)
 
 
 def test_clear_alerts_for_closed_positions_only_touches_stoploss():
