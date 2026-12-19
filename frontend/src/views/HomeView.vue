@@ -86,6 +86,7 @@ interface AlertSnapshotResponse {
   fingerprint: string; evidence: {
     replay_capability: string; limitations: string[];
     source_frames: Record<string, Record<string, unknown>[]>;
+    signal_evidence?: Record<string, unknown>; frame_row_counts?: Record<string, number>;
     alert?: { code: string; name: string; kind: string; detail: string };
   };
 }
@@ -136,6 +137,19 @@ const alertReplayChart = computed(() => {
     volume: valid.map((row) => Number(row.volume || 0)),
   };
 });
+const alertReplayAsOf = computed(() => {
+  const times = alertReplayChart.value?.times || [];
+  return times.length ? times[times.length - 1]
+    : selectedAlertSnapshot.value?.source_as_of || "未知";
+});
+const alertReplayFeatures = computed(() => Object.entries(
+  selectedAlertSnapshot.value?.evidence?.signal_evidence || {},
+).filter(([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value))
+ .slice(0, 24));
+const alertReplaySourceCounts = computed(() =>
+  Object.entries(selectedAlertSnapshot.value?.evidence?.frame_row_counts || {}),
+);
+
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
   { trading: false, last_scan: null, scanning: false, error: null });
 const alerts = ref<AlertItem[]>([]);
@@ -822,7 +836,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <template v-if="selectedAlertSnapshot">
             <div class="hint">
               快照 ID {{ selectedAlertSnapshot.snapshot_id.slice(0, 16) }} ·
-              行情时点 {{ selectedAlertSnapshot.source_as_of || "未知" }} ·
+              行情时点 {{ alertReplayAsOf }} ·
               保存时间 {{ selectedAlertSnapshot.captured_at }} ·
               能力 {{ selectedAlertSnapshot.evidence.replay_capability }}
             </div>
@@ -835,6 +849,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             </el-radio-group>
             <EastMoneyPanels v-if="alertReplayChart" :chart="alertReplayChart"
               :panels="{ vol: true, macd: false, kdj: false, rsi: false }" />
+            <div v-if="alertReplayFeatures.length" class="alert-replay-features">
+              <b>触发时指标快照</b>
+              <span v-for="[key, value] in alertReplayFeatures" :key="key">{{ key }}：{{ value ?? "—" }}</span>
+            </div>
+            <div v-if="alertReplaySourceCounts.length" class="hint">
+              保存输入窗口：
+              <span v-for="[name, count] in alertReplaySourceCounts" :key="name">{{ name }} {{ count }} 根； </span>
+            </div>
             <el-empty v-else description="该快照没有可绘制的15分钟K线窗口" />
             <ul class="alert-replay-limitations">
               <li v-for="(note, index) in selectedAlertSnapshot.evidence.limitations" :key="index">{{ note }}</li>
@@ -1215,6 +1237,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .f-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
 .alert-replay { min-height:220px; margin-top:12px; }
 .alert-replay-limitations { color:var(--el-text-color-secondary); font-size:12px; line-height:1.7; }
+.alert-replay-features { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; font-size:12px; }
+.alert-replay-features span { padding:2px 6px; border:1px solid var(--el-border-color-lighter); border-radius:4px; font-variant-numeric:tabular-nums; }
 .fav-group-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 8px; }
 .fav-backtest-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; }
 .fav-backtest-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
