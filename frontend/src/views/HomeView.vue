@@ -324,9 +324,9 @@ async function loadSideQuad() {
     if (requestId !== sideQuadRequestSeq || requestCode !== sideCode.value || requestPeriod !== sidePeriod.value) return;
     sideQuad.value = result;
   } catch (e) {
-    ElMessage.error((e as Error).message);
+    if (requestId === sideQuadRequestSeq) ElMessage.error((e as Error).message);
   } finally {
-    sideLoading.value = false;
+    if (requestId === sideQuadRequestSeq) sideLoading.value = false;
   }
 }
 function openSideChart(code: string) {
