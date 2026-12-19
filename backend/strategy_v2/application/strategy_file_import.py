@@ -82,8 +82,8 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
         metadata = item.get("metadata", {})
         if not isinstance(metadata, Mapping):
             raise ValueError(f"{prefix}.metadata 必须是对象")
-        if "import_identity" in metadata:
-            raise ValueError(f"{prefix}.metadata.import_identity 是导入器保留字段")
+        if "import_identity" in metadata or "import_display" in metadata:
+            raise ValueError(f"{prefix}.metadata.import_identity/import_display 是导入器保留字段")
         validation = checker.validate(expression).as_dict()
         if not validation["valid"]:
             issues = validation["issues"]
@@ -94,9 +94,16 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
             "strategy_type": kind,
             "description": str(item.get("description") or ""),
             "expression": dict(expression),
-            "metadata": {**dict(metadata), "import_identity": {
-                "namespace": namespace.strip(), "strategy_id": strategy_id,
-            }},
+            "metadata": {
+                **dict(metadata),
+                "import_identity": {
+                    "namespace": namespace.strip(), "strategy_id": strategy_id,
+                },
+                "import_display": {
+                    "name": name.strip(),
+                    "description": str(item.get("description") or ""),
+                },
+            },
             "validation": validation,
         })
     document["namespace"] = namespace.strip()
@@ -173,6 +180,7 @@ def import_strategy_document(repository: Any, path: str | Path, *, dry_run: bool
             repository.create_version(
                 action["asset_id"], expression=item["expression"],
                 validation=item["validation"], metadata=item["metadata"],
+                name=item["name"], description=item["description"],
             )
             report["versions_appended"] += 1
 
