@@ -384,6 +384,8 @@ class AlertEngine:
             with conn:   # with 事务保证 DELETE 提交（历史事故：漏 commit 锁库）
                 cur = conn.execute("DELETE FROM recent_alert WHERE pushed_at < ?",
                                    (cutoff,))
+                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
+                             "(SELECT id FROM recent_alert)")
                 conn.execute("DELETE FROM alert_seen WHERE ts < ?",
                              (time.time() - DEDUP_MINUTES * 120,))
             with self._lock:
@@ -468,6 +470,8 @@ class AlertEngine:
                         tuple(held))
                 else:
                     conn.execute("DELETE FROM recent_alert WHERE kind LIKE '%止损%'")
+                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
+                             "(SELECT id FROM recent_alert)")
         except Exception as exc:
             log.warning("平仓止损预警 SQLite 清理失败（内存已清）：%s", exc)
         if removed:
