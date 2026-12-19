@@ -146,6 +146,33 @@ def _migration_data_acceptance(reconciliation: dict[str, Any], integrity_ok: boo
     )
 
 
+def _validate_versioned_manifest(path: str | Path, v1_path: Path, source_inventory: dict[str, Any]) -> dict[str, Any]:
+    """Require the reviewed versioned export to describe this exact V1 snapshot."""
+    from backend.strategy_v2.application.serialization import content_hash
+
+    manifest_path = Path(path).expanduser().resolve()
+    package = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    if package.get("manifest_schema_version") != 1 or package.get("manifest_kind") != "v1_strategy_migration_inventory":
+        raise ValueError("unsupported V1 migration manifest schema or kind")
+    declared_source = Path(package.get("source_database", {}).get("path", "")).expanduser().resolve()
+    if declared_source != v1_path.resolve():
+        raise ValueError("migration manifest belongs to a different V1 database path")
+    expected = str(package.get("source_inventory_sha256") or "")
+    actual = content_hash(source_inventory)
+    if len(expected) != 64 or expected != actual:
+        raise ValueError(
+            "V1 source inventory changed after manifest export; regenerate and review the versioned manifest"
+        )
+    if package.get("acceptance", {}).get("execution_enabled") is not False:
+        raise ValueError("migration manifest must keep execution disabled")
+    return {
+        "path": str(manifest_path),
+        "source_inventory_sha256": actual,
+        "strategy_family_counts": package.get("source_summary", {}),
+        "verified_against_current_source": True,
+    }
+
+
 def _write_report(report: dict[str, Any], output: Path | None) -> None:
     rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n"
     if output is not None:
@@ -164,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--v1-db", required=True, help="Existing V1 data_cache/store.db")
     parser.add_argument("--v2-db", required=True, help="Existing isolated V2 data_cache/strategy_v2.db")
     parser.add_argument("--output", required=True, help="JSON migration report path")
+    parser.add_argument("--manifest-file", help="Reviewed versioned JSON from export_v1_strategy_migration_manifest.py; required for writes")
     parser.add_argument("--backup", help="Optional V2 backup path; default is a timestamped sibling file")
     parser.add_argument("--dry-run", action="store_true", help="Inventory only; do not write to V2")
     args = parser.parse_args(argv)
@@ -201,6 +229,14 @@ def main(argv: list[str] | None = None) -> int:
         from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
         before = audit_v1_strategy_inventory(target_database_path=str(v2_path))
         report["source_inventory_before"] = _source_summary(before)
+        if args.manifest_file:
+            report["versioned_source_manifest"] = _validate_versioned_manifest(
+                args.manifest_file, v1_path, before["source_inventory"],
+            )
+        elif not args.dry_run:
+            raise ValueError(
+                "--manifest-file is required for any V2 migration write; export and review the versioned manifest first"
+            )
 
         if args.dry_run:
             report["status"] = "dry_run_complete"
@@ -208,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             report["target_inventory_before"] = before.get("v2_target_inventory", {})
             report["acceptance"] = {
                 "source_inventory_generated": True,
+                "versioned_manifest_verified": bool(args.manifest_file),
                 "migration_verified": False,
                 "reason": "Dry-run mode does not write to the V2 database.",
             }
