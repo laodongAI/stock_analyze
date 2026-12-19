@@ -255,7 +255,7 @@ const aliveCount = computed(() => otherAlerts.value.filter(alertAlive).length);
 function alertTier(alert: AlertItem): 0 | 1 | 2 | 3 {
   const kind = alert.kind || "";
   if (["止损", "强赎", "退市", "临停", "风险"].some((word) => kind.includes(word))) return 0;
-  if ((watchPositionsByCode.value[alert.code] || []).some((position) => position.mode === "live")
+  if ((watchPositionsByCode.value[alert.code] || []).length > 0
       || isFav(alert.code)) return 1;
   if (alertSide(kind) !== "neutral") return 2;
   return 3;
@@ -270,7 +270,7 @@ const filtered = computed(() => {
     ? otherAlerts.value.filter((a) => a.kind === filterKind.value)
     : otherAlerts.value;
   if (alertScope.value === "held")
-    rows = rows.filter((a) => (watchPositionsByCode.value[a.code] || []).some((p) => p.mode === "live"));
+    rows = rows.filter((a) => (watchPositionsByCode.value[a.code] || []).length > 0);
   else if (alertScope.value === "favorite") rows = rows.filter((a) => isFav(a.code));
   else if (alertScope.value === "unknown") rows = rows.filter((a) => alertSide(a.kind) === "neutral");
   if (hideExpired.value) rows = rows.filter(alertAlive);
@@ -757,7 +757,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-button size="small" @click="openAlertHistory">历史预警 / 点时回放</el-button>
         <el-select v-model="alertScope" size="small" style="width:130px">
           <el-option label="全部预警" value="all" />
-          <el-option label="仅在持" value="held" />
+          <el-option label="仅持仓" value="held" />
           <el-option label="仅自选" value="favorite" />
           <el-option label="方向待确认" value="unknown" />
         </el-select>
