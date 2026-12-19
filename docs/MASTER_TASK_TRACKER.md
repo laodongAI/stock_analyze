@@ -441,3 +441,8 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 - P0-03/P0-04 仍为进行中；审计文档形成不代表整改完成。
 - P0-05 仍待用户 Windows 本地双库只读审计 JSON；P0-06 继续未开始。
 - 本轮未改交易代码/数据库 schema/自动交易开关，未运行本地测试。
+
+
+### 12.6 最新 main 提交触发的 CI 观察（commit 1c3a4e2b69ba6ff13c553787e42d82a7ef18cf89）
+
+本次文档提交触发 CI run `50451358270`：frontend job `155670011171` 当时仍 queued；backend job `155670011315` completed/failure。两者 steps 均为空；backend logs 下载返回 BlobNotFound。此状态仍无测试执行证据。后续应继续轮询 queued frontend job；backend failure 不得归因于代码测试失败，除非取得实际 steps/log/exit code。
