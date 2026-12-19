@@ -173,3 +173,40 @@ def test_dry_run_does_not_initialize_an_empty_v2_database(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
     assert tables == []
+
+
+
+def test_import_report_reconciles_before_and_after_database_snapshots(tmp_path):
+    database = tmp_path / "strategy_v2.db"
+    data_file = tmp_path / "strategies.json"
+    _write(data_file)
+    repository = SQLiteStrategyRepository(str(database))
+
+    result = import_strategy_document(repository, data_file)
+
+    assert result["database_before"]["asset_count"] == 0
+    assert result["database_before"]["version_count"] == 0
+    assert result["database_after"]["asset_count"] == 1
+    assert result["database_after"]["version_count"] == 1
+    assert result["database_delta"] == {"assets": 1, "versions": 1}
+    assert result["verification"]["all_strategy_versions_present"] is True
+    assert result["verification"]["snapshot_digest_changed_or_empty_import"] is True
+
+
+def test_import_identity_cannot_change_strategy_type(tmp_path):
+    database = tmp_path / "strategy_v2.db"
+    data_file = tmp_path / "strategies.json"
+    _write(data_file)
+    repository = SQLiteStrategyRepository(str(database))
+    import_strategy_document(repository, data_file)
+
+    payload = json.loads(data_file.read_text(encoding="utf-8"))
+    payload["strategies"][0]["strategy_type"] = "buy"
+    data_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="策略类型不可变"):
+        import_strategy_document(repository, data_file)
+    asset = repository.find_asset_by_import_identity("tests.import", "selection.demo")
+    assert asset is not None
+    assert asset["strategy_type"] == "selection"
+    assert asset["latest_version"] == 1
