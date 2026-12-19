@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `776ea6b03bd2515a8cd60560c1025895126cf26d`  
+> **最近核对基线：** `79db1eb2f923b6e01f0131c03ea14c4395e66df6`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -36,10 +36,10 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 远端 main 最近核对 SHA 为 `776ea6b03bd2515a8cd60560c1025895126cf26d`；每轮实施前仍需刷新 | 刷新基线并补模块依赖图 |
+| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 远端 main 最近核对 SHA 为 `79db1eb2f923b6e01f0131c03ea14c4395e66df6`；已核对本轮涉及的执行服务、Worker 和账本仓储源码；目录/模块依赖图仍未完成 | 刷新基线并补模块依赖图 |
 | P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 已确认存在 manifest exporter、审计器和部分迁移实现；不代表全量迁移完成 | 补全来源清单及历史引用映射 |
-| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘 | 已初步识别独立链路；`/api/trade/order` 有显式实盘确认；Fusion gateway 暴露入场、退出、Fill、撤单；Strategy Set Live 有独立 `rs_*` 账本 | 逐个追踪所有路由、服务、仓储写入点和可绕过路径 |
-| P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、状态、幂等键、异常处理、重试策略、停止/恢复和对账流程 | 已检查 Worker Supervisor 与部分 Fusion runtime；尚未证明存在统一持久化执行安全状态机 | 盘点所有 worker/定时任务和重启路径 |
+| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 补全路由映射、Strategy Set sink 原子性和各路径取消/成交恢复边界 |
+| P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、状态、幂等键、异常处理、重试策略、停止/恢复和对账流程 | `worker_supervisor.py` 启停并管理多组线程，但无持久化执行安全状态机；Fusion runtime 循环串行执行 Fusion Paper 和 Manual Paper 撮合，异常只记录并继续下一轮；Strategy Set Live loop 捕获异常后继续 tick；Strategy Set Evolution 独立线程按日触发迭代/晋升；`ops` 仅负责 Redis/Mongo 自动拉起与指数退避。所有线程恢复逻辑仍需逐项验证，未见跨引擎统一恢复对账门禁 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
 | P0-05 | 两套数据库与账本审计 | 待本地验收 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | 远端源码只能部分审计；尚未读取用户本地 SQLite 文件 | 获取本地两库 schema 和关键账本核对结果 |
 | P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/OrderIntent/RiskAssessment/ExecutionGuard/Evidence 契约 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
 
@@ -112,8 +112,8 @@
 
 按依赖顺序执行，不跳过门禁：
 
-1. **P0-03**：完成所有交易入口调用图，尤其是 Strategy Set Live 的 `rs_*` 写入路径、Fusion Paper、V1 Run、V2 Paper、Manual Paper 和实盘。
-2. **P0-04**：完成 Worker、自动执行、重试、断线和恢复路径审计。
+1. **P0-03**：补全 API 路由→服务→仓储映射，并核对 Fusion/Manual/V1/V2/Strategy Set/实盘所有写入、撤单和恢复入口。
+2. **P0-04**：完成各 Worker 的异常、重试、停止超时、启动回滚、重启对账审计；设计统一持久化执行安全状态机边界。
 3. **P0-05**：取得两套本地数据库 schema 和账本核验结果；远端源码检查不能代替。
 4. **P0-02**：把全量策略来源、历史版本和历史引用核账完成。
 5. **P0-06**：冻结契约后，才进入 P1/P2 的实现与导入写入。
@@ -122,11 +122,12 @@
 
 | 风险 ID | 风险描述 | 状态 | 备注 / 处理要求 |
 |---|---|---|---|
-| R-01 | Strategy Set Live 的 `_sink()` 对部分账本写入异常仅记录日志，可能造成内存 Session 与持久化账本不一致 | 待验证，高优先级 | 先追踪状态变更顺序、事务边界和恢复逻辑；补故障注入/重启测试后再决定修复方式 |
+| R-01 | Strategy Set Live 的 `_sink()` 对部分账本写入异常仅记录日志，可能造成内存 Session 与持久化账本不一致 | 已确认代码路径，高优先级 | `legacy_strategy_set_engine.Session._apply_fill` 先更新内存 position/cash/order/fills，再依次调用 position、fill、order、account 等 sink；`RuleSetLiveEngine._sink` 捕获异常后仅 log。多个独立写入不是一个原子 Fill bundle；需设计原子仓储命令、失败后隔离 Session/禁止继续交易，并做每个写入点故障注入和重启对账。源码：`backend/application/services/legacy_strategy_set_engine.py`、`backend/application/services/strategy_set_live_engine.py`。 |
 | R-02 | 多套执行链路存在不同风险检查，可能有入口绕过统一风控 | 已发现，待完整盘点 | 必须按 P0-03 调用图逐条覆盖 |
 | R-03 | V1→V2 策略迁移的完整性和行为等价性尚未证明 | 已发现 | parity 未证明/不同/不支持的策略不得开放执行 |
 | R-04 | Worker 管理与执行安全状态机不是同一能力 | 已发现 | 需要持久化状态、重启恢复和对账门禁 |
 | R-05 | 本地两套 SQLite 数据库未由本轮远端检查核验 | 待本地验收 | 不得假设 schema、历史数据或账本平衡正常 |
+| R-06 | Worker 异常处理策略不一致，线程可能在持久化失败后继续执行，且缺少统一恢复门禁 | 已发现，待故障验证 | Fusion runtime、Strategy Set Live、Strategy Set Evolution 各自捕获异常并继续/记录；Worker Supervisor 只管理进程内线程与 Redis/Mongo，不等于执行安全状态机。需统一定义 degraded/suspended、重启对账与人工恢复条件。 |
 
 ## 6. 每次更新任务表的规则
 
@@ -139,5 +140,17 @@
 - 完成任务：必须写明验收证据，不能只写“已完成”。
 - 每次提交：更新“最近核对基线”和“最近更新”。
 - 若本地无法执行：标记“待本地验收”，不得伪装成通过。
+
+**本轮审计证据（远端源码静态核对，尚未运行测试）：**
+- `backend/application/services/legacy_strategy_set_engine.py`：Session 成交先改内存状态，再分步 sink position/fill/order/account；`_emit` 也先 append 内存 events 再 sink。
+- `backend/application/services/strategy_set_live_engine.py`：`_sink` 捕获写库异常并只记录日志；loop 捕获 tick 异常后继续。
+- `backend/application/services/fusion_paper_workers.py`：开仓前置检查 fail-closed；EntryDecision 风控后创建幂等委托；撮合只使用信号之后的完成 Bar；退出监控独立运行；单标的异常捕获后继续其他标的。
+- `backend/application/services/fusion_paper_runtime.py`：同一 runtime loop 调用 Fusion 与 Manual Paper matcher，异常记录后进入下一轮。
+- `backend/application/services/manual_paper_matching.py` + `backend/infrastructure/repositories/manual_paper_ledger.py`：撮合服务计算 Fill，仓储在 SQLite `BEGIN IMMEDIATE` 下原子更新订单/资金/持仓/Fill；止损触发游标与成交事务有恢复考虑。
+- `backend/stock_analysis/strategy_run_execution.py`：V1 Run 只使用独立模拟账本；有恢复前只读账本审计、`BEGIN IMMEDIATE` 买入预检、next-bar 撮合和成交原子写入；模块声明无 broker integration。
+- `backend/stock_analysis/trading.py`：实盘 GUI 提交前检查未核实委托/行情/生命周期；提交后通过券商读回验证；异常可能发生在点击后时记为状态不确定并锁定标的；止损监控只提醒。
+- `backend/app/worker_supervisor.py` + `backend/stock_analysis/ops.py`：监督线程启动/停止与 Redis/Mongo 自动拉起，不是交易执行持久化状态机。
+
+**证据边界：** 以上为 `main` 源码审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。
 
 **任务状态以本文件为准；聊天中的进度说明必须与本文件一致。**
