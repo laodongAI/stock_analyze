@@ -4,7 +4,7 @@
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElNotification, type TableInstance } from "element-plus";
-import { apiGet, apiPost } from "@/api/http";
+import { apiGet, apiPost, apiPut } from "@/api/http";
 import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
 import { useFavBonds } from "@/composables/useFavBonds";
@@ -16,6 +16,55 @@ import { alertAlive, alertSide, alertTagType, latestAlertPerCode } from "@/utils
 const router = useRouter();
 /** 自选（跨页共享）：全市场表星标列加/删自选，与图表页同一状态。 */
 const { favorites, toggleFav, isFav } = useFavBonds();
+
+const watchPositionsByCode = ref<Record<string, { num: number; pnl_pct: number | null; mode?: string }[]>>({});
+const favoriteGroups = ref<Record<string, string[]>>({});
+const favoriteGroupFilter = ref("");
+
+async function loadFavoriteGroups() {
+  try {
+    const d = await apiGet<{ ok: boolean; groups: Record<string, string[]> }>("/api/favorites/groups");
+    favoriteGroups.value = d.groups || {};
+  } catch { favoriteGroups.value = {}; }
+}
+async function saveFavoriteGroups() {
+  try {
+    const d = await apiPut<{ ok: boolean; groups: Record<string, string[]> }>(
+      "/api/favorites/groups", { groups: favoriteGroups.value });
+    favoriteGroups.value = d.groups || {};
+    ElMessage.success("自选分组已保存");
+  } catch (error) {
+    ElMessage.error("保存自选分组失败：" + (error as Error).message);
+  }
+}
+const newFavoriteGroupName = ref("");
+function createFavoriteGroup() {
+  const name = newFavoriteGroupName.value.trim();
+  if (!name) { ElMessage.warning("请输入分组名称"); return; }
+  if (name.length > 24 || favoriteGroups.value[name]) {
+    ElMessage.warning("分组名称重复或超过24个字符"); return;
+  }
+  if (Object.keys(favoriteGroups.value).length >= 20) {
+    ElMessage.warning("最多创建20个自选分组"); return;
+  }
+  favoriteGroups.value = { ...favoriteGroups.value, [name]: [] };
+  newFavoriteGroupName.value = "";
+  void saveFavoriteGroups();
+}
+function favoriteGroupForCode(code: string): string {
+  return Object.entries(favoriteGroups.value)
+    .find(([, codes]) => codes.includes(code))?.[0] || "";
+}
+function setFavoriteGroup(code: string, group: string) {
+  const next: Record<string, string[]> = Object.fromEntries(
+    Object.entries(favoriteGroups.value)
+      .map(([name, codes]) => [name, codes.filter((item) => item !== code)]),
+  );
+  if (group) next[group] = [...(next[group] || []), code];
+  favoriteGroups.value = next;
+  void saveFavoriteGroups();
+}
+
 const pulse = ref<{ total: number | null; avail: number | null; held: string; t0: string }>(
   { total: null, avail: null, held: "", t0: "" });
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
@@ -100,8 +149,11 @@ async function loadPulse() {
     apiGet<T0>("/api/t0/status").catch(() => ({ last_signals: [], last_scan: null })),
   ]);
   // 速览标签是「在持（live）」：只统计 live 真实持仓，模拟仓混入会把同码债显示两遍
-  const held = (Array.isArray(pos) ? pos : [])
-    .filter((p) => p.num > 0 && p.mode !== "paper");
+  const allPositions = (Array.isArray(pos) ? pos : []).filter((p) => p.num > 0);
+  const positionMap: Record<string, { num: number; pnl_pct: number | null; mode?: string }[]> = {};
+  allPositions.forEach((p) => { (positionMap[p.code] ||= []).push(p); });
+  watchPositionsByCode.value = positionMap;
+  const held = allPositions.filter((p) => p.mode !== "paper");
   pulse.value = {
     total: acct.account?.total ?? null,
     avail: acct.account?.avail ?? null,
@@ -406,6 +458,15 @@ interface SelectionResponseMacro { trend?: string; position_mult?: number; vol_z
 
 // ---- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes= 一次拉全 ----
 const favRows = ref<BondRow[]>([]);
+
+const visibleFavRows = computed(() => {
+  if (!favoriteGroupFilter.value) return favRows.value;
+  if (favoriteGroupFilter.value === "__ungrouped__")
+    return favRows.value.filter((row) => !favoriteGroupForCode(row.code));
+  const codes = new Set(favoriteGroups.value[favoriteGroupFilter.value] || []);
+  return favRows.value.filter((row) => codes.has(row.code));
+});
+
 const favLoading = ref(false);
 const favoriteBacktestVisible = ref(false);
 const favoriteBacktestLoading = ref(false);
@@ -461,7 +522,7 @@ async function loadFavTable() {
 watch(homeTab, (t) => {
   if (t === "bonds") { loadTable(); loadMarketEmotion(); }
   if (t === "selection") loadSelection();
-  if (t === "fav") loadFavTable();
+  if (t === "fav") { loadFavTable(); loadFavoriteGroups(); }
 });
 watch(selectionProfile, () => { if (homeTab.value === "selection") loadSelection(); });
 /** 自选增删（任意页面入口）→ 自选 tab 数据即时同步。 */
@@ -508,7 +569,7 @@ const overviewPoll = usePolling(() => loadOverview(),
   () => Math.min(scanInterval.value * 1000, 10000));
 
 onMounted(() => {
-  loadOverview(); loadPulse(); loadTable(); loadSectors(); loadMarketEmotion();
+  loadOverview(); loadPulse(); loadTable(); loadSectors(); loadMarketEmotion(); loadFavoriteGroups();
   overviewPoll.start();
   usePolling(() => loadPulse(), 10000).start();
   window.addEventListener("keydown", onKey);   // J/K 预警导航快捷键
@@ -792,6 +853,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         还没有自选券。加自选入口：① 全市场表行首 ☆ 列 ② 图表页大图标题栏「☆ 加自选」
         ③ 图表页侧栏列表行首 ☆。加完后本页自动出现。
       </div>
+
+      <div v-if="favorites.length" class="fav-group-toolbar">
+        <el-select v-model="favoriteGroupFilter" size="small" clearable placeholder="全部自选" style="width:150px">
+          <el-option label="全部自选" value="" />
+          <el-option label="未分组" value="__ungrouped__" />
+          <el-option v-for="(codes, name) in favoriteGroups" :key="name"
+                     :label="name + '（' + codes.length + '）'" :value="name" />
+        </el-select>
+        <el-input v-model="newFavoriteGroupName" size="small" maxlength="24"
+                  placeholder="新分组名称" style="width:150px" @keyup.enter="createFavoriteGroup" />
+        <el-button size="small" @click="createFavoriteGroup">创建分组</el-button>
+        <span class="hint">分组服务端持久化；持仓状态来自账户持仓接口</span>
+      </div>
       <div v-if="favorites.length" class="fav-backtest-toolbar">
         <div class="hint">基于15分钟超跌反弹策略 · 下一根可执行Bar成交 · 当前自选 {{ favorites.length }} 只</div>
         <div class="fav-backtest-actions">
@@ -802,7 +876,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             @click="runFavoriteBacktest">自选股策略回测</el-button>
         </div>
       </div>
-      <el-table v-if="favorites.length" :data="favRows" size="small" v-loading="favLoading"
+      <el-table v-if="favorites.length" :data="visibleFavRows" size="small" v-loading="favLoading"
                 @row-click="(b: BondRow) => openSideChart(b.code)">
         <el-table-column label="删" width="44" align="center">
           <template #default="{ row }">
@@ -812,6 +886,25 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         </el-table-column>
         <el-table-column prop="code" label="代码" min-width="80" />
         <el-table-column prop="name" label="名称" min-width="110" show-overflow-tooltip />
+        <el-table-column label="分组" min-width="130">
+          <template #default="{ row }">
+            <el-select :model-value="favoriteGroupForCode(row.code)" size="small" clearable
+                       placeholder="未分组" @change="(value: string) => setFavoriteGroup(row.code, value || '')">
+              <el-option v-for="name in Object.keys(favoriteGroups)" :key="name" :label="name" :value="name" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="持仓联动" min-width="145">
+          <template #default="{ row }">
+            <div v-for="position in (watchPositionsByCode[row.code] || [])" :key="position.mode">
+              <span>{{ position.mode === "live" ? "实盘" : "模拟" }} {{ position.num }}张</span>
+              <span :class="position.pnl_pct != null && position.pnl_pct >= 0 ? 'up' : 'down'">
+                {{ position.pnl_pct == null ? "盈亏未知" : position.pnl_pct.toFixed(2) + "%" }}
+              </span>
+            </div>
+            <span v-if="!watchPositionsByCode[row.code]?.length" class="hint">未持仓</span>
+          </template>
+        </el-table-column>
         <el-table-column label="现价" min-width="90">
           <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
         </el-table-column>
@@ -947,6 +1040,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   margin-bottom: 8px; }
 .f-label { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 4px; }
 .f-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
+.fav-group-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 8px; }
 .fav-backtest-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; }
 .fav-backtest-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .fav-backtest-result { min-height:120px; }
