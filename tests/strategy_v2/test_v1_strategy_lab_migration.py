@@ -30,7 +30,7 @@ def test_strategy_lab_trade_and_event_definitions_remain_research_only(tmp_path)
         assert result["equivalence_status"] == "unsupported"
         assert result["equivalence_label"] == "暂不支持"
         assert result["preservation_status"] == "research_definition_preserved"
-        assert saved["equivalence_status"] == "unsupported"
+        assert saved["definition"]["equivalence"]["status"] == "unsupported"
         assert saved["builder_id"] == result["builder_id"]
         assert saved["builder_sha256"] == result["builder_sha256"]
         assert "params" in saved["definition"]
