@@ -121,7 +121,7 @@ pnpm run build:fast
 python -m pytest -q
 
 # 指定测试文件
-python -m pytest tests/strategy_v2/test_strategy_file_import.py -q
+python -m pytest tests/test_strategy_data_file_import.py -q
 
 # ASGI 应用装配冒烟检查
 $env:PYTHONPATH = "backend;."
