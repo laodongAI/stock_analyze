@@ -73,6 +73,7 @@ const alerts = ref<AlertItem[]>([]);
 const stopAlerts = ref<AlertItem[]>([]);
 const otherAlerts = ref<AlertItem[]>([]);
 const filterKind = ref("");
+const alertScope = ref<"all" | "held" | "favorite" | "unknown">("all");
 // 新信号弹窗（盯盘一键买卖）：首次加载不弹，之后新到的高价值信号 ElNotification
 const seenAlertKeys = ref<Set<string>>(new Set());
 let alertsInitialized = false;
@@ -167,11 +168,35 @@ const kinds = computed(() => [...new Set(alerts.value.map((a) => a.kind))]);
 // ---- 有效期过滤（用户建议 2026-11-17 #3）：短周期预警 30 分钟、日线/联动类 24 小时 ----
 const hideExpired = ref(true);
 const aliveCount = computed(() => otherAlerts.value.filter(alertAlive).length);
+function alertTier(alert: AlertItem): 0 | 1 | 2 | 3 {
+  const kind = alert.kind || "";
+  if (["止损", "强赎", "退市", "临停", "风险"].some((word) => kind.includes(word))) return 0;
+  if ((watchPositionsByCode.value[alert.code] || []).some((position) => position.mode === "live")
+      || isFav(alert.code)) return 1;
+  if (alertSide(kind) !== "neutral") return 2;
+  return 3;
+}
+function alertTierLabel(alert: AlertItem): string {
+  const tier = alertTier(alert);
+  return tier === 0 ? "T0 风险" : tier === 1 ? "T1 持仓/自选"
+    : tier === 2 ? "T2 方向信号" : "T3 待确认";
+}
 const filtered = computed(() => {
-  const rows = filterKind.value
+  let rows = filterKind.value
     ? otherAlerts.value.filter((a) => a.kind === filterKind.value)
     : otherAlerts.value;
-  return hideExpired.value ? rows.filter(alertAlive) : rows;
+  if (alertScope.value === "held")
+    rows = rows.filter((a) => (watchPositionsByCode.value[a.code] || []).some((p) => p.mode === "live"));
+  else if (alertScope.value === "favorite") rows = rows.filter((a) => isFav(a.code));
+  else if (alertScope.value === "unknown") rows = rows.filter((a) => alertSide(a.kind) === "neutral");
+  if (hideExpired.value) rows = rows.filter(alertAlive);
+  return [...rows].sort((a, b) => {
+    const tierDiff = alertTier(a) - alertTier(b);
+    if (tierDiff) return tierDiff;
+    const aTime = new Date(a.ts || "").getTime() || 0;
+    const bTime = new Date(b.ts || "").getTime() || 0;
+    return bTime - aTime;
+  });
 });
 
 // ---- 行背景色（用户建议 #4）：买入淡红底/卖出淡绿底/其余淡灰底，tag 仍带语义色 ----
@@ -531,10 +556,19 @@ watch(favorites, () => { if (homeTab.value === "fav") loadFavTable(); }, { deep:
 // ---- 键盘导航（UX 清单第 4 项）：J/K 上下选预警，Enter 打开该券图表 ----
 const alertTable = ref<TableInstance>();   // 预警流表格实例（用 setCurrentRow 高亮当前行）
 const selIdx = ref(-1);                    // 当前选中行下标（-1=未选中）
+const selectedAlertKey = ref("");
+function alertIdentity(alert: AlertItem): string {
+  return `${alert.ts || alert.time}|${alert.code}|${alert.kind}`;
+}
 
 /** 把选中行同步到表格高亮（数据刷新后下标越界时收敛到最后一行）。 */
 function applyRowHighlight() {
   const rows = filtered.value;
+  if (selectedAlertKey.value) {
+    const preserved = rows.findIndex((row) => alertIdentity(row) === selectedAlertKey.value);
+    if (preserved >= 0) selIdx.value = preserved;
+    else { selIdx.value = -1; selectedAlertKey.value = ""; }
+  }
   if (selIdx.value >= rows.length) selIdx.value = rows.length - 1;
   nextTick(() => alertTable.value?.setCurrentRow(rows[selIdx.value] ?? undefined));
 }
@@ -551,9 +585,11 @@ function onKey(e: KeyboardEvent) {
   const rows = filtered.value;
   if (e.key === "j" || e.key === "J") {
     selIdx.value = Math.min(selIdx.value + 1, rows.length - 1);
+    selectedAlertKey.value = rows[selIdx.value] ? alertIdentity(rows[selIdx.value]) : "";
     applyRowHighlight();
   } else if (e.key === "k" || e.key === "K") {
     selIdx.value = Math.max(selIdx.value - 1, 0);
+    selectedAlertKey.value = rows[selIdx.value] ? alertIdentity(rows[selIdx.value]) : "";
     applyRowHighlight();
   } else if (e.key === "Enter" && rows[selIdx.value]) {
     openSideChart(rows[selIdx.value].code);   // Enter 右侧展开选中预警的K线
@@ -633,6 +669,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     <el-tab-pane label="预警流" name="alerts">
       <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px; flex-wrap:wrap">
         <el-select v-model="filterKind" placeholder="全部分类" size="small" style="width:180px" clearable>
+        <el-select v-model="alertScope" size="small" style="width:130px">
+          <el-option label="全部预警" value="all" />
+          <el-option label="仅在持" value="held" />
+          <el-option label="仅自选" value="favorite" />
+          <el-option label="方向待确认" value="unknown" />
+        </el-select>
           <el-option v-for="o in kindsOptions" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
         <!-- 有效期过滤（用户建议 #3）：短线30分/日线类24小时自动过期，默认隐藏 -->
@@ -644,7 +686,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <el-table ref="alertTable" :data="filtered" size="small" highlight-current-row
                 :row-class-name="alertRowClass"
                 empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描（J/K 键可选行，Enter 右侧看图）"
-                @current-change="(row: AlertItem) => row && (selIdx = filtered.indexOf(row))">
+                @current-change="(row: AlertItem) => { if (row) { selIdx = filtered.indexOf(row); selectedAlertKey = alertIdentity(row); } }">
         <el-table-column label="自选" width="44" align="center">
           <template #default="{ row }">
             <span class="fav-col" :class="{ on: isFav(row.code) }" title="加自选/移出自选"
@@ -653,6 +695,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         </el-table-column>
         <el-table-column prop="time" label="时间" width="90" />
         <el-table-column prop="code" label="代码" width="80" />
+        <el-table-column label="级别" width="105">
+          <template #default="{ row }">
+            <el-tag :type="alertTier(row) === 0 ? 'danger' : alertTier(row) === 1 ? 'warning' : 'info'"
+                    size="small" effect="plain">{{ alertTierLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="name" label="名称" width="110" />
         <el-table-column prop="kind" label="类型" width="130">
           <template #default="{ row }">
