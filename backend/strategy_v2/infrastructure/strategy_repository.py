@@ -179,11 +179,14 @@ class SQLiteStrategyRepository:
                 (asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,version,parent_version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
-            db.execute(
-                "UPDATE strategy_assets SET name=?,description=?,updated_at=? WHERE asset_id=?",
-                (name.strip() if isinstance(name, str) and name.strip() else None,
-                 description if description is not None else None, now, asset_id),
-            ) if name is not None or description is not None else None
+            if name is not None or description is not None:
+                db.execute(
+                    "UPDATE strategy_assets SET name=COALESCE(?,name),description=COALESCE(?,description),updated_at=? WHERE asset_id=?",
+                    (name.strip() if isinstance(name, str) and name.strip() else None,
+                     description, now, asset_id),
+                )
+            else:
+                db.execute("UPDATE strategy_assets SET updated_at=? WHERE asset_id=?", (now, asset_id))
         return self.get_version(asset_id,version)
 
     def list_assets(self, *, strategy_type: str | None = None, limit: int = 100, offset: int = 0) -> list[dict[str,Any]]:
