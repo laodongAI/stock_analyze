@@ -51,6 +51,15 @@ function createFavoriteGroup() {
   newFavoriteGroupName.value = "";
   void saveFavoriteGroups();
 }
+function deleteFavoriteGroup() {
+  const group = favoriteGroupFilter.value;
+  if (!group || group === "__ungrouped__" || !favoriteGroups.value[group]) return;
+  const next = { ...favoriteGroups.value };
+  delete next[group];
+  favoriteGroups.value = next;
+  favoriteGroupFilter.value = "";
+  void saveFavoriteGroups();
+}
 function favoriteGroupForCode(code: string): string {
   return Object.entries(favoriteGroups.value)
     .find(([, codes]) => codes.includes(code))?.[0] || "";
@@ -958,7 +967,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column prop="rating" label="评级" width="65" />
         <el-table-column label="策略适配" min-width="130">
           <template #default="{ row }">{{ row.strategy_fit.join(" / ") }}</template>
-        </el-table-column>        <el-table-column label="多因子来源" min-width="210">
+        </el-table-column>
+        <el-table-column label="多因子来源" min-width="210">
           <template #default="{ row }">
             <el-tag v-for="source in (row.resonance_sources || [])" :key="source.key"
                     size="small" effect="plain" style="margin:2px"
@@ -1015,6 +1025,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-input v-model="newFavoriteGroupName" size="small" maxlength="24"
                   placeholder="新分组名称" style="width:150px" @keyup.enter="createFavoriteGroup" />
         <el-button size="small" @click="createFavoriteGroup">创建分组</el-button>
+        <el-button size="small" plain :disabled="!favoriteGroupFilter || favoriteGroupFilter === '__ungrouped__'"
+                   @click="deleteFavoriteGroup">删除当前分组</el-button>
         <span class="hint">分组服务端持久化；持仓状态来自账户持仓接口</span>
       </div>
       <div v-if="favorites.length" class="fav-backtest-toolbar">
