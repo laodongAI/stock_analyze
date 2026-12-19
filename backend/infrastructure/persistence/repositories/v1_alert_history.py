@@ -14,13 +14,16 @@ class SQLiteV1AlertHistoryRepository:
         self._row_to_dict = row_to_dict
 
     def list_recent(self, *, code: str = "", limit: int = 100) -> list[dict[str, Any]]:
-        columns = ("pushed_at", "code", "name", "kind", "detail")
-        sql = f"SELECT {', '.join(columns)} FROM recent_alert"
+        columns = ("id", "pushed_at", "code", "name", "kind", "detail", "snapshot_id")
+        sql = (
+            "SELECT a.id,a.pushed_at,a.code,a.name,a.kind,a.detail,e.snapshot_id "
+            "FROM recent_alert a LEFT JOIN alert_evidence e ON e.alert_id=a.id"
+        )
         params: list[Any] = []
         if code:
-            sql += " WHERE code=?"
+            sql += " WHERE a.code=?"
             params.append(code)
-        sql += " ORDER BY id DESC LIMIT ?"
+        sql += " ORDER BY a.id DESC LIMIT ?"
         params.append(max(1, min(int(limit), 500)))
         try:
             with self._connection_factory() as connection:
@@ -29,7 +32,36 @@ class SQLiteV1AlertHistoryRepository:
             if "no such table" in str(exc).lower():
                 return []
             raise
-        return [self._row_to_dict(columns, row) for row in rows]
+        result = []
+        for row in rows:
+            item = self._row_to_dict(columns, row)
+            item["snapshot_status"] = "available" if item.get("snapshot_id") else "missing"
+            result.append(item)
+        return result
+
+    def get_snapshot(self, *, alert_id: int) -> dict[str, Any] | None:
+        try:
+            with self._connection_factory() as connection:
+                row = connection.execute(
+                    "SELECT e.snapshot_id,e.schema_version,e.captured_at,e.source_as_of,"
+                    "e.fingerprint,e.evidence_json,a.code,a.name,a.kind,a.detail,a.pushed_at "
+                    "FROM alert_evidence e JOIN recent_alert a ON a.id=e.alert_id "
+                    "WHERE e.alert_id=?",
+                    (int(alert_id),),
+                ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return None
+            raise
+        if row is None:
+            return None
+        import json
+        return {
+            "snapshot_id": row[0], "schema_version": row[1], "captured_at": row[2],
+            "source_as_of": row[3], "fingerprint": row[4], "evidence": json.loads(row[5]),
+            "alert": {"code": row[6], "name": row[7], "kind": row[8],
+                      "detail": row[9], "pushed_at": row[10]},
+        }
 
 
 __all__ = ["SQLiteV1AlertHistoryRepository"]

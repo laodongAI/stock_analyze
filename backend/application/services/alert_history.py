@@ -17,5 +17,9 @@ class AlertHistoryQueryService:
             code=code, limit=max(1, min(int(limit), 500)),
         )}
 
+    def get_snapshot(self, *, alert_id: int) -> dict[str, Any] | None:
+        getter = getattr(self._repository, "get_snapshot", None)
+        return getter(alert_id=alert_id) if callable(getter) else None
+
 
 __all__ = ["AlertHistoryQueryService", "AlertHistoryRepository"]

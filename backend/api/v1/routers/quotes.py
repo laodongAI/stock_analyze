@@ -812,6 +812,18 @@ def macro_select_history(
         return err("读取历史选券快照失败，详情见服务端日志", 500)
 
 
+
+@bp.get("/api/alerts/history/{alert_id}/snapshot")
+def alert_history_snapshot(alert_id: int):
+    """读取预警推送时保存的行情上下文；旧记录无快照时明确返回 404。"""
+    try:
+        result = get_alert_history_query_service().get_snapshot(alert_id=alert_id)
+        return {"ok": True, **result} if result else err("该历史预警没有可用的点时快照", 404)
+    except Exception:
+        log.exception("读取预警点时快照失败 alert_id=%s", alert_id)
+        return err("读取预警点时快照失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/bond_risk")
 def bond_risk(code: str = Query(...)):
     """单只转债风险画像：使用行情快照与每日条款档案，输出透明因子及数据缺口。"""
