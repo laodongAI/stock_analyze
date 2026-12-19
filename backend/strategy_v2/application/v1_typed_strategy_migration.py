@@ -77,6 +77,9 @@ def import_v1_typed_strategy_versions_native(
                     "archived_only_blocked",
                     {
                         "source_kind": kind,
+                        "equivalence_status": "unsupported",
+                        "equivalence_label": "暂不支持",
+                        "preservation_status": "raw_history_archived",
                         "reason": "Source snapshot JSON is invalid; preserve raw history without fabricating a native asset.",
                         "execution_enabled": False,
                     },
@@ -99,6 +102,9 @@ def import_v1_typed_strategy_versions_native(
                     "archived_only_blocked",
                     {
                         "source_kind": kind,
+                        "equivalence_status": "unsupported",
+                        "equivalence_label": "暂不支持",
+                        "preservation_status": "raw_history_archived",
                         "reason": (
                             "Legacy trading/combination semantics have no direct one-to-one "
                             "native asset mapping; raw rows and references are archived."
@@ -122,6 +128,9 @@ def import_v1_typed_strategy_versions_native(
                     "archived_only_blocked",
                     {
                         "source_kind": kind,
+                        "equivalence_status": "unsupported",
+                        "equivalence_label": "暂不支持",
+                        "preservation_status": "raw_history_archived",
                         "reason": "Source version sequence is not contiguous from v1; automatic native version mapping is unsafe.",
                         "execution_enabled": False,
                     },
@@ -150,6 +159,9 @@ def import_v1_typed_strategy_versions_native(
                 "source_version": source_version,
                 "source_kind": kind,
                 "source_digest": digest,
+                "equivalence_status": "different",
+                "equivalence_label": "存在差异",
+                "preservation_status": "native_asset_with_legacy_snapshot",
                 "source_lifecycle": item.get("lifecycle"),
                 "source_exact_snapshot": item["snapshot"],
                 "execution_gate": {
@@ -211,6 +223,9 @@ def import_v1_typed_strategy_versions_native(
                 "imported_blocked",
                 {
                     "source_kind": kind,
+                    "equivalence_status": "different",
+                    "equivalence_label": "存在差异",
+                    "preservation_status": "native_asset_with_legacy_snapshot",
                     "source_lifecycle": item.get("lifecycle"),
                     "lifecycle_event_count": item.get("lifecycle_event_count", 0),
                     "validation_evidence_count": item.get("validation_evidence_count", 0),
@@ -221,6 +236,8 @@ def import_v1_typed_strategy_versions_native(
             results.append({
                 "strategy_id": strategy_id, "source_version": source_version,
                 "kind": kind, "status": "imported_blocked", "targets": targets,
+                "equivalence_status": "different", "equivalence_label": "存在差异",
+                "preservation_status": "native_asset_with_legacy_snapshot",
             })
 
     return {
