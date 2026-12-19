@@ -146,7 +146,7 @@ def _migration_data_acceptance(reconciliation: dict[str, Any], integrity_ok: boo
     )
 
 
-def _validate_versioned_manifest(path: str | Path, v1_path: Path, source_inventory: dict[str, Any]) -> dict[str, Any]:
+def _validate_versioned_manifest(path: str | Path, v1_path: Path, v2_path: Path, source_inventory: dict[str, Any]) -> dict[str, Any]:
     """Require the reviewed versioned export to describe this exact V1 snapshot."""
     from backend.strategy_v2.application.serialization import content_hash
 
@@ -157,6 +157,9 @@ def _validate_versioned_manifest(path: str | Path, v1_path: Path, source_invento
     declared_source = Path(package.get("source_database", {}).get("path", "")).expanduser().resolve()
     if declared_source != v1_path.resolve():
         raise ValueError("migration manifest belongs to a different V1 database path")
+    declared_target = Path(package.get("target_database", {}).get("path", "")).expanduser().resolve()
+    if declared_target != v2_path.resolve() or package.get("target_database", {}).get("must_remain_separate") is not True:
+        raise ValueError("migration manifest belongs to a different V2 target or violates database separation")
     expected = str(package.get("source_inventory_sha256") or "")
     actual = content_hash(source_inventory)
     if len(expected) != 64 or expected != actual:
@@ -231,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         report["source_inventory_before"] = _source_summary(before)
         if args.manifest_file:
             report["versioned_source_manifest"] = _validate_versioned_manifest(
-                args.manifest_file, v1_path, before["source_inventory"],
+                args.manifest_file, v1_path, v2_path, before["source_inventory"],
             )
         elif not args.dry_run:
             raise ValueError(
