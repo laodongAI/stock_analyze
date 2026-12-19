@@ -88,3 +88,66 @@ def test_catalog_label_change_is_versioned_and_reflected_on_asset(tmp_path):
     assert updated["name"] == "更新后的选债策略"
     assert updated["description"] == "updated description"
     assert updated["latest_version"] == 2
+
+
+
+def test_partial_import_failure_resumes_without_duplicate_versions(tmp_path, monkeypatch):
+    database = tmp_path / "strategy_v2.db"
+    data_file = tmp_path / "strategies.json"
+    payload = {
+        "schema_version": 1,
+        "namespace": "tests.resume",
+        "strategies": [
+            {"strategy_id": "selection.one", "name": "选债一", "strategy_type": "selection",
+             "expression": {"type": "literal", "value": True}},
+            {"strategy_id": "selection.two", "name": "选债二", "strategy_type": "selection",
+             "expression": {"type": "literal", "value": False}},
+        ],
+    }
+    data_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    repository = SQLiteStrategyRepository(str(database))
+    original = repository.create_asset
+    calls = {"count": 0}
+
+    def fail_second(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("simulated interruption")
+        return original(**kwargs)
+
+    monkeypatch.setattr(repository, "create_asset", fail_second)
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        import_strategy_document(repository, data_file)
+    assert len(repository.list_assets()) == 1
+    assert repository.get_strategy_data_import(
+        __import__("hashlib").sha256(data_file.read_bytes()).hexdigest()
+    ) is None
+
+    monkeypatch.setattr(repository, "create_asset", original)
+    resumed = import_strategy_document(repository, data_file)
+    assert resumed["created"] == 1
+    assert resumed["unchanged"] == 1
+    assert len(repository.list_assets()) == 2
+    assert resumed["verification"]["all_strategy_versions_present"] is True
+
+
+def test_concurrent_same_file_import_is_idempotent(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "strategy_v2.db"
+    data_file = tmp_path / "strategies.json"
+    _write(data_file)
+    repository_a = SQLiteStrategyRepository(str(database))
+    repository_b = SQLiteStrategyRepository(str(database))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda repository: import_strategy_document(repository, data_file),
+            (repository_a, repository_b),
+        ))
+
+    assert len(repository_a.list_assets()) == 1
+    asset = repository_a.find_asset_by_import_identity("tests.import", "selection.demo")
+    assert asset is not None
+    assert len(repository_a.list_versions(asset["asset_id"])) == 1
+    assert repository_a.get_strategy_data_import(results[0]["file_sha256"]) is not None
