@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987`  
+> **最近核对基线：** `d9dcbaeaa7a193f5f942750ba6e00f88a0e0443b`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -40,7 +40,7 @@
 | P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 已确认存在 manifest exporter、审计器和部分迁移实现；不代表全量迁移完成 | 补全来源清单及历史引用映射 |
 | P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 已列出核心路由：`trade.py`（实盘下单/人工核实/止损提醒）、`manual_paper.py`（手动模拟下单/撤单/撮合/止损事件确认）、`strategy_sets.py`（V1 Run 信号/排队/撮合/撤单、Strategy Set 引擎启停）、`strategy_v2.py`（V2 Paper 账户/外部委托映射/成交同步/对账）；继续追踪各路由依赖注入和所有仓储写入点 |
 | P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、状态、幂等键、异常处理、重试策略、停止/恢复和对账流程 | `worker_supervisor.py` 启停并管理多组线程，但无持久化执行安全状态机；Fusion runtime 循环串行执行 Fusion Paper 和 Manual Paper 撮合，异常只记录并继续下一轮；Strategy Set Live loop 捕获异常后继续 tick；Strategy Set Evolution 独立线程按日触发迭代/晋升；`ops` 仅负责 Redis/Mongo 自动拉起与指数退避。所有线程恢复逻辑仍需逐项验证，未见跨引擎统一恢复对账门禁 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
-| P0-05 | 两套数据库与账本审计 | 待本地验收 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | 远端源码只能部分审计；尚未读取用户本地 SQLite 文件 | 获取本地两库 schema 和关键账本核对结果 |
+| P0-05 | 两套数据库与账本审计 | 待本地验收 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | 远端源码只能部分审计；尚未读取用户本地 SQLite 文件 | 按 `docs/LOCAL_DB_AUDIT_RUNBOOK.md` 在 Windows 执行只读审计并回传三个 JSON 报告，再做账本级对账 |
 | P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/OrderIntent/RiskAssessment/ExecutionGuard/Evidence 契约 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
 
 ### P1 — 数据源、特征和历史回放底座
