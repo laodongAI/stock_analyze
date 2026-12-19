@@ -394,3 +394,50 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 继续核对 `backend/api/v1/routers/strategy_v2.py` 与 `backend/strategy_v2/application/external_broker_ingestion.py`，并已写入 P0-03 报告第 11 节：当前 Router 的 Paper 写入口包括账户创建（Repository.create_account）及 external order mapping/evidence candidate ingestion；另有账户/订单证据查询和只读 reconciliation。没有发现原生 Paper submit/fill/cancel API/Application use case。外部成交导入只执行 normalize + evidence.persist_candidates，不调用 Paper Repository 的 submit_order/record_fill。仍需全仓 caller 搜索，不能将未发现 Router 接线扩大解释为 Repository 方法零调用方。
 
 对应风险需求：RQ-03（全入口 admission）、RQ-05（对账 mismatch 的 Guard 行为）、RQ-09（Paper 原生执行应用服务与外部 evidence 转 Fill 的显式流程）。P0-03 继续进行中。
+
+
+## 12. 2026-12-19 追加审计：Fusion Paper 执行链路、Worker 矩阵与 Runner
+
+### 12.1 本轮审计交付
+
+- P0-03 报告第 12 节：逐层确认 FusionPaperRuntime → FusionPaperWorkerService → LegacyFusionPaperWorkerGateway → FusionPaperLedgerRepository 的实际调用结构；明确它使用 V1 `store.connect()`，不是 V2 Paper repository。
+- P0-03 第 12 节：确认 BUY/SELL order creation、partial Fill、no_fill、order lifecycle event、position、fee/PnL 的事务边界；新增 FP-01..FP-07 整改任务。
+- P0-04 第 9 节：补齐 Fusion Paper runtime 的 stage-level exception coupling，以及 Market Sync、Data Scope、Terms、Announcements、CB Events、Self Optimization、T+0、AlertEngine、Trade Stop-loss、Ops、Strategy Set Evolution、V2 Backtest CLI Worker 生命周期摘要；新增 WK-01..WK-06 整改任务。
+
+### 12.2 本轮确证风险与需求映射
+
+| 风险/问题 | 需求 | 任务 | 当前状态 |
+|---|---|---|---|
+| Fusion Runtime 任一 stage 异常会跳过后续 stage；scan 异常可连带跳过 exits/matching | RQ-05/RQ-06 | FP-01 / WK-02 | 已确证，待实现 |
+| BUY pending order 与 signal event 分两次写入 | RQ-01/RQ-06 | FP-02 | 已确证，待实现 |
+| Worker 广义 catch 只 log/skipped，未区分 DB/账本异常 | RQ-05/RQ-06 | FP-03 / WK-05 | 已确证，待实现 |
+| Fill concurrency/expiry/cancel/revoke 需故障注入 | RQ-01/RQ-06 | FP-04 | 待测试 |
+| 缺 stage watermark/恢复对账 | RQ-05/RQ-06 | FP-05 / WK-03/WK-06 | 已确认缺统一机制，待实现 |
+| stop timeout / restart race / ad-hoc daemon handle | RQ-06 | FP-06 / WK-04 | 已确认待测 |
+| V2 Paper repository 全仓 caller 尚未闭合 | RQ-03/RQ-09 | FP-07 | 待继续静态检索 |
+
+### 12.3 V2 Paper 全仓调用方核验边界
+
+已确认 `backend/api/v1/routers/strategy_v2.py` 当前显式调用：
+- `create_account`（账户创建）
+- `reconcile_account`（只读对账）
+- 外部成交映射和 candidate evidence ingestion（不是 submit/fill/cancel）
+
+尚未完成 repository methods 在所有 tests/scripts/CLI/worker/service/API 文件中的全仓 caller 逐项枚举。当前代码搜索接口没有返回可用匹配结果，故不把“未发现”当作“没有调用方”。继续任务 FP-07；需要在可用的仓库检索环境做精确符号搜索并逐 caller 读取上下文。
+
+### 12.4 Actions Runner 最新复测
+
+针对 main commit `1a0107905659253cdb559345c3abc166a523b1e0`：
+- Windows compatibility run `50446971389`，job `155656148543`。
+- CI run `50446971339`，frontend job `155656148787`，backend job `155656148940`。
+- Runner allocation probe run `50446971395`，Ubuntu job `155656148385`，Windows job `155656148593`。
+
+三个 workflow 均 completed/failure；五个 job steps 均为空，jobs metadata 未提供 runner_id/runner_name，logs_url=null；逐 job 下载日志均返回 BlobNotFound。故没有测试步骤、runner 分配、pytest/typecheck/build 或 exit code 的有效证据。不能将其归类为代码测试失败或通过；需要仓库管理员/Actions 维护方检查 Runner 和日志可观测性。
+
+### 12.5 本轮提交与后续门禁
+
+- P0-03 Fusion Paper 追加审计：`3f007aeb09624195bc6ec7454750ee6adc79e1ce`。
+- P0-04 Worker fault matrix 追加审计：`b272e50d67232730b3e75780dff5ddd43607db7b`。
+- P0-03/P0-04 仍为进行中；审计文档形成不代表整改完成。
+- P0-05 仍待用户 Windows 本地双库只读审计 JSON；P0-06 继续未开始。
+- 本轮未改交易代码/数据库 schema/自动交易开关，未运行本地测试。
