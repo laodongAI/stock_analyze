@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 数据审查（查询→数据审查，用户 2026-11-20）：系统所有抓取数据的覆盖审计
  *  （交易日×应有券数对照矩阵）+ 缺口日列表 + 一键后台回补（逐券限速单飞）。 */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import { usePolling } from "@/composables/usePolling";
@@ -64,13 +64,18 @@ const job = ref<{ running: boolean; key: string | null; done: number; total: num
                    started_at: string | null; finished_at: string | null;
                    waiting?: string } | null>(null);
 
+let disposed = false;
+onUnmounted(() => { disposed = true; });
+
 async function loadAudit() {
+  if (disposed || loading.value) return;
   loading.value = true;
   try {
     audit.value = await apiGet("/api/data/audit");
   } catch (e) {
-    ElMessage.error((e as Error).message);
+    if (!disposed) ElMessage.error((e as Error).message);
   }
+  if (disposed) return;
   loading.value = false;
   void loadAnnouncements();
 }

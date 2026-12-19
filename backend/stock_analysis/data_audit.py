@@ -60,25 +60,17 @@ def _minute_expected_universe(kind: str) -> int:
         except Exception:
             return 314
     if kind == "stock":
-        import json as _json
-        import os
-        from .bonds import _MAP_FILE
-        if os.path.exists(_MAP_FILE):
-            with open(_MAP_FILE, encoding="utf-8") as f:
-                return max(len(_json.load(f)), 1)
-        return 114
+        return len(_stock_codes_expected())
     return 2   # index
 
 
 def _stock_codes_expected() -> list[str]:
-    import json as _json
-    import os
-    from .bonds import _MAP_FILE
-    if os.path.exists(_MAP_FILE):
-        with open(_MAP_FILE, encoding="utf-8") as f:
-            m = _json.load(f)
-        return sorted({v["stock_code"] for v in m.values() if v.get("stock_code")})
-    return []
+    """Use the same active universe for the audit denominator and backfill."""
+    universe = store.load_universe()
+    if "stock_code" not in universe:
+        return []
+    codes = universe["stock_code"].dropna().astype(str).str.strip()
+    return sorted(set(codes[codes.str.fullmatch(r"[0-9]{6}")]) - {"000000"})
 
 
 def audit_all() -> dict:
@@ -96,13 +88,12 @@ def audit_all() -> dict:
     cats = []
     for c in MINUTE_CATEGORIES:
         sub = cov[(cov["asset"] == c["asset"]) & (cov["period"] == c["period"])]
-        if sub.empty:
-            cats.append({**c, "codes": 0, "days": 0, "first": None, "last": None,
-                         "completeness": 0.0, "gap_dates": [], "expected_per_day":
-                         _minute_expected_universe(c["universe"]),
-                         "backfillable": True})
-            continue
         expected = _minute_expected_universe(c["universe"])
+        if sub.empty or not expected:
+            cats.append({**c, "codes": 0, "days": 0, "first": None, "last": None,
+                         "completeness": 0.0 if expected else None, "gap_dates": [],
+                         "expected_per_day": expected, "backfillable": bool(expected)})
+            continue
         days = []
         for _, r in sub.iterrows():
             try:
@@ -282,8 +273,15 @@ def start_backfill(key: str) -> dict:
                                 "ok": 0, "fail": 0, "current": "", "errors": [],
                                 "started_at": datetime.now().isoformat(timespec="seconds"),
                                 "finished_at": None})
-    audit = audit_all()
-    me = next(c for c in audit["categories"] if c["key"] == key)
+    try:
+        audit = audit_all()
+        me = next(c for c in audit["categories"] if c["key"] == key)
+        if not me["expected_per_day"]:
+            raise ValueError("缺少有效标的清单，请先同步在市转债及正股")
+    except Exception:
+        with _state_lock:
+            _backfill_state["running"] = False
+        raise
     gaps = sorted(me.get("gap_dates") or [], reverse=True)   # 从最近的缺口倒序：
     # 5 分钟源深度只有数月，最早缺口（如 2026-02）大概率抓不到，新缺口优先补
     if not gaps:
