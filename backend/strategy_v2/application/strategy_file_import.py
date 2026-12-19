@@ -1,0 +1,183 @@
+"""Import versioned strategy assets from reviewed JSON data files.
+
+This is the supported write path for strategy-definition changes. Files are
+validated against the built-in node registry before any database mutation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Mapping
+
+from backend.strategy_v2.application.serialization import content_hash
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+
+
+_ALLOWED_TYPES = {"selection", "buy", "sell", "risk"}
+_VALIDATION_KEYS = (
+    "node_dependencies", "feature_dependencies", "required_timeframes",
+    "warmup_bars", "node_contracts", "feature_contracts",
+    "feature_contract_manifest_hash", "node_contract_manifest_hash",
+)
+
+
+def _dependencies(validation: Mapping[str, Any], metadata: Mapping[str, Any],
+                 *, include_native_contract: bool) -> dict[str, Any]:
+    deps = {key: validation.get(key, []) for key in _VALIDATION_KEYS}
+    contract = metadata.get("native_contract", {})
+    if include_native_contract and isinstance(contract, Mapping):
+        deps["contract_dependencies"] = {
+            "required_features": list(contract.get("required_features", [])),
+            "required_timeframes": list(contract.get("required_timeframes", [])),
+            "required_state_fields": list(contract.get("required_state_fields", [])),
+        }
+    return deps
+
+
+def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
+    source = Path(path).expanduser().resolve()
+    raw = source.read_bytes()
+    try:
+        document = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"策略数据文件不是有效 UTF-8 JSON: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ValueError("策略数据文件根节点必须是对象")
+    if set(document) - {"schema_version", "namespace", "strategies"}:
+        raise ValueError("策略数据文件包含未定义的顶层字段")
+    if document.get("schema_version") != 1:
+        raise ValueError("schema_version 必须为 1")
+    namespace = document.get("namespace")
+    strategies = document.get("strategies")
+    if not isinstance(namespace, str) or not namespace.strip():
+        raise ValueError("namespace 必须是非空字符串")
+    if not isinstance(strategies, list):
+        raise ValueError("strategies 必须是数组")
+
+    checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+    seen: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(strategies):
+        prefix = f"strategies[{index}]"
+        if not isinstance(item, dict):
+            raise ValueError(f"{prefix} 必须是对象")
+        allowed = {"strategy_id", "name", "strategy_type", "description", "expression", "metadata"}
+        if set(item) - allowed:
+            raise ValueError(f"{prefix} 包含未定义字段: {sorted(set(item) - allowed)}")
+        strategy_id, name, kind = item.get("strategy_id"), item.get("name"), item.get("strategy_type")
+        if not isinstance(strategy_id, str) or not strategy_id.strip():
+            raise ValueError(f"{prefix}.strategy_id 必须是非空字符串")
+        if strategy_id in seen:
+            raise ValueError(f"策略标识重复: {strategy_id}")
+        seen.add(strategy_id)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{prefix}.name 必须是非空字符串")
+        if kind not in _ALLOWED_TYPES:
+            raise ValueError(f"{prefix}.strategy_type 必须是 selection/buy/sell/risk")
+        expression = item.get("expression")
+        if not isinstance(expression, Mapping):
+            raise ValueError(f"{prefix}.expression 必须是对象")
+        metadata = item.get("metadata", {})
+        if not isinstance(metadata, Mapping):
+            raise ValueError(f"{prefix}.metadata 必须是对象")
+        if "import_identity" in metadata:
+            raise ValueError(f"{prefix}.metadata.import_identity 是导入器保留字段")
+        validation = checker.validate(expression).as_dict()
+        if not validation["valid"]:
+            issues = validation["issues"]
+            raise ValueError(f"{prefix} 表达式静态校验失败: {json.dumps(issues, ensure_ascii=False)}")
+        normalized.append({
+            "strategy_id": strategy_id,
+            "name": name.strip(),
+            "strategy_type": kind,
+            "description": str(item.get("description") or ""),
+            "expression": dict(expression),
+            "metadata": {**dict(metadata), "import_identity": {
+                "namespace": namespace.strip(), "strategy_id": strategy_id,
+            }},
+            "validation": validation,
+        })
+    document["namespace"] = namespace.strip()
+    document["strategies"] = normalized
+    return document, hashlib.sha256(raw).hexdigest()
+
+
+def plan_strategy_import(repository: Any, document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    plan: list[dict[str, Any]] = []
+    for item in document["strategies"]:
+        existing = repository.find_asset_by_import_identity(
+            str(document["namespace"]), item["strategy_id"],
+        )
+        if existing is None:
+            plan.append({"strategy_id": item["strategy_id"], "action": "create_asset"})
+            continue
+        if existing["strategy_type"] != item["strategy_type"]:
+            raise ValueError(
+                f"导入身份 {item['strategy_id']} 的策略类型不可变: "
+                f"{existing['strategy_type']} -> {item['strategy_type']}"
+            )
+        versions = repository.list_versions(existing["asset_id"])
+        expected = content_hash({
+            "expression": item["expression"],
+            "metadata": item["metadata"],
+            "dependencies": _dependencies(
+                item["validation"], item["metadata"], include_native_contract=False,
+            ),
+        })
+        if any(version["content_hash"] == expected for version in versions):
+            action = "already_present"
+        else:
+            action = "append_version"
+        plan.append({
+            "strategy_id": item["strategy_id"], "asset_id": existing["asset_id"],
+            "current_version": existing["latest_version"], "action": action,
+        })
+    return plan
+
+
+def import_strategy_document(repository: Any, path: str | Path, *, dry_run: bool = False) -> dict[str, Any]:
+    document, file_sha256 = load_strategy_document(path)
+    previous = repository.get_strategy_data_import(file_sha256)
+    if previous is not None:
+        return {
+            "status": "already_imported", "file_sha256": file_sha256,
+            "import_id": previous["import_id"], "plan": [],
+            "message": "该文件摘要已有成功导入回执，未重复写入。",
+        }
+    plan = plan_strategy_import(repository, document)
+    report: dict[str, Any] = {
+        "status": "dry_run" if dry_run else "applied",
+        "namespace": document["namespace"],
+        "file_sha256": file_sha256,
+        "strategy_count": len(document["strategies"]),
+        "plan": plan,
+        "created": 0, "versions_appended": 0, "unchanged": 0,
+    }
+    if dry_run:
+        return report
+
+    for item, action in zip(document["strategies"], plan, strict=True):
+        if action["action"] == "already_present":
+            report["unchanged"] += 1
+            continue
+        if action["action"] == "create_asset":
+            repository.create_asset(
+                name=item["name"], strategy_type=item["strategy_type"],
+                description=item["description"], expression=item["expression"],
+                validation=item["validation"], metadata=item["metadata"],
+            )
+            report["created"] += 1
+        else:
+            repository.create_version(
+                action["asset_id"], expression=item["expression"],
+                validation=item["validation"], metadata=item["metadata"],
+            )
+            report["versions_appended"] += 1
+
+    repository.record_strategy_data_import(
+        file_sha256=file_sha256, source_path=str(Path(path).expanduser().resolve()),
+        report=report,
+    )
+    return report
