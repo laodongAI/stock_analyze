@@ -2,9 +2,10 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `364139ea05e1b7316181576bbae797440072347c`  
+> **最近核对基线：** `0861e60a321ef644043ffdfd7cbb7de9b4fd3a03`  
 > **最近更新：** 2026-12-19  
-> **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
+> **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。
+**原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
 ## 1. 状态定义
 
@@ -38,10 +39,10 @@
 |---|---|---|---|---|---|
 | P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮源码审计基线为 `364139ea05e1b7316181576bbae797440072347c`（之后仅有审计文档提交）；已核对执行服务、Worker 和账本仓储源码；目录/模块依赖图仍未完成 | 刷新基线并补模块依赖图 |
 | P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 已确认存在 manifest exporter、审计器和部分迁移实现；不代表全量迁移完成 | 补全来源清单及历史引用映射 |
-| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 已列出核心路由：`trade.py`（实盘下单/人工核实/止损提醒）、`manual_paper.py`（手动模拟下单/撤单/撮合/止损事件确认）、`strategy_sets.py`（V1 Run 信号/排队/撮合/撤单、Strategy Set 引擎启停）、`strategy_v2.py`（V2 Paper 账户/外部委托映射/成交同步/对账）。进一步发现 V2 `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`，但当前 router 只暴露账户和外部成交证据接口；`ExternalBrokerEvidenceIngestionService` 仅存候选成交证据，未写 V2 内部 Fill；其仓储写操作的实际调用方仍待确认。实盘 TradeManager 未见统一 2% 单笔风险预算；各引擎风险门禁不等价。下一步核对所有路由依赖注入、仓储写入和可绕过路径 |
-| P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、状态、幂等键、异常处理、重试策略、停止/恢复和对账流程 | 已核对 Market Sync 固定周期失败重试；Data Scope 指数退避并维护内存状态；EM 持仓同步失败后锚定页签重试一次；公告/CB Events 固定间隔重试；Terms/Selfopt/T+0/Alert/Trade monitor 各自循环；Fusion Paper 与 Strategy Set Live 捕获异常后继续循环；Strategy Set Evolution 每日自动复盘/候选/版本/晋升。`worker_supervisor.py` 管理线程启停，但无持久化执行安全状态机。启动回滚 tuple 和停止流程未对每个 stop hook 做异常隔离，单个 stop hook 抛异常可能中断后续清理。`tests/test_background_lifecycle.py` 仅覆盖部分线程幂等启停/重启，未见全量启动失败/线程异常/账本恢复故障矩阵 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
+| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 已列出核心路由：`trade.py`（实盘下单/人工核实/止损提醒）、`manual_paper.py`（手动模拟下单/撤单/撮合/止损事件确认）、`strategy_sets.py`（V1 Run 信号/排队/撮合/撤单、Strategy Set 引擎启停）、`strategy_v2.py`（V2 Paper 账户/外部委托映射/成交同步/对账）。进一步发现 V2 `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`，但当前 router 只暴露账户和外部成交证据接口；`ExternalBrokerEvidenceIngestionService` 仅存候选成交证据，未写 V2 内部 Fill；其仓储写操作的实际调用方仍待确认。实盘 TradeManager 未见统一 2% 单笔风险预算；各引擎风险门禁不等价。下一步核对所有路由依赖注入、仓储写入和可绕过路径 |
+| P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、scope、heartbeat/lease、checkpoint、幂等键、异常分级、退避、停止超时、启动回滚、持久化副作用、恢复对账；形成完整故障矩阵 | 已核对 Market Sync 固定周期失败重试；Data Scope 指数退避并维护内存状态；EM 持仓同步失败后锚定页签重试一次；公告/CB Events 固定间隔重试；Terms/Selfopt/T+0/Alert/Trade monitor 各自循环；Fusion Paper 与 Strategy Set Live 捕获异常后继续循环；Strategy Set Evolution 每日自动复盘/候选/版本/晋升。`worker_supervisor.py` 管理线程启停，但无持久化执行安全状态机。启动回滚 tuple 和停止流程未对每个 stop hook 做异常隔离，单个 stop hook 抛异常可能中断后续清理。`tests/test_background_lifecycle.py` 仅覆盖部分线程幂等启停/重启，未见全量启动失败/线程异常/账本恢复故障矩阵 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
 | P0-05 | 两套数据库与账本审计 | 待本地验收 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | V1 固定默认 `data_cache/store.db`；V2 `STRATEGY_V2_DB_PATH` 默认 `data_cache/strategy_v2.db`；V2 Composition Root 的 V1 market path 另受 `V1_MARKET_DB_PATH` 影响。已新增 `docs/LOCAL_DB_AUDIT_RUNBOOK.md`，但尚未读取用户本地 SQLite 文件 | 按 `docs/LOCAL_DB_AUDIT_RUNBOOK.md` 在 Windows 执行只读审计并回传三个 JSON 报告，再做账本级对账 |
-| P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/OrderIntent/RiskAssessment/ExecutionGuard/Evidence 契约 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
+| P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/AccountRef/OrderIntent/RiskAssessment/Evidence/ExecutionGuard/RuleVersion/Fill identity 契约；明确决策枚举、时区、事务、幂等和错误码 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
 
 ### P1 — 数据源、特征和历史回放底座
 
@@ -77,21 +78,21 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P4-01 | 冻结风险决策与证据模型 | 未开始 | 支持 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；区分单笔阻断与自动执行暂停 | 设计方向已讨论，尚未冻结 | 依赖 P0-06 |
-| P4-02 | 风控规则版本与导入 | 未开始 | 规则按 global/account/combo/instrument 作用域版本化；数据文件可审计、可重复导入 | 遵守策略数据 DB-authoritative 约束 | 依赖 P4-01 |
-| P4-03 | 账户/持仓/订单风险评估 | 未开始 | 覆盖单笔风险（默认≤2%）、账户敞口、集中度、资金、流动性、数据新鲜度、停牌、赎回/到期 | 现有风险检查分散于多个引擎 | 先建立只读评估和证据报告 |
-| P4-04 | 风控接入全部交易入口 | 未开始 | Manual/Fusion/V1/V2/Strategy Set/实盘所有入口均经过风险评估；卖出/减仓/撤单等风险降低操作有合理通道 | 当前存在多条独立执行链路；禁止仅接入一个入口即宣称完成 | 按 P0-03 调用图逐条接入 |
-| P4-05 | Execution Guard 状态机 | 未开始 | OBSERVE_ONLY/READY/RUNNING/DEGRADED/SUSPENDED/RECOVERING 持久化、审计并在重启后恢复 | Worker Supervisor 不是该状态机 | 设计状态迁移和恢复对账 |
-| P4-06 | 可转债事件风险闭环 | 部分完成 | 强赎/赎回/回售/到期事件有来源、发布时间、生效时间、as_of、状态、可信度和失效处理，并影响风险报告/订单准入 | 已有公告采集和 CB event pipeline；端到端风险闭环未证实 | 核验事件→特征→账户风险→订单决策链 |
-| P4-07 | T+0 Fill 配对与成本优化 | 未开始 | 基于真实 Fill；支持部分成交、一对多/多对一、乱序、幂等、恢复；保留原始成本并独立计算调整成本 | 现有 T+0 信号监控不等于 Fill 配对账本 | P0 账本审计后设计新服务 |
-| P4-08 | 风控复盘/反事实评估 | 未开始 | 区分避免亏损与错失盈利；计入成交可行性、滑点、费用、期限和置信度 | 未实现 | 依赖 P4-03/P4-04 |
-| P4-09 | 风控审计与证据追溯 | 未开始 | 每次决策可追溯规则版本、输入快照、缺失证据、操作者和最终动作 | 未实现统一证据链 | 随 P4-01/P4-05 设计 |
+| P4-01 | 冻结风险决策与证据模型 | 未开始 | 按详细设计冻结 AccountRef、OrderIntent、RiskAssessment、Evidence/DataQuality、rule_results、report_hash、freshness；支持 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；区分单笔阻断与 Guard 暂停；风险降低操作有独立通道 | 设计方向已讨论，尚未冻结 | 依赖 P0-06 |
+| P4-02 | 风控规则版本与导入 | 未开始 | 规则按 global/account/combo/instrument 作用域版本化且不可变；定义覆盖优先级、有效期、审批、生效/退役；JSON Schema + 文件 SHA256 + dry-run/import/verify/receipt；冲突拒绝、重复幂等；DB 为运行时权威 | 遵守策略数据 DB-authoritative 约束 | 依赖 P4-01 |
+| P4-03 | 账户/持仓/订单风险评估 | 未开始 | 纯只读 RiskApplicationService；默认单笔风险预算≤下单前净清算权益 2%，按保护退出价+费用/滑点计算数量；计入持仓/在途订单/冻结资金/并发预留；覆盖敞口/集中度/资金/流动性/行情质量/停牌/强赎/回售/到期；缺证据显式 DATA_UNAVAILABLE | 现有风险检查分散于多个引擎 | 先建立只读评估和证据报告 |
+| P4-04 | 风控接入全部交易入口 | 未开始 | Manual/Fusion/V1 Run/Strategy Set Live/V2 Paper/实盘所有 create/submit/match/fill/cancel/resolve 入口接入 assessment + admission token + reservation；逐入口测试 BUY/SELL/CANCEL/partial fill/concurrency/failure/restart；风险降低通道可用；任何漏接入口均不通过 | 当前存在多条独立执行链路；禁止仅接入一个入口即宣称完成 | 按 P0-03 调用图逐条接入 |
+| P4-05 | Execution Guard 状态机 | 未开始 | 按 scope 持久化 OBSERVE_ONLY/READY/RUNNING/DEGRADED/SUSPENDED/RECOVERING；CAS/version 并发迁移；worker lease/heartbeat/checkpoint；重启先 RECOVERING，完成 orders/fills/reservations/outbox/data reconciliation 和审批才 READY；SUSPENDED 不得自动恢复 | Worker Supervisor 不是该状态机 | 设计状态迁移和恢复对账 |
+| P4-06 | 可转债事件风险闭环 | 部分完成 | 强赎/赎回/回售/到期/停复牌/评级事件有原始来源、发布时间、生效时间、last verified/as_of、状态、可信度、冲突和过期处理；价格触发提示不得等同正式公告；事件进入持仓风险、订单评估和 Guard | 已有公告采集和 CB event pipeline；端到端风险闭环未证实 | 核验事件→特征→账户风险→订单决策链 |
+| P4-07 | T+0 Fill 配对与成本优化 | 未开始 | 仅基于真实 Fill；支持部分成交、一对多/多对一、乱序/重复/撤单/跨日/恢复；保留 broker 原始成本、账本成本、策略基准成本，T+0 adjusted cost 仅为独立派生值；allocation 可审计重建 | 现有 T+0 信号监控不等于 Fill 配对账本 | P0 账本审计后设计新服务 |
+| P4-08 | 风控复盘/反事实评估 | 未开始 | 拦截案例区分避免亏损/错失盈利/不可判定；按可成交价格、成交概率/数量、滑点、费用、退出规则、期限、基准和置信度做情景区间；不能简单用未来收盘价声称风控有效 | 未实现 | 依赖 P4-03/P4-04 |
+| P4-09 | 风控审计与证据追溯 | 未开始 | 每次评估、确认、override、Guard transition、订单 admission、成交和恢复均追溯规则版本/哈希、输入快照/数据质量、缺失证据、操作者、理由、时间和最终动作；assessment 可重放 | 未实现统一证据链 | 随 P4-01/P4-05 设计 |
 
 ### P5 — 前端工作台与交互体验
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P5-01 | 六个风控工作区 | 未开始 | 风控总览、持仓健康、T+0 降本、规则管理、交易复盘、风险复盘；均由真实后端数据驱动 | 当前未形成完整独立风控中心 | 等 P4 API 契约 |
+| P5-01 | 六个风控工作区 | 未开始 | 风控总览/持仓健康/T+0 降本/规则管理/交易复盘/风险复盘；展示 Guard scope/status、风险证据、缺失项、规则版本、确认/override/恢复条件；全部由真实 API 驱动 | 当前未形成完整独立风控中心 | 等 P4 API 契约 |
 | P5-02 | 策略工作台职责收敛 | 部分完成 | 选债/买入/卖出/风控四类版本在唯一策略组合中心配置和绑定 | 既有页面和导航需按现状审计，不推翻已确认导航 | 完成页面/API 对照表 |
 | P5-03 | 交易工作台统一 | 未开始 | 模拟/实盘账户、委托、成交、持仓和风险提示职责清楚；不重复入口 | 依赖 P3/P4 | 形成交互和状态设计 |
 | P5-04 | K 线性能和历史游标加载 | 部分完成 | 首屏有限窗口、尾部增量、历史游标分页；转债/正股/指数各周期均覆盖 | 用户反馈拖动/缩放/指标计算仍慢 | 建立性能基准并逐项优化 |
@@ -108,17 +109,37 @@
 | P6-04 | Windows 运行回归 | 待本地验收 | FastAPI/Worker/Redis/前端在 Windows 环境启动；核心流程无异常 | 远端源码检查不能替代 | 按最终验收清单执行 |
 | P6-05 | 最终验收报告 | 未开始 | 记录任务状态、提交 SHA、测试日志、迁移回执、差异报告和遗留风险 | 依赖全部阶段结果 | 汇总交付 |
 
-## 4. 当前优先执行队列
+## 4. 风险整改需求分解（与详细设计逐条对应）
+
+详细设计见 `docs/RISK_REQUIREMENTS_AND_DESIGN.md`。以下子任务必须分别验收，不能只完成父任务标题：
+
+| 需求 ID | 关联风险 | 必须交付的设计/实现结果 | 依赖 | 验收证据 |
+|---|---|---|---|---|
+| RQ-01 原子账本 transition | R-01 | Strategy Set Live 由多 sink 改为单事务 transition command 或 transactional outbox；先持久化成功再 apply Session 内存状态；写入失败隔离 Session/Guard | P0-03/P0-05 | 每个写入点故障注入、事务回滚、重放幂等、响应丢失、重启账本重建一致 |
+| RQ-02 统一订单风险评估 | R-02 | 统一 RiskAssessment 和规则聚合；明确 2% 风险预算的 equity/stop/fee/slippage 口径；计入持仓、在途单、冻结资金和并发预留 | P0-06 | golden vectors、1.99/2/2.01% 边界、并发额度预留、缺数据 fail-closed |
+| RQ-03 全执行入口 admission | R-02/R-09 | Manual/Fusion/V1/Strategy Set/V2/实盘每个订单入口接 admission token；所有写路径逐项映射，不得只在 UI 或一个 Router 检查 | P0-03/RQ-02 | 入口覆盖矩阵、BUY/SELL/CANCEL/partial fill/绕过路径测试 |
+| RQ-04 策略迁移 parity gate | R-03 | 历史版本、组合、快照、Run 引用完整映射；同输入对比 V1/V2 条件/信号/订单/成交/费用/持仓/复盘；未证明禁止执行 | P2-01..P2-05 | manifest reconciliation、import receipt、golden-vector 差异报告 |
+| RQ-05 持久化 Execution Guard | R-04/R-06 | scope 状态机、迁移审计、CAS、审批、worker lease/heartbeat/checkpoint；重启 RECOVERING+对账，不允许自动恢复 | P0-04/P0-06 | 全状态迁移测试、并发迁移、重启/断线/账本差异恢复测试 |
+| RQ-06 Worker 故障安全 | R-06 | Worker 异常分级、指数退避、停止超时、启动回滚；stop hook 单点失败不阻断其他清理；交易 worker 异常后先隔离再对账 | P0-04/RQ-05 | 启动失败矩阵、stop hook 故障矩阵、线程死亡/lease 丢失/DB locked 故障测试 |
+| RQ-07 CI Runner 证据恢复 | R-07 | 修复 hosted runner 分配或建立可验证 self-hosted runner；确保 backend/frontend/Windows jobs 真正执行 steps，不得把 runner 未分配当代码失败/通过 | P6-01/P6-02 | job runner_id 非 0、steps 非空、pytest/typecheck/build 日志和 exit code |
+| RQ-08 数据库路径单一配置 | R-08 | 统一 DatabaseTarget/path resolver；V1 Store 与 V2 Composition Root 不得静默指向不同 V1 market DB；启动时做规范路径检查 | P0-05/P0-06/P1-03 | 环境变量矩阵测试、启动冲突拒绝、两库路径/备份报告 |
+| RQ-09 V2 Paper 执行闭环 | R-09 | 先全仓调用图；若 repository 写操作未接线，补 Application Service/API/Worker/UI；外部成交证据先匹配后应用，绝不直接当 Fill | P0-03/P3-02..04 | 调用图、订单生命周期集成测试、外部 ID 唯一匹配/乱序/重复/部分成交测试 |
+| RQ-10 可转债事件可信度 | R-02 | 公告来源/发布时间/生效时间/置信度/冲突/过期完整进入风险评估；区分触发价接近和正式强赎公告 | P4-06 | 事件生命周期 golden cases、缺失/冲突/过期拒绝新增风险测试 |
+| RQ-11 T+0 派生配对账本 | R-02 | 基于 Fill 做配对分配，原始成本不变，adjusted cost 独立计算，可恢复/重建 | P0-05/P4-07 | 部分成交、一对多、多对一、乱序、重复和恢复测试 |
+| RQ-12 风险反事实复盘 | R-02 | 评估拦截后的避免亏损/错失盈利/不可判定，计入成交可行性和成本/置信度 | P4-03/P4-04 | 历史案例回放、情景边界和置信度验证 |
+| RQ-13 风控中心 UI | R-02/R-04 | 六工作区真实 API；显示证据、Guard 状态、确认/override/恢复条件，风险降低动作单独呈现 | P4 API 完成 | 页面 API contract tests、权限测试、关键流程冒烟 |
+
+## 5. 当前优先执行队列
 
 按依赖顺序执行，不跳过门禁：
 
-1. **P0-03**：补全 API 路由→服务→仓储映射，并核对 Fusion/Manual/V1/V2/Strategy Set/实盘所有写入、撤单和恢复入口。
-2. **P0-04**：完成各 Worker 的异常、重试、停止超时、启动回滚、重启对账审计；设计统一持久化执行安全状态机边界。
-3. **P0-05**：取得两套本地数据库 schema 和账本核验结果；远端源码检查不能代替。
-4. **P0-02**：把全量策略来源、历史版本和历史引用核账完成。
-5. **P0-06**：冻结契约后，才进入 P1/P2 的实现与导入写入。
+1. **P0-03 / RQ-03 / RQ-09**：补全 API 路由→服务→仓储映射，并核对 Fusion/Manual/V1/V2/Strategy Set/实盘所有写入、撤单和恢复入口；查清 V2 Paper repo 写操作是否有调用方。
+2. **P0-04 / RQ-01 / RQ-05 / RQ-06**：完成 Worker 故障矩阵和 Strategy Set Live 写库原子性审计，冻结 Execution Guard 边界。
+3. **P0-05 / RQ-08**：取得两套本地数据库 schema、路径和账本核验结果；远端源码检查不能代替。
+4. **P0-02 / RQ-04**：把全量策略来源、历史版本和历史引用核账完成。
+5. **P0-06**：冻结风险/执行/数据契约后，才进入 P1/P2/P4 的实现与导入写入。
 
-## 5. 重点风险与备注
+## 6. 重点风险与备注
 
 | 风险 ID | 风险描述 | 状态 | 备注 / 处理要求 |
 |---|---|---|---|
@@ -132,7 +153,7 @@
 | R-08 | V1 行情数据库路径配置存在双入口 | 已发现，待本地配置核对 | `stock_analysis.store.DB_PATH` 固定为 `data_cache/store.db`；`app.strategy_v2_composition.market_database_path()` 读取 `V1_MARKET_DB_PATH`，默认也是 `data_cache/store.db`。若环境变量被设置为不同文件，V1 与 V2 会读取不同的行情库。审计时必须核对环境变量与真实文件路径。 |
 | R-09 | V2 Paper 仓储操作与 API/应用层执行链未闭环 | 已发现，待调用方核实 | `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`；当前 V2 router 暴露账户创建/查询/对账、外部委托映射和外部成交证据导入；`ExternalBrokerEvidenceIngestionService` 仅持久化外部成交候选，不将其写成 V2 内部 Fill。Composition Root 注入 Paper repo 的服务主要用于时间线/证据/复盘查询。需确认仓储写操作是否存在其他调用方，不能把 repo 方法存在视为 V2 Paper 执行已接通。 |
 
-## 6. 每次更新任务表的规则
+## 7. 每次更新任务表的规则
 
 每次继续开发或审计后，必须更新本文件：
 
