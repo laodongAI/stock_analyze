@@ -138,9 +138,9 @@ class ManualPaperLedgerRepository:
             order["stop_triggered_at"] = stop[3] if stop else None
         return {"orders": orders}
 
-    def _buy_risk_assessment(self, conn, account_id: str, limit_price: float,
+    def _buy_risk_assessment(self, conn, account_id: str, code: str, limit_price: float,
                              stop_price: float, quantity: int) -> dict:
-        from domains.trading.manual_paper_risk import assess_manual_buy_risk
+        from domains.trading.manual_paper_risk import assess_manual_buy_risk, manual_reservations
 
         account = conn.execute(
             "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
@@ -149,13 +149,33 @@ class ManualPaperLedgerRepository:
         if not account:
             raise ValueError("模拟账户不存在")
         positions = conn.execute(
-            "SELECT quantity,last_price FROM fusion_manual_position WHERE account_id=? AND quantity>0",
+            "SELECT code,quantity,last_price FROM fusion_manual_position WHERE account_id=? AND quantity<>0",
             (account_id,),
         ).fetchall()
-        market_value = sum(int(row[0]) * float(row[1]) for row in positions)
-        equity = max(0.0, float(account[0]) + float(account[1]) + market_value)
+        orders = conn.execute(
+            """SELECT code,limit_price,stop_price,requested_quantity,filled_quantity,reserved_cash,status
+               FROM fusion_manual_order WHERE account_id=? AND side='BUY'
+               AND (status IS NULL OR status NOT IN ('filled','cancelled','expired','rejected')
+                    OR reserved_cash IS NULL OR ABS(reserved_cash)>0.000001)""",
+            (account_id,),
+        ).fetchall()
+        stops = conn.execute(
+            """SELECT s.status,s.requested_quantity,s.filled_quantity,s.stop_price,o.limit_price,o.filled_quantity
+               FROM fusion_manual_stop s LEFT JOIN fusion_manual_order o
+                 ON o.order_id=s.parent_order_id AND o.account_id=s.account_id AND o.code=s.code AND o.side='BUY'
+               WHERE s.account_id=? AND s.code=? AND (s.status IS NULL OR s.status NOT IN ('filled','cancelled'))""",
+            (account_id, code),
+        ).fetchall()
+        try:
+            equity, pending, protected = manual_reservations(
+                code=code, available_cash=account[0], frozen_cash=account[1],
+                positions=positions, orders=orders, stops=stops,
+                commission_rate=BOND_COST.commission, slippage_rate=BOND_COST.slippage,
+            )
+        except ValueError as exc:
+            raise ValueError(f"DATA_UNAVAILABLE，无法核实风险预留，{exc}") from exc
         return assess_manual_buy_risk(
-            equity=equity,
+            equity=equity, pending_risk=pending, protected_risk=protected,
             limit_price=limit_price,
             stop_price=stop_price,
             quantity=quantity,
@@ -210,12 +230,13 @@ class ManualPaperLedgerRepository:
                 if stop is None:
                     raise ValueError("买入委托必须设置止损价，系统才能计算单笔风险")
                 risk = self._buy_risk_assessment(
-                    conn, account_id, price, stop, qty,
+                    conn, account_id, code, price, stop, qty,
                 )
                 if qty > risk["max_quantity"]:
                     raise ValueError(
                         f"单笔风险超出账户权益2%上限：按未舍入金额计算超限，预计风险约{risk['risk_amount']:.2f}元，"
-                        f"预算{risk['risk_budget']:.2f}元；当前止损价下最大建议数量为{risk['max_quantity']}张"
+                        f"预算{risk['risk_budget']:.2f}元，同券在途和持仓占用后剩余"
+                        f"{float(risk['remaining_budget_before_order']):.2f}元，最大建议数量为{risk['max_quantity']}张"
                     )
                 if float(account[0]) + 1e-8 < reserve:
                     raise ValueError("可用资金不足")
@@ -264,7 +285,8 @@ class ManualPaperLedgerRepository:
             self._record_order_event(
                 conn, order_id, "created", signal_ts.tz_convert("UTC").isoformat(), "pending",
                 qty, 0, str(reason or "")[:240],
-                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop},
+                {"limit_price": price, "order_type": "LIMIT", "stop_price": stop,
+                 **({"buy_risk": risk} if risk else {})},
             )
             conn.commit()
         except Exception:
@@ -278,6 +300,7 @@ class ManualPaperLedgerRepository:
             "risk_amount": risk["risk_amount"] if risk else None,
             "risk_pct": risk["risk_pct"] if risk else None,
             "risk_budget": risk["risk_budget"] if risk else None,
+            **({"buy_risk": risk} if risk else {}),
         }
 
     def cancel_order(self, order_id: str) -> dict:
@@ -751,11 +774,17 @@ class ManualPaperLedgerRepository:
                         "SELECT stop_id FROM fusion_manual_stop WHERE parent_order_id=?", (order_id,)
                     ).fetchone()
                     if stop:
-                        conn.execute(
+                        # A manual sale may have consumed all protected units while
+                        # the parent buy was still partial. Protect the new fill only.
+                        updated = conn.execute(
                             """UPDATE fusion_manual_stop SET requested_quantity=requested_quantity+?,
-                               last_checked_at=?,updated_at=? WHERE stop_id=?""",
+                               status='active',last_checked_at=?,updated_at=? WHERE stop_id=?
+                               AND (status='active' OR (status='cancelled' AND requested_quantity=0
+                                 AND filled_quantity=0 AND triggered_at IS NULL))""",
                             (qty,bar_at,now,stop[0]),
                         )
+                        if updated.rowcount != 1:
+                            raise ValueError("保护止损状态异常，拒绝追加成交")
                     else:
                         conn.execute(
                             """INSERT INTO fusion_manual_stop

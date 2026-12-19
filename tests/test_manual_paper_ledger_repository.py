@@ -1148,3 +1148,102 @@ def test_invalid_or_fractionally_over_budget_order_does_not_reserve(monkeypatch,
     valid = repo.create_order(account["account_id"], "123001", "BUY", 100, 100, now.isoformat(),
                               (now + timedelta(minutes=30)).isoformat(), stop_price=80.12)
     assert valid["order_id"]
+
+
+def _reserve_buy(repo, account, now, qty, code="123001"):
+    return repo.create_order(account["account_id"], code, "BUY", 100, qty,
+                             now.isoformat(), (now + timedelta(minutes=30)).isoformat(),
+                             stop_price=80.12)
+
+
+def test_split_orders_serialize_risk_and_recover_after_restart(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    barrier = threading.Barrier(2)
+
+    def buy():
+        barrier.wait(timeout=5)
+        try:
+            return _reserve_buy(repo, account, now, 60)
+        except ValueError as exc:
+            assert "2%上限" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: buy(), range(2)))
+    assert results.count(None) == 1
+    first = next(item for item in results if item)
+    restarted = ManualPaperLedgerRepository(connection_factory=repo._connection_factory)
+    second = _reserve_buy(restarted, account, now, 40)
+    assert float(second["buy_risk"]["pending_risk"]) == 1200
+    assert second["buy_risk"]["max_quantity"] == 40
+    with pytest.raises(ValueError, match="2%上限"):
+        _reserve_buy(restarted, account, now, 10)
+    other = _reserve_buy(restarted, account, now, 100, "123002")
+    assert float(other["buy_risk"]["pending_risk"]) == 0
+    restarted.cancel_order(first["order_id"])
+    restarted.expire_order(second["order_id"])
+    assert _reserve_buy(restarted, account, now, 100)["buy_risk"]["max_quantity"] == 100
+
+
+def test_partial_cancel_keeps_filled_risk_and_reconciles_cash(monkeypatch):
+    import json
+
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    first = _reserve_buy(repo, account, now, 60)
+    repo.apply_manual_order_fill(
+        order_id=first["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda order, position: _buy_fill_plan(order, position, 20),
+    )
+    next_time = now + timedelta(minutes=2)
+    next_order = _reserve_buy(repo, account, next_time, 30)
+    evidence = next_order["buy_risk"]
+    assert float(evidence["protected_risk"]) == 400
+    assert float(evidence["pending_risk"]) == 800
+    payload = conn.execute("SELECT payload_json FROM fusion_manual_order_event WHERE order_id=?",
+                           (next_order["order_id"],)).fetchone()[0]
+    assert json.loads(payload)["buy_risk"] == evidence
+    repo.cancel_order(first["order_id"])
+    repo.cancel_order(next_order["order_id"])
+    with pytest.raises(ValueError, match="2%上限"):
+        _reserve_buy(repo, account, next_time, 80)  # equity reduced by one yuan fee
+    assert _reserve_buy(repo, account, next_time, 70)["buy_risk"]["max_quantity"] == 70
+
+
+@pytest.mark.parametrize("corrupt", ["reserved_cash=0", "stop_price=NULL", "status='unknown'"])
+def test_unreconciled_pending_buy_blocks_new_risk_but_not_cancel(monkeypatch, corrupt):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    first = _reserve_buy(repo, account, now, 10)
+    conn.execute(f"UPDATE fusion_manual_order SET {corrupt}")
+    conn.commit()
+    with pytest.raises(ValueError, match="DATA_UNAVAILABLE"):
+        _reserve_buy(repo, account, now, 10)
+    assert conn.execute("SELECT count(*) FROM fusion_manual_order").fetchone()[0] == 1
+    if corrupt == "stop_price=NULL":
+        assert repo.cancel_order(first["order_id"])["status"] == "cancelled"
+
+
+def test_new_partial_fill_restores_protection_after_manual_sale(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    buy = _reserve_buy(repo, account, now, 40)
+
+    def fill(order, minute, plan):
+        result = repo.apply_manual_order_fill(
+            order_id=order["order_id"], bar_at=(now + timedelta(minutes=minute)).isoformat(),
+            fill_calculator=lambda order, position: plan(order, position, 20))
+        assert result["filled"]
+
+    fill(buy, 1, _buy_fill_plan)
+    sell = repo.create_order(account["account_id"], "123001", "SELL", 105, 20,
+                             (now + timedelta(minutes=2)).isoformat(),
+                             (now + timedelta(minutes=30)).isoformat())
+    fill(sell, 3, _sell_fill_plan)
+    query = "SELECT status,requested_quantity FROM fusion_manual_stop"
+    assert tuple(conn.execute(query).fetchone()) == ("cancelled", 0)
+    fill(buy, 4, _buy_fill_plan)
+    assert tuple(conn.execute(query).fetchone()) == ("active", 20)
+    later = _reserve_buy(repo, account, now + timedelta(minutes=5), 10)
+    assert float(later["buy_risk"]["protected_risk"]) == 400

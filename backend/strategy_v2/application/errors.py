@@ -41,6 +41,12 @@ class AccountError(RuntimeError):
     pass
 
 
+class BuyReservationError(AccountError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class IdempotencyConflict(AccountError):
     pass
 

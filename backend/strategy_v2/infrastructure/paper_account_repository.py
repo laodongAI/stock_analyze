@@ -1,7 +1,7 @@
 """Append-only paper account ledger with idempotent orders and fills."""
 from __future__ import annotations
 
-from backend.strategy_v2.application.errors import AccountError, IdempotencyConflict
+from backend.strategy_v2.application.errors import AccountError, BuyReservationError, IdempotencyConflict
 
 from backend.infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
@@ -300,6 +300,33 @@ class SQLitePaperAccountRepository:
             db.execute("COMMIT")
         return self.get_account(account_id)
 
+    @staticmethod
+    def _check_buy_reservations(db, account, symbol):
+        """Called after idempotency lookup under the account write transaction."""
+        amounts = []
+        pending = False
+        for order in db.execute("""
+            SELECT symbol,status,quantity,remaining_quantity,limit_price,fee_rate,reserved_cash
+            FROM paper_orders WHERE account_id=? AND side='BUY'
+            AND (status NOT IN ('cancelled','expired','filled') OR reserved_cash<>0)
+        """, (account["account_id"],)):
+            qty = order["remaining_quantity"]
+            status = order["status"]
+            expected = qty * order["limit_price"] * (1 + order["fee_rate"])
+            if (status not in {"open", "partial"} or type(qty) is not int
+                    or not 0 < qty <= order["quantity"]
+                    or (status == "partial") != (qty < order["quantity"])
+                    or order["limit_price"] <= 0 or order["fee_rate"] < 0
+                    or not math.isfinite(expected)
+                    or not math.isclose(order["reserved_cash"], expected, rel_tol=0, abs_tol=1e-6)):
+                raise BuyReservationError("DATA_UNAVAILABLE", "在途买单状态、数量或预留资金异常")
+            amounts.append(order["reserved_cash"])
+            pending |= order["symbol"] == symbol
+        if not math.isclose(math.fsum(amounts), account["frozen_cash"], rel_tol=0, abs_tol=1e-6):
+            raise BuyReservationError("DATA_UNAVAILABLE", "冻结资金与在途买单不符")
+        if pending:
+            raise BuyReservationError("BUY_ALREADY_PENDING", "同一账户同券已有未结买单")
+
     def submit_order(self, *, account_id: str, run_id: str, snapshot_id: str,
                      symbol: str, side: str, quantity: int, limit_price: float,
                      fee_rate: float, idempotency_key: str, signal_timestamp: datetime,
@@ -340,6 +367,7 @@ class SQLitePaperAccountRepository:
                 raise AccountError("模拟账户不存在")
             reserve = 0.0
             if side == "BUY":
+                self._check_buy_reservations(db, account, symbol)
                 reserve = quantity * limit_price * (1.0 + fee_rate)
                 if account["cash"] - account["frozen_cash"] < reserve:
                     raise AccountError("可用资金不足，拒绝冻结订单资金")

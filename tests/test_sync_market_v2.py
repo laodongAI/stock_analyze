@@ -166,3 +166,37 @@ def test_execution_diagnostic_does_not_treat_sync_health_as_trading_evidence(rep
     assert code == 5 and not report["data_alerts"]
     assert report["execution_evidence"]["blockers"] == ["TICK_SCHEMA_INCOMPLETE"]
     assert worker.cycle(*replica, check=True)[1] == 0
+
+
+@pytest.mark.parametrize("failure", ["", "recent", "other_period", "changed_backup", "other_table", "reuse"])
+def test_review_only_retired_minutes(replica, failure):
+    source, target = replica
+    backup = source.with_name("history.db")
+    with closing(sqlite3.connect(source)) as db:
+        db.executemany("INSERT INTO minute_bar(asset,period,dt) VALUES('bond','1',?)",
+                       [(f"2026-12-{day:02d} 09:31:00",) for day in (9, 10, 11, 14, 15, 16, 17)])
+        db.commit()
+        worker.cycle(*replica)
+        with closing(sqlite3.connect(backup)) as history:
+            db.backup(history)
+            if failure == "changed_backup":
+                history.executescript("UPDATE minute_bar SET code='changed' WHERE period='1';")
+        db.execute("DELETE FROM minute_bar WHERE period='1' AND dt LIKE '2026-12-09%'")
+        if failure == "recent":
+            db.execute("DELETE FROM minute_bar WHERE dt LIKE '2026-12-16%'")
+        if failure == "other_period":
+            db.execute("DELETE FROM minute_bar WHERE period='5'")
+        if failure == "other_table":
+            db.execute("DELETE FROM market_tick")
+        if failure == "reuse":
+            db.execute("UPDATE minute_bar SET code='moved' WHERE dt LIKE '2026-12-16%'")
+        db.commit()
+    assert worker.cycle(*replica)[1] == 2
+    result, code = worker.cycle(*replica, minute_backup=backup)
+    if failure:
+        assert code == 2 and "deletion" in result["error"]
+    else:
+        assert code in (0, 4) and result["changes"]["minute_bar"]["deleted"] == 1
+        assert worker.cycle(*replica)[0]["changes"] == {}
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT count(*) FROM minute_bar").fetchone()[0] == (9 if failure else 8)

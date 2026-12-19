@@ -1,6 +1,7 @@
 """Build a new, independently verifiable V2 market snapshot. No ledger writes."""
 import argparse
 from contextlib import closing
+from datetime import date
 import json
 from pathlib import Path
 import sqlite3
@@ -131,7 +132,29 @@ def refresh_quotes(source: Path, target: Path):
     return result
 
 
-def refresh(source: Path, target: Path, *, allow_delete=False):
+def _review_pruned_minutes(db, match, changed):
+    """Permit only archived 1m rows preceding the collector's five retained dates."""
+    dates = [row[0] for row in db.execute("""
+        SELECT DISTINCT substr(dt,1,10) FROM src.minute_bar WHERE period='1'
+        ORDER BY 1 DESC LIMIT 5""")]
+    if len(dates) != 5:
+        raise ValueError("insufficient retained minute dates")
+    for day in dates:
+        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+            raise ValueError("invalid minute date")
+    # Compare each missing business key with the independent backup, including
+    # SQLite storage classes. A reused rowid must not hide a newer deletion.
+    for period, stamp, archived in db.execute(f"""
+        SELECT b.period,b.dt,EXISTS(
+            SELECT 1 FROM reviewed.minute_bar a WHERE {match} AND NOT ({changed}))
+        FROM delta d JOIN main.minute_bar b ON b.rowid=d.id
+        WHERE NOT EXISTS (SELECT 1 FROM src.minute_bar a WHERE {match})"""):
+        if (period != "1" or not archived or not isinstance(stamp, str)
+                or date.fromisoformat(stamp[:10]) >= date.fromisoformat(dates[-1])):
+            raise ValueError("source deletion outside backed-up 1m retention window")
+
+
+def refresh(source: Path, target: Path, *, allow_delete=False, minute_backup=None):
     """Reconcile an existing replica against one pinned read snapshot.
 
     Scan all rows so late corrections are visible. Only write changed rows.
@@ -143,6 +166,11 @@ def refresh(source: Path, target: Path, *, allow_delete=False):
     changes = {}
     with closing(sqlite3.connect(target.as_uri() + "?mode=rw", uri=True, timeout=15)) as db:
         db.execute("ATTACH DATABASE ? AS src", (source.as_uri() + "?mode=ro",))
+        if minute_backup is not None:
+            backup = minute_backup.resolve(strict=True)
+            if allow_delete or backup.samefile(source) or backup.samefile(target):
+                raise ValueError("separate minute backup required with deletion protection")
+            db.execute("ATTACH DATABASE ? AS reviewed", (backup.as_uri() + "?mode=ro",))
         db.execute("BEGIN IMMEDIATE")
         inventory = dict(db.execute("SELECT source_table,row_count FROM market_snapshot_v2"))
         if set(inventory) != set(TABLES):
@@ -181,7 +209,9 @@ def refresh(source: Path, target: Path, *, allow_delete=False):
                         f"SELECT 1 FROM delta d JOIN main.{table} b ON b.rowid=d.id "
                         f"WHERE NOT EXISTS (SELECT 1 FROM src.{table} a WHERE {match}) LIMIT 1"
                     ).fetchone()
-                if missing:
+                if missing and minute_backup is not None and name == "minute_bar" and keys:
+                    _review_pruned_minutes(db, match, changed)
+                elif missing:
                     raise ValueError(f"source deletion requires review: {name}")
             count = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
             if count != inventory[name]:

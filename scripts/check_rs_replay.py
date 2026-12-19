@@ -115,6 +115,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--minute-label", choices=("open", "close"), default="open")
+    parser.add_argument("--archive-only", action="store_true",
+                        help="Use history_v2 without opening the rolling collector or claiming source parity")
+    parser.add_argument("--market-snapshot", type=Path,
+                        help="Pin replay to a separate V2 pre-retention snapshot")
     args = parser.parse_args()
     folder = args.folder.resolve(strict=True)
     with ExitStack() as stack:
@@ -122,11 +126,27 @@ def main():
             db = stack.enter_context(closing(sqlite3.connect((folder / name).as_uri()+"?mode=ro", uri=True)))
             db.execute("BEGIN")
             return db
-        source, archive = connect("store.db"), connect("history_v2.db")
+        archive = connect("history_v2.db")
+        source = archive if args.archive_only else connect("store.db")
         history = compare_history(source, archive, connect("strategy_v2.db"))
-        adapter = V1SQLiteMarketDataAdapter(str(folder / "market_v2.db"), minute_label=args.minute_label)
-        report = replay(source, connect("market_v2.db"), adapter)
-        print(json.dumps({"history": history, "minute_label": args.minute_label, **report}, indent=2))
+        if args.archive_only:
+            for result in history.values():
+                result["archive_equal"] = None
+            if not all(result["payload_equal"] for result in history.values()):
+                raise ValueError("archive does not match migrated records")
+        path = (args.market_snapshot or folder / "market_v2.db").resolve(strict=True)
+        market = connect(path)
+        version = market.execute("PRAGMA data_version").fetchone()
+        if args.market_snapshot and not market.execute(
+                "SELECT 1 FROM market_snapshot_v2 WHERE source_table='minute_bar'").fetchone():
+            raise ValueError("missing V2 minute inventory")
+        adapter = V1SQLiteMarketDataAdapter(str(path), minute_label=args.minute_label)
+        report = replay(source, market, adapter)
+        market.rollback()
+        if market.execute("PRAGMA data_version").fetchone() != version:
+            raise ValueError("market changed during replay")
+        print(json.dumps({"history": history, "minute_label": args.minute_label,
+                          "archive_only": args.archive_only, "market_file": path.name, **report}, indent=2))
 
 
 if __name__ == "__main__":

@@ -959,11 +959,12 @@ def test_persisted_account_fills_keep_order_run_snapshot_lineage_through_fifo_re
         )
 
     first_buy = submit("BUY", 10, 100, "fifo-buy-1", 0, "buy-asset@v3")
-    second_buy = submit("BUY", 10, 102, "fifo-buy-2", 2, "buy-asset@v4")
     first_fill = repo.record_fill(
         order_id=first_buy["order_id"], timestamp=_time(1), quantity=10,
         price=100, fee=1, idempotency_key="fifo-fill-buy-1",
     )
+    # Follow the event timestamps so the first buy is settled before adding another lot.
+    second_buy = submit("BUY", 10, 102, "fifo-buy-2", 2, "buy-asset@v4")
     second_fill = repo.record_fill(
         order_id=second_buy["order_id"], timestamp=_time(3), quantity=10,
         price=102, fee=1.02, idempotency_key="fifo-fill-buy-2",
@@ -1104,3 +1105,66 @@ def test_invalid_order_limit_is_rejected(limit):
     with pytest.raises(ValueError, match="limit_price"):
         NextBarExecutionModel().execute(ExecutionRequest(_time(0), OrderSide.BUY, 10,
                                                         limit_price=limit), [_bar(1)])
+
+
+def test_same_bond_buy_reservation_serialized_across_runs_and_restart(tmp_path):
+    from backend.strategy_v2.application.errors import BuyReservationError
+
+    path = str(tmp_path / "pending.db")
+    repo = SQLitePaperAccountRepository(path)
+    account = repo.create_account("split", 100000)["account_id"]
+    barrier = Barrier(2)
+
+    def submit(key, symbol="123001"):
+        return repo.submit_order(account_id=account, run_id=key, snapshot_id="s", symbol=symbol,
+                                 side="BUY", quantity=20, limit_price=100, fee_rate=0,
+                                 idempotency_key=key, signal_timestamp=_time(0), strategy_version="buy@v1")
+
+    def concurrent(key):
+        barrier.wait(timeout=5)
+        try:
+            return submit(key)
+        except BuyReservationError as exc:
+            assert exc.code == "BUY_ALREADY_PENDING"
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(concurrent, ("one", "two")))
+    assert results.count(None) == 1
+    order = next(x for x in results if x)
+    assert submit(order["run_id"])["order_id"] == order["order_id"]
+    repo.record_fill(order_id=order["order_id"], timestamp=_time(1), quantity=10,
+                     price=100, fee=0, idempotency_key="first")
+    repo = SQLitePaperAccountRepository(path)
+    with pytest.raises(BuyReservationError, match="未结买单"):
+        submit("another")
+    assert submit("different", "123002")["status"] == "open"
+    assert repo.get_account(account)["frozen_cash"] == 3000
+    repo.cancel_order(order["order_id"], idempotency_key="release")
+    assert submit("another")["status"] == "open"
+    assert repo.get_account(account)["frozen_cash"] == 4000
+    assert repo.reconcile_account(account)["balanced"]
+
+
+@pytest.mark.parametrize("corrupt", [
+    "UPDATE paper_accounts SET frozen_cash=0",
+    "UPDATE paper_orders SET status='unknown'",
+    "UPDATE paper_orders SET remaining_quantity=5",
+    "UPDATE paper_orders SET reserved_cash=999",
+])
+def test_corrupt_buy_reservation_rejects_new_risk(tmp_path, corrupt):
+    from backend.strategy_v2.application.errors import BuyReservationError
+
+    path = str(tmp_path / "corrupt.db")
+    repo = SQLitePaperAccountRepository(path)
+    account = repo.create_account("corrupt", 10000)["account_id"]
+    params = dict(account_id=account, run_id="r", snapshot_id="s", side="BUY", quantity=10,
+                  limit_price=100, fee_rate=0, signal_timestamp=_time(0), strategy_version="buy@v1")
+    repo.submit_order(**params, symbol="123001", idempotency_key="first")
+    with sqlite3.connect(path) as db:
+        db.execute(corrupt)
+    with pytest.raises(BuyReservationError) as error:
+        repo.submit_order(**params, symbol="123002", idempotency_key="second")
+    assert error.value.code == "DATA_UNAVAILABLE"
+    assert db.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 1
+    db.close()

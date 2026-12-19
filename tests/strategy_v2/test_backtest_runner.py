@@ -408,3 +408,14 @@ def test_sizing_includes_costs_and_unavailable_inputs(change, expected):
     else:
         assert result["quantity_caps"]["stop_risk"] == 900
         assert float(result["risk_per_bond"]) == pytest.approx(2.2)
+
+
+def test_portfolio_capacity_deducts_pending_buys_without_discounting_equity():
+    sized = BacktestRunner._buy_sizing(
+        account_state={"cash": 80000, "frozen_cash": 29000}, current_position=None,
+        equity=100000, market_value=20000, current_mark=100, fee_rate=0, slippage_bps=0,
+        risk_policy={"max_trade_loss_pct": 2, "stop_loss_pct": 2,
+                     "max_single_bond_position_pct": 40, "max_total_position_pct": 50})
+    assert sized["quantity_caps"] == {"stop_risk": 1000, "single_bond": 400, "portfolio": 10, "cash": 510}
+    assert sized["max_quantity"] == 10
+    assert sized["pending_cash"] == "29000"

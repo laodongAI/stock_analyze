@@ -715,7 +715,7 @@ class BacktestRunner:
         ceilings = {
             "stop_risk": budget.max_quantity,
             "single_bond": int((equity * single_cap / 100) // (reserve * 10)) * 10,
-            "portfolio": int(max(0, equity * total_cap / 100 - market_value) // (reserve * 10)) * 10,
+            "portfolio": int(max(0, equity * total_cap / 100 - market_value - frozen) // (reserve * 10)) * 10,
             "cash": int(max(0, cash - frozen) // (reserve * (1 + fee) * 10)) * 10,
         }
         quantity = min(ceilings.values())
@@ -723,6 +723,7 @@ class BacktestRunner:
             "status": "SIZED" if quantity else "BELOW_LOT_SIZE",
             "max_quantity": quantity, "quantity_caps": ceilings,
             "risk_budget": str(budget.budget), "risk_per_bond": str(budget.risk_per_bond),
+            "pending_cash": str(frozen),
             "signal_price": str(price), "stop_price": str(stop), "reserve_price": str(reserve),
         }
 

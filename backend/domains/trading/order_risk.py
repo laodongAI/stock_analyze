@@ -21,10 +21,11 @@ class BuyBudget:
     budget: Decimal
     risk_per_bond: Decimal
     max_quantity: int
+    remaining_budget: Decimal
 
 
 def buy_budget(*, equity, price, stop, commission_rate, slippage_rate,
-               risk_fraction=Decimal("0.02"), buffer_rate=0, lot_size: int = 10) -> BuyBudget:
+               risk_fraction=Decimal("0.02"), buffer_rate=0, lot_size: int = 10, reserved_risk=0) -> BuyBudget:
     """Rates are fractions. Charge both legs at entry notional before flooring lots."""
     equity = max(Decimal(0), as_decimal(equity, "账户权益"))
     price = as_decimal(price, "委托价格")
@@ -45,5 +46,9 @@ def buy_budget(*, equity, price, stop, commission_rate, slippage_rate,
         raise ValueError("每手数量必须是正整数")
     budget = equity * fraction
     unit_risk = price - stop + price * (2 * (commission + slippage) + buffer)
-    capacity = int(budget // (unit_risk * lot_size)) * lot_size
-    return BuyBudget(equity, budget, unit_risk, capacity)
+    reserved = as_decimal(reserved_risk, "已占风险额度")
+    if reserved < 0:
+        raise ValueError("已占风险额度不能为负数")
+    remaining = max(Decimal(0), budget - reserved)
+    capacity = int(remaining // (unit_risk * lot_size)) * lot_size
+    return BuyBudget(equity, budget, unit_risk, capacity, remaining)

@@ -459,13 +459,13 @@ extraction. Direct repository tests cover static pool snapshots, invalid
 codes, active/delisted/all code lists, deletion and real stored trading dates.
 
 
-Minute-bar retention pruning is now owned by
-`SQLiteV1MarketBarRepository`; the configured windows are exported back
-through the legacy `store.MINUTE_RETAIN_DAYS` name. The old
-`prune_minute_bars()` entry point delegates to the repository. The SQL
-retention rule remains based on the Nth most recent distinct stored date per
-period, so weekends/holidays without bars do not consume the retention window;
-unknown periods remain untouched. A direct repository regression test covers
+`SQLiteV1MarketBarRepository` owns minute-bar pruning. Its module defines
+`MINUTE_RETAIN_DAYS` once. The collector retains five stored dates of 1m bars,
+30 of 5m, 15m and 30m bars, and 120 of 60m bars. The
+`store.prune_minute_bars()` entry point delegates to the repository. The SQL
+rule uses the Nth most recent distinct stored date per period. Weekends and
+holidays without bars do not consume the retention window. Unknown periods
+remain untouched. A direct repository regression test covers
 the configured window and conservative handling of unknown periods.
 
 

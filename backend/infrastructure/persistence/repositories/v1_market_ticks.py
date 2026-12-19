@@ -72,12 +72,6 @@ class SQLiteV1MarketTickRepository:
         sql += " ORDER BY ts LIMIT ?"
         args.append(max(1, int(limit)))
         return pd.read_sql_query(sql, self._conn(), params=args)
-    
-    
-    # 分钟 K 分周期保留窗口（交易日，用户 2026-11-20 定）：
-    # 1 分钟找炒作风格 5 天足够；5/15/30 分钟操作与回测 30 天；60 分钟看趋势 120 天；
-    # 日线全量（daily_bar 不参与清理）。
-    MINUTE_RETAIN_DAYS = {"1": 5, "5": 30, "15": 30, "30": 30, "60": 120}
 
     def prune_market_tick(self, keep_days: int = 100) -> int:
         """清理保留期之外的 tick（默认仅删 100 天前的数据——「最少保留 100 天」的上界动作）。

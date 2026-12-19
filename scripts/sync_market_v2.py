@@ -89,7 +89,8 @@ def read_state(db):
     return json.loads(row[0]) if row else {}
 
 
-def cycle(source, target, *, check=False, max_age=900, data_age=172800, incremental=False):
+def cycle(source, target, *, check=False, max_age=900, data_age=172800, incremental=False,
+          minute_backup=None):
     source, target = source.resolve(), target.resolve()
     sidecar = target.with_name(target.name + ".sync.sqlite")
     if sidecar.exists() and target.exists() and target.samefile(sidecar):
@@ -126,7 +127,7 @@ def cycle(source, target, *, check=False, max_age=900, data_age=172800, incremen
                     and 0 <= (at - datetime.fromisoformat(anchor)).total_seconds() < max_age):
                 result = {"quotes": refresh_quotes(source, target)}
             elif target.exists():
-                result = {"changes": refresh(source, target)}
+                result = {"changes": refresh(source, target, minute_backup=minute_backup)}
             else:
                 result = {"created": build(source, target)}
             marks, buckets = watermarks(target)
@@ -150,18 +151,23 @@ def main():
     mode.add_argument("--check", action="store_true")
     parser.add_argument("--incremental", action="store_true",
                         help="Follow quote inserts between full scans spaced by --max-age seconds")
+    parser.add_argument("--minute-backup", type=Path,
+                        help="Allow only expired 1m rows matching a separate pre-prune backup")
     parser.add_argument("--interval", type=int, default=300)
     parser.add_argument("--max-age", type=int, default=900)
     parser.add_argument("--data-age", type=int, default=172800,
                         help="Wall-clock seconds, no trading calendar adjustment")
     args = parser.parse_args()
+    if args.minute_backup and (args.watch or args.check or args.incremental):
+        parser.error("minute backup is for a single full reconciliation")
     if min(args.interval, args.max_age, args.data_age) <= 0:
         parser.error("all durations must be positive seconds")
     failures = 0
     while True:
         try:
             report, code = cycle(args.source, args.target, check=args.check,
-                                 max_age=args.max_age, data_age=args.data_age, incremental=args.incremental)
+                                 max_age=args.max_age, data_age=args.data_age, incremental=args.incremental,
+                                 minute_backup=args.minute_backup)
         except (OSError, sqlite3.Error, ValueError) as exc:
             report, code = {"error": str(exc)}, 2
         print(json.dumps(report, sort_keys=True), flush=True)

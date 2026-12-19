@@ -9,6 +9,7 @@ from typing import Sequence
 from backend.strategy_v2.application.decision_runtime import (
     DecisionContext, DecisionResult, SignalType, StrategyRuntime,
 )
+from backend.strategy_v2.application.errors import BuyReservationError
 from backend.strategy_v2.application.execution_model import (
     ExecutionBar, ExecutionRequest, ExecutionResult, FillStatus, NextBarExecutionModel, OrderSide,
 )
@@ -270,14 +271,19 @@ class UnifiedExecutionEngine:
             context.run_id, context.symbol, context.timeframe,
             context.bar_timestamp.isoformat(), strategy_version, decision.signal.value,
         ))
-        order = self.accounts.submit_order(
-            account_id=account_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
-            symbol=context.symbol, side=side.value, quantity=quantity,
-            limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
-            signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
-            participation_rate=participation_rate, slippage_bps=slippage_bps,
-            max_wait_bars=max_wait_bars,
-        )
+        try:
+            order = self.accounts.submit_order(
+                account_id=account_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
+                symbol=context.symbol, side=side.value, quantity=quantity,
+                limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
+                signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
+                participation_rate=participation_rate, slippage_bps=slippage_bps,
+                max_wait_bars=max_wait_bars,
+            )
+        except BuyReservationError as exc:
+            blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
+                                      exc.code, str(exc), (exc.code,))
+            return EngineResult(decision, blocked, None, ())
         fills = []
         execution = None
         # Process only the first subsequent completed Bar. Partial/unfilled
