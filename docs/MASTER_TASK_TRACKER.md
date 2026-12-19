@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `6183ff19b4d238a7446aa2df0760d1a696b58019`  
+> **最近核对基线：** `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`  
 > **最近更新：** 2026-12-19  
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -37,7 +37,7 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮源码审计基线为 `364139ea05e1b7316181576bbae797440072347c`（之后仅有审计文档提交）；已核对执行服务、Worker 和账本仓储源码；目录/模块依赖图仍未完成 | 刷新基线并补模块依赖图 |
+| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮核对基线为 `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`；已核对执行服务、Worker、账本仓储与 V2 Paper Router；目录/模块依赖图仍未完成 | 刷新基线并补模块依赖图 |
 | P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 已确认存在 manifest exporter、审计器和部分迁移实现；不代表全量迁移完成 | 补全来源清单及历史引用映射 |
 | P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 已列出核心路由：`trade.py`（实盘下单/人工核实/止损提醒）、`manual_paper.py`（手动模拟下单/撤单/撮合/止损事件确认）、`strategy_sets.py`（V1 Run 信号/排队/撮合/撤单、Strategy Set 引擎启停）、`strategy_v2.py`（V2 Paper 账户/外部委托映射/成交同步/对账）。进一步发现 V2 `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`，但当前 router 只暴露账户和外部成交证据接口；`ExternalBrokerEvidenceIngestionService` 仅存候选成交证据，未写 V2 内部 Fill；其仓储写操作的实际调用方仍待确认。实盘 TradeManager 未见统一 2% 单笔风险预算；各引擎风险门禁不等价。下一步核对所有路由依赖注入、仓储写入和可绕过路径 |
 | P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、scope、heartbeat/lease、checkpoint、幂等键、异常分级、退避、停止超时、启动回滚、持久化副作用、恢复对账；形成完整故障矩阵 | 已核对 Market Sync 固定周期失败重试；Data Scope 指数退避并维护内存状态；EM 持仓同步失败后锚定页签重试一次；公告/CB Events 固定间隔重试；Terms/Selfopt/T+0/Alert/Trade monitor 各自循环；Fusion Paper 与 Strategy Set Live 捕获异常后继续循环；Strategy Set Evolution 每日自动复盘/候选/版本/晋升。`worker_supervisor.py` 管理线程启停，但无持久化执行安全状态机。启动回滚 tuple 和停止流程未对每个 stop hook 做异常隔离，单个 stop hook 抛异常可能中断后续清理。`tests/test_background_lifecycle.py` 仅覆盖部分线程幂等启停/重启，未见全量启动失败/线程异常/账本恢复故障矩阵 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
@@ -103,7 +103,7 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P6-01 | 后端定向与全量测试 | 阻塞 | 新增测试、全量 pytest、并发/恢复测试通过；记录完整日志 | 本轮 GitHub Actions CI backend job 失败，但 job `runner_id=0`、`runner_name` 为空、`steps=[]`，属于 Runner 未分配，不能视为 pytest 失败或通过；本地测试未执行 | 先恢复可用 Runner，再执行定向与全量测试 |
+| P6-01 | 后端定向与全量测试 | 阻塞 | 新增测试、全量 pytest、并发/恢复测试通过；记录完整日志 | 最新 main `08dd9047...` 对应 CI run `50443412618` 的 backend/frontend jobs、Windows run `50443412612` 的 backend job、runner probe `50443412601` 的 Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`，属于 Runner 未分配，不能视为 pytest/build 失败或通过；本地测试未执行 | 先恢复可用 Runner，再执行定向与全量测试 |
 | P6-02 | 前端类型检查与构建 | 阻塞 | TypeScript 检查、构建、关键页面冒烟通过 | 本轮 GitHub Actions frontend job 同样 `runner_id=0`、无 steps，Runner 未分配；本地构建未执行 | 先恢复可用 Runner，再执行 typecheck/build |
 | P6-03 | 两套数据库本地验收 | 待本地验收 | 备份、schema、迁移、行数、账本平衡、引用完整性和恢复验证通过 | 需要用户本机数据库环境 | 获取本地验收证据 |
 | P6-04 | Windows 运行回归 | 待本地验收 | FastAPI/Worker/Redis/前端在 Windows 环境启动；核心流程无异常 | 远端源码检查不能替代 | 按最终验收清单执行 |
@@ -247,6 +247,9 @@ RQ-06 必须实现独立 `_safe_stop(name, hook, timeout)` 包装：捕获每个
 - RQ-01、RQ-06：需求更具体，但仍未实现。
 - RQ-09：进一步确认 V2 Router 当前没有原生 submit/fill/cancel 路由，外部成交 ingestion 仅保存证据候选。
 - P0-05：仍为“待本地验收”；本轮未读取本机 SQLite 文件。
-- P6-01/P6-02：仍为“阻塞”；本轮未取得真实 Runner steps/pytest/build 证据。
+- P6-01/P6-02：仍为“阻塞”；最新 main 的 CI run `50443412618`、Windows run `50443412612`、Runner probe `50443412601` 均未分配 Runner（`runner_id=0`、`steps=[]`），没有执行 pytest/typecheck/build。
 
 **禁止误读：** 本节是远端源码静态审计，不是测试执行报告；不代表任何本地数据库、Windows、真实券商或 CI 验收通过。
+
+
+**最新 CI 核验（main `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`）：** GitHub Actions run `50443412618`（CI）、`50443412612`（Windows compatibility）、`50443412601`（Runner allocation probe）均为 failure；逐 job 读取后确认所有 job 的 `runner_id=0`、`runner_name` 为空、`steps=[]`。这是 Runner allocation failure，不是代码测试结果。
