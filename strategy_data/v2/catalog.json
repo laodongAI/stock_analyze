@@ -1,0 +1,45 @@
+{
+  "catalog_schema_version": 1,
+  "namespace": "stock_analyze.native",
+  "description": "正式策略资产目录；策略实例和版本内容必须存放在 strategies.json 并经专用导入器写入 V2。",
+  "strategy_types": [
+    {
+      "strategy_type": "selection",
+      "display_name": "选债策略",
+      "asset_role": "从可交易可转债池中评分、排序并输出目标债券集合",
+      "required_semantics": ["universe", "eligibility", "scoring", "ranking", "selection_limit", "inclusion_reasons", "exclusion_reasons", "as_of_snapshot"],
+      "version_binding": "组合必须固定引用 selection asset_id + version"
+    },
+    {
+      "strategy_type": "buy",
+      "display_name": "买入策略",
+      "asset_role": "在已选债券集合内生成买入信号和执行意图",
+      "required_semantics": ["entry_conditions", "signal_timeframe", "completed_bar_policy", "next_bar_execution_policy", "signal_reason"],
+      "version_binding": "组合必须固定引用 buy asset_id + version"
+    },
+    {
+      "strategy_type": "sell",
+      "display_name": "卖出策略",
+      "asset_role": "管理卖出信号、退出状态和部分卖出意图",
+      "required_semantics": ["exit_conditions", "position_state", "partial_exit_policy", "signal_reason"],
+      "version_binding": "组合必须固定引用 sell asset_id + version"
+    },
+    {
+      "strategy_type": "risk",
+      "display_name": "风控策略",
+      "asset_role": "执行前风险预审、仓位资金约束和交易阻断",
+      "required_semantics": ["per_trade_risk_limit", "position_limits", "liquidity_and_freshness", "suspension_and_lifecycle", "preflight_evidence", "block_reasons"],
+      "version_binding": "组合必须固定引用 risk asset_id + version"
+    }
+  ],
+  "data_governance": {
+    "strategy_definitions_file": "strategies.json",
+    "json_schema_file": "strategy-data.schema.json",
+    "importer": "scripts/import_strategy_data.py",
+    "database": "data_cache/strategy_v2.db",
+    "v1_database_must_remain_separate": true,
+    "published_versions_are_immutable": true,
+    "changed_definitions_append_new_versions": true,
+    "execution_remains_blocked_until_v1_v2_parity_acceptance": true
+  }
+}
