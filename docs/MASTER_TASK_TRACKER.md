@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `493f55be716ab8602a43a02102d74e1cc0d01843`<br>
+> **最近核对基线：** `fc9d711e52c993a1857930b398aedf67731bb816`<br>
 > **最近更新：** 2026-12-19  
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -39,9 +39,9 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮核对基线为 `493f55be716ab8602a43a02102d74e1cc0d01843`；已核对执行服务、Worker、账本仓储与 V2 Paper Router；目录/模块依赖图仍未完成 | 补模块依赖图 |
+| P0-01 | 固定 main 基线、目录和模块依赖 | 部分完成 | 核对最新 main SHA；形成目录、模块依赖和迁移边界清单 | 本轮核对基线为 `fc9d711e52c993a1857930b398aedf67731bb816`；已核对执行服务、Worker、账本仓储与 V2 Paper Router；目录/模块依赖图仍未完成 | 补模块依赖图 |
 | P0-02 | 策略来源与历史版本盘点 | 部分完成 | 覆盖 Fusion、Strategy Lab、Paper Presets、typed definitions/versions、组合、快照、回测和 Paper run 引用；逐条对账 | 61 条来源全部对账，详见第 15 节 | 增量清单并入 P2-01，执行资格见 P2-05 |
-| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 见[调用矩阵](p0-evidence/README.md)，已确认 V2 回测写入与 Fusion 信号缺失。继续核对动态调用、SELL 故障及重启恢复 |
+| P0-03 | 全部交易执行入口审计 | 进行中 | 形成入口→风险检查→订单→撮合→Fill→账本的完整调用图，覆盖 Manual/Fusion/V1/V2/Strategy Set/实盘；每个入口列明调用方、账户/账本、事务边界、幂等键、风险检查、Guard 检查、错误处理、恢复和可绕过路径 | 已进一步核对：Manual Paper 由 `manual_paper.py` → `ManualPaperMatchingService` → `ManualPaperLedgerRepository`，下单/撮合/成交事务独立；Fusion Paper 由 `FusionPaperWorkers` 扫描→EntryDecision 风控→enqueue→next-completed-Bar 撮合→gateway fill；V1 Run 的 `queue_confirmed_signals`/`process_pending_orders` 只连接独立模拟账本，模块明确无 broker integration；Strategy Set Live 由 `legacy_strategy_set_engine.Session` 回调 `_sink` 写 `rs_*`；实盘由 `TradeManager.place_order` → GUI broker → `verify_order` 读回，异常状态锁定标的并要求人工核实 | 见[调用矩阵](p0-evidence/README.md)，已确认 V2 回测写入与 Fusion 信号缺失。第 23 节核对手动预算与 V2 限价。继续核对动态调用、SELL 故障及重启恢复 |
 | P0-04 | Worker、自动执行、断线和恢复审计 | 进行中 | 每个 Worker 记录触发源、scope、heartbeat/lease、checkpoint、幂等键、异常分级、退避、停止超时、启动回滚、持久化副作用、恢复对账；形成完整故障矩阵 | 已核对 Market Sync 固定周期失败重试；Data Scope 指数退避并维护内存状态；EM 持仓同步失败后锚定页签重试一次；公告/CB Events 固定间隔重试；Terms/Selfopt/T+0/Alert/Trade monitor 各自循环；Fusion Paper 与 Strategy Set Live 捕获异常后继续循环；Strategy Set Evolution 每日自动复盘/候选/版本/晋升。`worker_supervisor.py` 管理线程启停，但无持久化执行安全状态机。启动回滚 tuple 和停止流程未对每个 stop hook 做异常隔离，单个 stop hook 抛异常可能中断后续清理。`tests/test_background_lifecycle.py` 仅覆盖部分线程幂等启停/重启，未见全量启动失败/线程异常/账本恢复故障矩阵 | 核对线程启动失败回滚、异常继续/重试、停止超时及恢复后账本对账；补真实 Runner 故障测试 |
 | P0-05 | 两套数据库与账本审计 | 部分完成 | 两库分别形成 schema、表/索引、写入方、事务、锁、备份和历史数据报告；账本语义逐项明确 | 第 14 至 16 节。双库备份、行情增量、RS 已平仓账实核验通过 | 继续核对其他账本、写入方、锁及重启恢复 |
 | P0-06 | 冻结领域/接口契约 | 未开始 | 冻结 Provider/DataQuality/FeatureSpec/时间对齐/AccountRef/OrderIntent/RiskAssessment/Evidence/ExecutionGuard/RuleVersion/Fill identity 契约；明确决策枚举、时区、事务、幂等和错误码 | 依赖 P0-03 至 P0-05 的完整结果 | P0 审计完成后统一评审并冻结 |
@@ -72,7 +72,7 @@
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
 | P3-01 | 不可变策略执行上下文 | 部分完成 | 组合版本、选债/买入/卖出/风控版本、选债快照和市场快照完整绑定 | V2 有运行上下文相关实现；需核对 V1/Fusion/手动路径 | 完成跨引擎引用核对 |
-| P3-02 | 统一信号/订单生命周期契约 | 部分完成 | 明确 next executable bar、订单状态、部分成交、撤单、过期、重复信号和幂等键 | V2 双适配器的部分成交、恢复、费用和 FIFO 已验证，见第 22 节 | 继续撤单、过期、乱序及并发验证 |
+| P3-02 | 统一信号/订单生命周期契约 | 部分完成 | 明确 next executable bar、订单状态、部分成交、撤单、过期、重复信号和幂等键 | 第 22、23 节验证双适配器部分成交、重启、跳空过期、费用与 FIFO | 继续撤单、乱序及并发验证 |
 | P3-03 | Fill 与外部券商委托映射 | 部分完成 | 外部 order/trade ID 与内部订单、Fill、策略 run、FIFO allocation 唯一映射；可对账 | 已有部分外部委托映射与人工核实流程；完整覆盖未证明 | 盘点遗漏路径并补唯一性约束/测试 |
 | P3-04 | 并发、乱序和恢复 | 未开始 | 覆盖重复/乱序成交、部分成交、断线、重启、锁冲突和恢复对账 | 各账本已有部分独立测试，不代表跨链路闭环 | 建立跨账本故障矩阵和测试 |
 
@@ -82,7 +82,7 @@
 |---|---|---|---|---|---|
 | P4-01 | 冻结风险决策与证据模型 | 未开始 | 按详细设计冻结 AccountRef、OrderIntent、RiskAssessment、Evidence/DataQuality、rule_results、report_hash、freshness；支持 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；区分单笔阻断与 Guard 暂停；风险降低操作有独立通道 | 设计方向已讨论，尚未冻结 | 依赖 P0-06 |
 | P4-02 | 风控规则版本与导入 | 未开始 | 规则按 global/account/combo/instrument 作用域版本化且不可变；定义覆盖优先级、有效期、审批、生效/退役；JSON Schema + 文件 SHA256 + dry-run/import/verify/receipt；冲突拒绝、重复幂等；DB 为运行时权威 | 遵守策略数据 DB-authoritative 约束 | 依赖 P4-01 |
-| P4-03 | 账户/持仓/订单风险评估 | 未开始 | 纯只读 RiskApplicationService；默认单笔风险预算≤下单前净清算权益 2%，按保护退出价+费用/滑点计算数量；计入持仓/在途订单/冻结资金/并发预留；覆盖敞口/集中度/资金/流动性/行情质量/停牌/强赎/回售/到期；缺证据显式 DATA_UNAVAILABLE | 现有风险检查分散于多个引擎 | 先建立只读评估和证据报告 |
+| P4-03 | 账户/持仓/订单风险评估 | 部分完成 | 纯只读 RiskApplicationService；默认单笔风险预算≤下单前净清算权益 2%，按保护退出价+费用/滑点计算数量；计入持仓/在途订单/冻结资金/并发预留；覆盖敞口/集中度/资金/流动性/行情质量/停牌/强赎/回售/到期；缺证据显式 DATA_UNAVAILABLE | 第 23 节接入手动模拟和 V2 回测的只读买入预算，留存回测数量上限及约束 | P0 契约冻结后继续统一评估，覆盖在途订单、时点估值、流动性与事件风险 |
 | P4-04 | 风控接入全部交易入口 | 未开始 | Manual/Fusion/V1 Run/Strategy Set Live/V2 Paper/实盘所有 create/submit/match/fill/cancel/resolve 入口接入 assessment + admission token + reservation；逐入口测试 BUY/SELL/CANCEL/partial fill/concurrency/failure/restart；风险降低通道可用；任何漏接入口均不通过 | 当前存在多条独立执行链路；禁止仅接入一个入口即宣称完成 | 按 P0-03 调用图逐条接入 |
 | P4-05 | Execution Guard 状态机 | 未开始 | 按 scope 持久化 OBSERVE_ONLY/READY/RUNNING/DEGRADED/SUSPENDED/RECOVERING；CAS/version 并发迁移；worker lease/heartbeat/checkpoint；重启先 RECOVERING，完成 orders/fills/reservations/outbox/data reconciliation 和审批才 READY；SUSPENDED 不得自动恢复 | Worker Supervisor 不是该状态机 | 设计状态迁移和恢复对账 |
 | P4-06 | 可转债事件风险闭环 | 部分完成 | 强赎/赎回/回售/到期/停复牌/评级事件有原始来源、发布时间、生效时间、last verified/as_of、状态、可信度、冲突和过期处理；价格触发提示不得等同正式公告；事件进入持仓风险、订单评估和 Guard | 已有公告采集和 CB event pipeline；端到端风险闭环未证实 | 核验事件→特征→账户风险→订单决策链 |
@@ -95,7 +95,7 @@
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
 | P5-01 | 六个风控工作区 | 未开始 | 风控总览/持仓健康/T+0 降本/规则管理/交易复盘/风险复盘；展示 Guard scope/status、风险证据、缺失项、规则版本、确认/override/恢复条件；全部由真实 API 驱动 | 当前未形成完整独立风控中心 | 等 P4 API 契约 |
-| P5-02 | 策略工作台职责收敛 | 部分完成 | 选债/买入/卖出/风控四类版本在唯一策略组合中心配置和绑定 | 既有页面和导航需按现状审计，不推翻已确认导航 | 完成页面/API 对照表 |
+| P5-02 | 策略工作台职责收敛 | 部分完成 | 选债/买入/卖出/风控四类版本在唯一策略组合中心配置和绑定 | 第 23 节工作台显示买入上限、限制因素和委托限价拒绝原因 | 完成页面/API 对照表 |
 | P5-03 | 交易工作台统一 | 未开始 | 模拟/实盘账户、委托、成交、持仓和风险提示职责清楚；不重复入口 | 依赖 P3/P4 | 形成交互和状态设计 |
 | P5-04 | K 线性能和历史游标加载 | 部分完成 | 首屏有限窗口、尾部增量、历史游标分页；转债/正股/指数各周期均覆盖 | 用户反馈拖动/缩放/指标计算仍慢 | 建立性能基准并逐项优化 |
 | P5-05 | K 线回放与信号/成交标记 | 部分完成 | 所有相关工作台共享回放；信号与实际成交分离标记；支持拖动缩放与键盘操作 | 已有部分图表能力；完整回归未完成 | 核对各页面复用情况 |
@@ -110,8 +110,8 @@
 
 | ID | 任务 | 状态 | 验收标准 | 备注 / 当前证据 | 下一步 |
 |---|---|---|---|---|---|
-| P6-01 | 后端定向与全量测试 | 部分完成 | 新增测试、全量 pytest、并发/恢复测试通过；记录完整日志 | 此前 main `08dd9047...` 对应 CI run `50443412618` 的 backend/frontend jobs、Windows run `50443412612` 的 backend job、runner probe `50443412601` 的 Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`，属于 Runner 未分配，不能视为 pytest/build 失败或通过；本地定向结果见第 21 节 | 继续本地全量测试，另核对远端 Runner |
-| P6-02 | 前端类型检查与构建 | 部分完成 | TypeScript 检查、构建、关键页面冒烟通过 | 第 22 节本机类型检查及隔离构建通过 | 补关键页面浏览器冒烟和远端验证 |
+| P6-01 | 后端定向与全量测试 | 部分完成 | 新增测试、全量 pytest、并发/恢复测试通过；记录完整日志 | 此前 main `08dd9047...` 对应 CI run `50443412618` 的 backend/frontend jobs、Windows run `50443412612` 的 backend job、runner probe `50443412601` 的 Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`，属于 Runner 未分配，不能视为 pytest/build 失败或通过；本地定向结果见第 23 节 | 继续本地全量测试，另核对远端 Runner |
+| P6-02 | 前端类型检查与构建 | 部分完成 | TypeScript 检查、构建、关键页面冒烟通过 | 第 23 节本机类型检查、隔离构建及工作台模拟响应浏览器冒烟通过 | 补登录态真实接口、其他关键页面和远端验证 |
 | P6-03 | 两套数据库本地验收 | 部分完成 | 备份、schema、迁移、行数、账本平衡、引用完整性和恢复验证通过 | 第 16 节记录本机行情库更新、重跑、归档与已平仓 RS 账本校验 | 待完成在线切换、增量追平和故障恢复验证 |
 | P6-04 | Windows 运行回归 | 待本地验收 | FastAPI/Worker/Redis/前端在 Windows 环境启动；核心流程无异常 | 远端源码检查不能替代 | 按最终验收清单执行 |
 | P6-05 | 最终验收报告 | 未开始 | 记录任务状态、提交 SHA、测试日志、迁移回执、差异报告和遗留风险 | 依赖全部阶段结果 | 汇总交付 |
@@ -477,9 +477,9 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 | ID | 任务 | 状态 | 证据与下一步 |
 |---|---|---|---|
 | M-01 | 全量快照与策略导入 | 部分完成 | 88 表 5,256,115 行。market_v2.db 覆盖 21 表 5,251,297 行，history_v2.db 覆盖其余 67 表 4,818 行，独立归档，不作为实时交易账户。96 个资产、19 个草稿套餐、7 条研究定义。迁移接受数据，执行继续关闭。 |
-| M-02 | 行情读写切换 | 进行中 | 第 22 节再补 5,305 根 1 分钟线，隔离 HTTP 并发和实际预检路由恢复通过。主服务未切换，时效、状态与事件证据仍有缺口。 |
-| M-03 | 历史账实核验与 V2 独立回放 | 部分完成 | 11 表 1,062 行三方一致、7 账户对平。第 22 节 V2 固定信号双适配器验证通过，仍需完整策略与真实数据端到端验证。 |
-| M-04 | 删除旧代码及旧库 | 部分完成 | 已清理无引用的行情私有函数和空文件。其余退役阻塞，在线写入、同步和券商证据仍依赖旧库。迁走依赖，确认归档可恢复、无旧模块调用、重启不重建旧库且可回滚后再清理。无需全量双跑或重建历史账户。 |
+| M-02 | 行情读写切换 | 进行中 | 第 23 节两库分钟表 767,835 行一致，隔离切换回退通过。18 组时效告警，最新批次 318 条均缺状态或阶段，主服务未切换。 |
+| M-03 | 历史账实核验与 V2 独立回放 | 部分完成 | 11 表 1,062 行三方一致、7 账户对平。第 23 节 V2 测试套装经实际策略运行时双端验证，仍需迁移策略与可信历史行情端到端验证。 |
+| M-04 | 删除旧代码及旧库 | 部分完成 | 已清理无引用的行情私有函数和空文件。第 23 节复核在线写入、同步和券商证据仍依赖旧库，保留 store.db。迁走依赖，确认归档可恢复、无旧模块调用、重启不重建旧库且可回滚后再清理。无需全量双跑或重建历史账户。 |
 
 ### 复跑和恢复记录
 
@@ -642,3 +642,28 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 - 清理 stock_analysis/data.py 中 8 个无调用的私有日线函数与闲置缓存引用，保留实际依赖的 Provider。删除文档注明弃用且确认为零字节的 data_cache/stock_analysis.db。store.db、历史归档、迁移工具和券商读取保留。
 - 工作台区分信号原因、撮合结果及跳过原因，标明采集库、V2 副本或缺库。历史适配器与模拟共用成交后的账户准备逻辑；统一风控服务和全入口接入仍待 P0 契约冻结。
 - 基线 `3b50122e`，代码提交 `493f55be`。Windows 定向回归 444 项通过，1 条 Starlette TestClient 依赖弃用警告。日志 final-backend.log。前端 vue-tsc --noEmit 和 Vite 隔离构建通过，未覆盖现有 dist。未执行全仓测试、浏览器页面冒烟或实盘下单。
+
+## 23. 2026-12-19 买入预算、限价撮合和行情证据复核
+
+本轮从 main 的 `04c14130` 开始，代码提交 `fc9d711e`。本机回执位于 `data_cache/migration-20261219/budget/`，未上传数据库、账户、构建产物或回执。
+
+### M-02 行情时效与执行证据
+
+- 首次同步耗时 23 秒，失败数为 0，更新公告 35,319 条和同步状态 20 条。末次演练同步后仍有 18 组时效告警。该统计按各序列最近时间与墙钟比较，不能直接作为缺失交易日数量。
+- 新增只读命令 `python -m scripts.check_market_execution data_cache/store.db data_cache/market_v2.db`。返回 2 表示同步或读取异常，4 表示行情时效告警，5 表示同步和时效通过但最新批次执行证据不足。多个问题同时存在时优先返回同步或时效错误，详见 execution_evidence。仅核查同一批次，不代表标的池覆盖、完整历史或上线许可。
+- 最新批次为 2026-12-17 23:14:12，318 条均缺状态或阶段，验证通过 0 条。检查报告同时标记过期和执行证据不足。沿用 120 秒有效期，对新鲜的连续交易记录复用撮合端档案、事件和涨跌停检查。未推断或补写状态。
+- 隔离 HTTP 演练复查 601717 的 144 根 5 分钟线，切换、同步、回退摘要一致。同步中 91 次并发读取，最慢 47 毫秒。分钟表有 48 个旧 rowid 被替换，未开启业务键删除。同步后以只读事务双向 EXCEPT 核对全部字段，两库各 767,835 行，双向差异均为 0。见 drill.json、minute-verification.json、evidence.json。
+- 生产切换仍阻塞。继续核实第 22 节的 34 单分钟缺口、行业映射和 17 个标的日事件历史，接入带时间的可信行情状态。在交易时段验证常驻增量、登录态读取和恢复。
+
+### M-03、P0-03、P3-02 和 P4-03
+
+- 手动模拟与 V2 回测共用只读 Decimal 买入预算，止损价差加入双向佣金和滑点，手动保留额外缓冲。按 10 张向下取整，单笔比例不超过 2%。手动在原事务中按最大数量拦截，验证 1.99%、2%、2.01% 以及预算 2,000 元时风险 2,000.004 元不会冻结现金。拒绝小数张数和无效输入。未变更账本结构。
+- 回测数量只使用信号时点数据，记录止损风险、单券、总仓位和扣除冻结后可用资金四个上限。缺预算输入时保留 DATA_UNAVAILABLE，减仓仍走独立路径。下一根收盘从 100 改到 110 时下单量均为 200 张，超出委托限价的候选成交记录 ORDER_LIMIT_EXCEEDED。账本保留二次校验，最后一次成交精确释放本单剩余冻结额。
+- 测试以同一审批快照、独立 SQLite 账户和合成行情驱动 StrategyRuntime。两个适配器均经历买入信号、跳空拒绝及过期解冻、再次买入、持有、卖出、清仓。逐步比较表达式结果、信号、版本、成交、余额、冻结、持仓及 FIFO 已实现盈亏，两端对账通过。另验证重启后窗口内恢复成交。未验证迁移策略在真实历史数据上的全链路一致性。
+- 统一风险服务仍待契约冻结。目前未统一各入口的净清算估值、在途订单、并发风险预留和事件风险。V2 模拟适配器测试使用固定委托量，不能据此认定自动仓位计算已全入口接入。
+
+### M-04、P5-02 与 P6 验证
+
+- 复核 stock_analysis/store.py 的在线连接、strategy_v2_composition.py 的券商成交读取及副本同步源，均继续依赖 store.db。本轮无新增可安全删除的库或模块。
+- 工作台展示买入上限和约束，悬停可查看每张风险、预算及各项数量上限，区分数据不可用和委托价格超限。vue-tsc --noEmit 和 Vite 隔离构建通过。Playwright 用模拟接口读取历史报告，验证 190 张单券上限、预算提示、缺失数据、跳空拒绝和旧版记录兼容，未出现页面异常。未连接线上账户。
+- 原基线独立复现 3 项手动模拟测试失败。调整重复止损成交和触发事件断言，验证幂等回放与唯一记录。成交重放用例的原止损价 45 会先超预算，改用 95。导出暂存区后独立执行 Windows 定向回归，510 项通过，用时 67.96 秒，1 条 Starlette TestClient 依赖弃用警告。日志 backend-review.log。未执行全仓测试、生产切换或实盘下单。
