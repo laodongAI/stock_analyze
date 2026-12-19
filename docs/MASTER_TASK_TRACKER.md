@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `e5839aaa1783d4b4bb1097c87c3b97e9da73512a`  
+> **最近核对基线：** `2108290e52214e9188a679ed5b92468a0efdd1ac`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -130,6 +130,7 @@
 | R-06 | Worker 异常处理策略不一致，线程可能在持久化失败后继续执行，且缺少统一恢复门禁 | 已发现，待故障验证 | Fusion runtime、Strategy Set Live、Strategy Set Evolution 各自捕获异常并继续/记录；Worker Supervisor 只管理进程内线程与 Redis/Mongo，不等于执行安全状态机。需统一定义 degraded/suspended、重启对账与人工恢复条件。 |
 | R-07 | GitHub Actions hosted Runner 未分配，CI job 在步骤执行前失败 | 已确认，阻塞 CI 证据 | 基线 `8d056ed6bfd9b2cef71b3aca01db7abfc3cae987` 的 CI backend/frontend jobs 和 runner-probe Ubuntu/Windows jobs 均 `runner_id=0`、`runner_name` 为空、`steps=[]`；后续提交 `b989f48c628bf974e905d61fba2089e12fe824db` 的 CI/Windows jobs 仍同样失败。不是代码测试失败，也不是测试通过。需恢复 Actions Runner 分配后重跑。 |
 | R-08 | V1 行情数据库路径配置存在双入口 | 已发现，待本地配置核对 | `stock_analysis.store.DB_PATH` 固定为 `data_cache/store.db`；`app.strategy_v2_composition.market_database_path()` 读取 `V1_MARKET_DB_PATH`，默认也是 `data_cache/store.db`。若环境变量被设置为不同文件，V1 与 V2 会读取不同的行情库。审计时必须核对环境变量与真实文件路径。 |
+| R-09 | V2 Paper 仓储操作与 API/应用层执行链未闭环 | 已发现，待调用方核实 | `SQLitePaperAccountRepository` 有 `submit_order`/`record_fill`/`cancel_order`；当前 V2 router 暴露账户创建/查询/对账、外部委托映射和外部成交证据导入；`ExternalBrokerEvidenceIngestionService` 仅持久化外部成交候选，不将其写成 V2 内部 Fill。Composition Root 注入 Paper repo 的服务主要用于时间线/证据/复盘查询。需确认仓储写操作是否存在其他调用方，不能把 repo 方法存在视为 V2 Paper 执行已接通。 |
 
 ## 6. 每次更新任务表的规则
 
