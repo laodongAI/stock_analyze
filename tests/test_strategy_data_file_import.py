@@ -151,3 +151,25 @@ def test_concurrent_same_file_import_is_idempotent(tmp_path):
     assert asset is not None
     assert len(repository_a.list_versions(asset["asset_id"])) == 1
     assert repository_a.get_strategy_data_import(results[0]["file_sha256"]) is not None
+
+
+
+def test_dry_run_does_not_initialize_an_empty_v2_database(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "empty_strategy_v2.db"
+    with sqlite3.connect(database):
+        pass
+    data_file = tmp_path / "strategies.json"
+    _write(data_file)
+    repository = SQLiteStrategyRepository(str(database), initialize=False)
+
+    report = import_strategy_document(repository, data_file, dry_run=True)
+
+    assert report["status"] == "dry_run"
+    assert report["database_before"]["asset_count"] == 0
+    with sqlite3.connect(database) as connection:
+        tables = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    assert tables == []
