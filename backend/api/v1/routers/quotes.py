@@ -473,6 +473,61 @@ def favorites_set(body: dict = Body(default={})):
     return {"ok": True, "codes": clean}
 
 
+
+@bp.get("/api/favorites/groups")
+def favorites_groups_get():
+    """读取自选分组（服务端持久化）；返回 group_name -> bond_codes。"""
+    from stock_analysis import trading
+    try:
+        raw_groups = trading.config_get("fav_bond_groups", {})
+        favorites = trading.config_get("fav_bonds", [])
+    except Exception:
+        raw_groups, favorites = {}, []
+    allowed = {str(code).strip().zfill(6) for code in (favorites or []) if str(code).strip()}
+    groups = {}
+    if isinstance(raw_groups, dict):
+        for raw_name, raw_codes in raw_groups.items():
+            name = str(raw_name).strip()[:24]
+            if not name or not isinstance(raw_codes, list):
+                continue
+            codes = list(dict.fromkeys(
+                str(code).strip().zfill(6) for code in raw_codes
+                if str(code).strip() and str(code).strip().zfill(6) in allowed
+            ))
+            groups[name] = codes
+    return {"ok": True, "groups": groups}
+
+
+@bp.put("/api/favorites/groups")
+def favorites_groups_set(body: dict = Body(default={})):
+    """整表保存自选分组；分组成员必须仍在自选清单中。"""
+    raw_groups = body.get("groups")
+    if not isinstance(raw_groups, dict):
+        return err("groups 必须是对象")
+    if len(raw_groups) > 20:
+        return err("自选分组最多 20 个")
+    from stock_analysis import trading
+    favorites = trading.config_get("fav_bonds", [])
+    allowed = {str(code).strip().zfill(6) for code in (favorites or []) if str(code).strip()}
+    groups = {}
+    for raw_name, raw_codes in raw_groups.items():
+        name = str(raw_name).strip()[:24]
+        if not name:
+            return err("分组名称不能为空")
+        if not isinstance(raw_codes, list):
+            return err(f"分组 {name} 的 codes 必须是数组")
+        clean = []
+        for raw_code in raw_codes:
+            code = str(raw_code).strip().zfill(6)
+            if code_error(code):
+                return err(f"分组 {name} 包含无效代码")
+            if code in allowed and code not in clean:
+                clean.append(code)
+        groups[name] = clean
+    trading.config_set("fav_bond_groups", groups)
+    return {"ok": True, "groups": groups}
+
+
 @bp.get("/api/t0/status")
 def t0_status():
     """T+0 策略状态：最近一轮信号、量比排名、持仓集合（前端盯盘卡）。"""
