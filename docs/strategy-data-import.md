@@ -7,13 +7,16 @@ authoritative editable catalog.
 
 ## File contract
 
-The machine-readable JSON Schema is `strategy_data/v2/strategy-data.schema.json`; the importer additionally performs semantic AST validation against the published node registry.
+The formal four-type catalog is `strategy_data/v2/catalog.json`. The machine-readable JSON Schema is `strategy_data/v2/strategy-data.schema.json`; the importer additionally performs semantic AST validation against the published node registry.
 
 - `schema_version`: currently `1`.
 - `namespace`: stable source namespace.
 - `strategies`: list of stable `strategy_id`, name, one of selection/buy/sell/risk,
   optional description/metadata, and a typed expression AST.
 - Expressions are statically checked against the published built-in node registry.
+- The importer reserves `(namespace, strategy_id)` in a database uniqueness table in the same transaction as asset creation, preventing concurrent duplicate assets.
+- Import reports include deterministic before/after namespace snapshots and verify every expected strategy content hash before recording success.
+- A partially completed batch has no success receipt; rerunning it reconciles already-written strategies and resumes the remaining entries.
 - The importer records a stable import identity in metadata, appends immutable
   versions when content changes, and stores an append-only receipt keyed by the
   source file SHA-256.
