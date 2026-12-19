@@ -1211,12 +1211,35 @@ class TradeManager:
                             self.pnl_cache[code] = {"price": price, "pnl_pct": round(pnl, 2),
                                                     "ts": datetime.now().isoformat(timespec="seconds")}
                             if pnl <= -self.stoploss_pct:
+                                # 保存止损触发当时的报价与账户成本证据；旧版止损记录不会被补造。
+                                captured_at = datetime.now().isoformat(timespec="seconds")
+                                quote_snapshot = dict(comp.loc[code])
+                                risk_snapshot = {
+                                    "schema_version": 1,
+                                    "snapshot_type": "stoploss_alert_context",
+                                    "replay_capability": "context_only",
+                                    "captured_at": captured_at,
+                                    "source_as_of": quote_snapshot.get("as_of"),
+                                    "code": code,
+                                    "quote": quote_snapshot,
+                                    "position": {
+                                        "mode": "live", "cost": float(cost),
+                                        "quantity": int(num), "market_price": float(price),
+                                        "pnl_pct": round(float(pnl), 2),
+                                        "stoploss_pct": float(self.stoploss_pct),
+                                    },
+                                    "source_frames": {},
+                                    "limitations": [
+                                        "保存止损触发时的比价表报价、账户成本和持仓数量。",
+                                        "该记录没有分钟K线输入，仅能回看止损触发证据，不能重放完整技术指标。",
+                                    ],
+                                }
                                 # 拆成多段字符串，避免超长行（ruff E501）
                                 alert_fn(code, name, "止损提醒",
                                          f"现价{price:.3f} 成本{cost:.3f} 亏{pnl:.2f}% "
                                          f"已达止损线-{self.stoploss_pct:.1f}%"
                                          f"（持仓{num}张，仅提醒，请手动决策）",
-                                         datetime.now().strftime("%Y-%m-%d"))
+                                         datetime.now().strftime("%Y-%m-%d"), risk_snapshot)
                     # 已卖出的券：把它残留的历史止损预警从预警流/库/去重表清掉，
                     # 顶部止损条带随之消失。held 为空集（确实清仓）也要执行。
                     if clear_fn is not None and held is not None:
