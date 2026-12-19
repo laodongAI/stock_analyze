@@ -50,7 +50,8 @@ from infrastructure.observability.logging import get_logger
 log = get_logger("source_guard")
 
 CACHE_DIR = str(Path(__file__).resolve().parents[3] / "data_cache")
-STATE_FILE = os.path.join(CACHE_DIR, "source_guard.json")
+DEFAULT_STATE_FILE = os.path.join(CACHE_DIR, "source_guard.json")
+STATE_FILE = DEFAULT_STATE_FILE
 
 # 东财两组服务器限流彼此独立：K 线被封不该连累实时行情
 EAST_LIST = "eastmoney_list"     # push2.eastmoney.com：比价表 / 快照 / 清单（clist、ulist）

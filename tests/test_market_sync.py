@@ -141,3 +141,22 @@ def test_market_sync_thread_can_stop_and_restart(monkeypatch):
     assert service._thread is None
     assert service.start() is True
     assert service.stop(timeout=2) is True
+
+
+def test_close_catchup_checks_persisted_tick_and_rejects_cached_quotes(monkeypatch):
+    sync = market_sync.MarketTickSync()
+    today = datetime.now().strftime("%Y-%m-%d")
+    health = {"latest_ts": today + " 14:59:59"}
+    monkeypatch.setattr(store, "market_tick_health", lambda: health)
+    monkeypatch.setattr(store, "snapshot_age", lambda _: 1)
+    fetched, saved = [], []
+    monkeypatch.setattr(market_sync, "fetch_comparison", lambda force: fetched.append(force) or _fake_comp())
+    monkeypatch.setattr(sync, "_persist_tick", lambda df: saved.append(len(df)) or len(df))
+    monkeypatch.setattr(market_sync, "comparison_last_ok_age", lambda: 10)
+    assert not sync._catchup_close_tick()
+    assert saved == []
+    monkeypatch.setattr(market_sync, "comparison_last_ok_age", lambda: 0)
+    assert sync._catchup_close_tick()
+    health["latest_ts"] = today + " 15:00:00"
+    assert sync._catchup_close_tick()
+    assert fetched == [True, True] and saved == [3]

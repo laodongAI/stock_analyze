@@ -51,7 +51,11 @@ def test_sector_daily_skips_network_when_local_data_is_current():
 
 
 def test_sector_daily_incremental_fetch_merges_and_marks():
-    service, calls = make_service()
+    frames = iter([pd.DataFrame(), pd.DataFrame({"date": [pd.Timestamp("2026-12-14")]})])
+    service, calls = make_service(
+        load_daily=lambda *_: next(frames),
+        em_get_json=lambda *_: {"data": {"klines": ["2026-12-14,1,2,3,1,100"]}},
+    )
     service.fetch_daily("电子")
     assert calls[0][0] == "merge"
     assert calls[1] == ("mark", "sector_电子")
@@ -66,4 +70,11 @@ def test_sector_daily_keeps_local_data_when_incremental_fetch_fails():
     )
     result = service.fetch_daily("电子")
     pd.testing.assert_frame_equal(result, old)
-    assert calls == [("mark", "sector_电子")]
+    assert calls == []
+
+
+def test_empty_sector_response_can_retry():
+    old = pd.DataFrame({"date": [pd.Timestamp("2026-12-11")]})
+    service, calls = make_service(load_daily=lambda *_: old)
+    assert service.fetch_daily("电子") is old
+    assert calls == []

@@ -67,7 +67,9 @@ def test_legacy_source_guard_is_the_canonical_market_data_guard():
     from infrastructure.market_data import source_guard
 
     assert legacy_guard is source_guard
-    assert Path(source_guard.STATE_FILE) == PROJECT_ROOT / "data_cache" / "source_guard.json"
+    from stock_analysis import store
+    assert Path(source_guard.DEFAULT_STATE_FILE) == PROJECT_ROOT / "data_cache" / "source_guard.json"
+    assert Path(source_guard.STATE_FILE) == Path(store.DB_PATH).with_name("test_source_guard.json")
 
 
 def test_sina_and_tencent_adapters_implement_one_market_data_provider_contract():
@@ -537,7 +539,7 @@ def test_strategy_set_presets_reuse_canonical_domain_models():
 
 
 
-def test_alert_history_repository_and_application_query_preserve_empty_table_contract():
+def test_alert_history_repository_and_application_query_preserve_empty_table_contract(tmp_path):
     import sqlite3
 
     from application.services.alert_history import AlertHistoryQueryService
@@ -549,13 +551,14 @@ def test_alert_history_repository_and_application_query_preserve_empty_table_con
     repository = SQLiteV1AlertHistoryRepository(
         lambda: connection,
         lambda columns, row: dict(zip(columns, row, strict=True)),
+        tmp_path,
     )
     service = AlertHistoryQueryService(repository)
     assert service.execute()["items"] == []
 
     connection.execute(
         "CREATE TABLE recent_alert (id INTEGER PRIMARY KEY, pushed_at TEXT, "
-        "code TEXT, name TEXT, kind TEXT, detail TEXT)"
+        "code TEXT, name TEXT, kind TEXT, detail TEXT, dedup_extra TEXT)"
     )
     connection.executemany(
         "INSERT INTO recent_alert(pushed_at,code,name,kind,detail) VALUES(?,?,?,?,?)",
@@ -566,6 +569,7 @@ def test_alert_history_repository_and_application_query_preserve_empty_table_con
     )
     all_rows = service.execute(limit=100)["items"]
     assert [row["code"] for row in all_rows] == ["110002", "110001"]
+    assert all(row["snapshot_status"] == "missing" for row in all_rows)
     assert service.execute(code="110001")["items"][0]["name"] == "A"
     assert len(service.execute(limit=0)["items"]) == 1
 

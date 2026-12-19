@@ -121,7 +121,12 @@ class MarketTickSync:
             log.warning("比价表 %.0fs 无真实网络成功，本轮跳过 tick 落库（降级副本不追加）",
                         age or -1)
             return 0
+        return self._persist_tick(df)
+
+    def _persist_tick(self, df) -> int:
         n = store.append_market_tick(df)
+        if not n:
+            return 0
         record_spot_prices(dict(zip(df["code"], df["price"], strict=False)))
         self.last_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.last_rows = n
@@ -163,34 +168,29 @@ class MarketTickSync:
         log.info("收盘选券快照完成：%s，新增 %d/4 种模式", today, saved)
         return saved
 
-    def _catchup_close_tick(self) -> None:
-        """盘后收盘补采：当日盘中线程没跑（服务晚上才开机）导致收盘 tick 缺失时，
-        用最新收盘行情补一条 tick。东财列表接口盘后被拒时，fetch_comparison
-        内部走新浪兜底刷新快照；只有快照确实变新鲜了才落库，不用旧数据贴新时间戳。"""
-        age_before = store.snapshot_age("bond_comparison")
-        if age_before is not None and age_before < 6 * 3600:
-            return   # 盘中线程已采过收盘行情，无需补
+    def _catchup_close_tick(self) -> bool:
+        """以实际落库为准，只有本轮网络刷新成功才能追加盘后快照。"""
+        today = datetime.now().strftime("%Y-%m-%d")
+        latest = store.market_tick_health().get("latest_ts") or ""
+        if latest.startswith(today + " ") and latest >= today + " 15:00:00":
+            return True
+        started = time.monotonic()
         df = fetch_comparison(force=True)
-        age_after = store.snapshot_age("bond_comparison")
-        if age_after is None or age_after > 3600:
-            log.warning("盘后补采失败：未能获得新鲜收盘行情（快照 age=%.0fh），不落 tick",
-                        (age_after or -1) / 3600)
-            return
-        n = store.append_market_tick(df)
-        record_spot_prices(dict(zip(df["code"], df["price"], strict=False)))
-        self.last_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        self.last_rows = n
-        self.total_rows += n
-        self.error = None
-        store.save_sync_state("market_tick", {
-            "last_ts": self.last_ts, "last_rows": n, "total_rows": self.total_rows})
-        log.info("盘后收盘补采完成：追加 %d 行（补采前快照 age=%.0fh）",
-                 n, (age_before or 0) / 3600)
+        age = comparison_last_ok_age()
+        if (age is None or not 0 <= age <= min(STALE_SKIP_SEC, time.monotonic() - started)
+                or datetime.now().strftime("%Y-%m-%d") != today):
+            log.warning("盘后补采未获得本轮新鲜行情，不落 tick")
+            return False
+        n = self._persist_tick(df)
+        if n:
+            log.info("盘后收盘补采完成：追加 %d 行", n)
+        return bool(n)
 
     def _loop(self):
         pruned_day = None
         selection_captured_day = None
         catchup_day = None
+        retry_at = 0.0
         while not self._stop_event.is_set():
             try:
                 # forced：改周期/手动触发要求立即做一次全量同步（盘后同样执行，
@@ -230,12 +230,13 @@ class MarketTickSync:
                                      len(dynamic_result["skipped"]), len(dynamic_result["errors"]))
                         except Exception:
                             log.exception("动态回测标的池收盘快照自动保存失败")
-                    if catchup_day != today and is_trading_day(now.date()) \
-                            and now.hour * 100 + now.minute >= 1500:
-                        # 收盘补采每交易日一次：盘中线程没跑时晚上开机也能补到当日收盘
-                        catchup_day = today
+                    if (catchup_day != today and is_trading_day(now.date())
+                            and now.hour * 100 + now.minute >= 1500
+                            and time.monotonic() >= retry_at):
+                        retry_at = time.monotonic() + 900
                         try:
-                            self._catchup_close_tick()
+                            if self._catchup_close_tick():
+                                catchup_day = today
                         except Exception:
                             log.exception("盘后收盘补采失败")
                     if pruned_day != today:

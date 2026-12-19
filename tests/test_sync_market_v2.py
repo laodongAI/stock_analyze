@@ -16,13 +16,13 @@ def replica(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "now", lambda: stamp)
     with closing(sqlite3.connect(source)) as db:
         db.executescript("""
-            CREATE TABLE daily_bar(asset TEXT, date TEXT, PRIMARY KEY(asset,date));
-            CREATE TABLE minute_bar(asset TEXT, dt TEXT, PRIMARY KEY(asset,dt));
+            CREATE TABLE daily_bar(asset TEXT, date TEXT, code TEXT DEFAULT 'A', PRIMARY KEY(asset,code,date));
+            CREATE TABLE minute_bar(asset TEXT, dt TEXT, code TEXT DEFAULT 'A', period TEXT DEFAULT '5', PRIMARY KEY(asset,code,period,dt));
             CREATE TABLE market_tick(ts TEXT PRIMARY KEY);
         """)
         for asset in ("stock", "bond"):
-            db.execute("INSERT INTO daily_bar VALUES (?,?)", (asset, stamp.date().isoformat()))
-            db.execute("INSERT INTO minute_bar VALUES (?,?)", (asset, stamp.isoformat()))
+            db.execute("INSERT INTO daily_bar(asset,date) VALUES (?,?)", (asset, stamp.date().isoformat()))
+            db.execute("INSERT INTO minute_bar(asset,dt) VALUES (?,?)", (asset, stamp.isoformat()))
         db.execute("INSERT INTO market_tick VALUES (?)", (stamp.isoformat(),))
         db.commit()
     return source, target
@@ -52,7 +52,7 @@ def test_row_move_reuse_rollback_and_recovery(replica):
         report, code = worker.cycle(*replica)
         assert code == 0 and report["changes"]["minute_bar"]["inserted"] == 1
         db.executescript("""
-            INSERT INTO daily_bar VALUES ('index','2020-01-01');
+            INSERT INTO daily_bar(asset,date) VALUES ('index','2020-01-01');
             UPDATE minute_bar SET asset='other' WHERE rowid=99;
         """)
         failed, code = worker.cycle(*replica)
@@ -100,3 +100,57 @@ def test_rehearsal_restores_original_environment(replica, monkeypatch):
     assert [reader.database_path for reader in readers] == [str(source), str(target), str(source)]
     assert os.environ["V1_MARKET_DB_PATH"] == "original"
     assert os.environ["V2_MARKET_DB_PATH"] == "previous"
+
+
+def test_incremental_tracks_late_replacement_and_periodic_full_scan(replica, monkeypatch):
+    source, target = replica
+    with closing(sqlite3.connect(source)) as db:
+        db.execute("ALTER TABLE minute_bar ADD COLUMN price REAL")
+        initial, _ = worker.cycle(*replica, incremental=True)
+        assert "created" in initial
+        db.executescript("""
+            INSERT OR REPLACE INTO minute_bar SELECT asset,dt,code,period,11 FROM minute_bar WHERE asset='stock';
+            INSERT INTO market_tick VALUES ('2020-01-01');
+        """)
+        report, code = worker.cycle(*replica, incremental=True)
+        assert code == 0 and report["quotes"]["minute_bar"]["written"] == 1
+        assert report["quotes"]["market_tick"]["written"] == 1
+        with closing(sqlite3.connect(target)) as dest:
+            assert dest.execute("SELECT price FROM minute_bar WHERE asset='stock'").fetchone() == (11,)
+            db.executescript("UPDATE minute_bar SET price=20 WHERE asset='stock';")
+            repeated, _ = worker.cycle(*replica, incremental=True)
+            assert all(not v["written"] for v in repeated["quotes"].values())
+            later = worker.now() + timedelta(seconds=900)
+            monkeypatch.setattr(worker, "now", lambda: later)
+            full, _ = worker.cycle(*replica, incremental=True)
+            assert full["changes"]["minute_bar"]["updated"] == 1
+            assert dest.execute("SELECT price FROM minute_bar WHERE asset='stock'").fetchone() == (20,)
+
+
+def test_incremental_deletion_rolls_back_all_tables(replica):
+    source, target = replica
+    worker.cycle(*replica)
+    with closing(sqlite3.connect(source)) as db:
+        db.executescript("""
+            INSERT INTO market_tick VALUES ('2020-01-01');
+            DELETE FROM minute_bar WHERE asset='bond';
+        """)
+    report, code = worker.cycle(*replica, incremental=True)
+    assert code == 2 and "deletion" in report["error"]
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT count(*) FROM market_tick").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM minute_bar").fetchone() == (2,)
+
+
+def test_period_and_code_coverage_exposes_stale_siblings(replica):
+    source, target = replica
+    with closing(sqlite3.connect(source)) as db:
+        db.executescript("""
+            INSERT INTO minute_bar VALUES ('stock','2020-01-01','B','5');
+            INSERT INTO minute_bar VALUES ('stock','2020-01-01','A','15');
+        """)
+    report, code = worker.cycle(*replica)
+    assert code == 4 and "minute/stock" not in report["data_alerts"]
+    assert report["coverage"]["minute/stock/5m"] == {"total": 2, "stale": 1, "examples": ["B"]}
+    assert report["coverage"]["minute/stock/15m"]["stale"] == 1
+    assert worker.cycle(*replica, check=True) == (report, code)

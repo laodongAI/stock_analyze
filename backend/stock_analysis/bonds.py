@@ -35,6 +35,7 @@ from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
 from app.dependencies import (
+    market_data_http_get,
     create_bond_profile_sync_service,
     create_stock_industry_sync_service,
     create_board_map_provider,
@@ -959,7 +960,7 @@ def diagnose_eastmoney_list_sources(timeout: float = 4.0) -> dict:
     使用有限并发，避免单个节点故障导致诊断接口串行等待过久。
     """
     from concurrent.futures import ThreadPoolExecutor
-    from infrastructure.market_data.http_client import http_get
+    http_get = market_data_http_get()
 
     hosts = ("pushlogin.eastmoney.com", "push2.eastmoney.com",
              "80.push2.eastmoney.com", "16.push2.eastmoney.com")
@@ -1057,7 +1058,7 @@ def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
     import math
     import re
     from concurrent.futures import ThreadPoolExecutor
-    from infrastructure.market_data.http_client import http_get
+    http_get = market_data_http_get()
 
     if secids is None:
         profiles = store.search_bond_profiles(status="active", page=1, page_size=8)["rows"]

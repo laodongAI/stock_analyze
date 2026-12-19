@@ -79,6 +79,58 @@ def build(source: Path, target: Path, *, archive=False):
         partial.unlink(missing_ok=True)
 
 
+def refresh_quotes(source: Path, target: Path):
+    """Follow INSERT OR REPLACE writes, including corrections to earlier bars.
+
+    The replica's last rowid is the committed cursor. In-place UPDATEs and
+    reused rowids below the cursor require periodic full reconciliation.
+    """
+    source, target = source.resolve(strict=True), target.resolve(strict=True)
+    if source.samefile(target):
+        raise ValueError("distinct market files required")
+    result = {}
+    with closing(sqlite3.connect(target.as_uri() + "?mode=rw", uri=True, timeout=15)) as db:
+        db.execute("ATTACH DATABASE ? AS src", (source.as_uri() + "?mode=ro",))
+        db.execute("BEGIN IMMEDIATE")
+        counts = dict(db.execute("SELECT source_table,row_count FROM market_snapshot_v2"))
+        if set(counts) != set(TABLES):
+            raise ValueError("market inventory mismatch")
+        for name in ("market_tick", "daily_bar", "minute_bar"):
+            schema = [db.execute(
+                f"SELECT sql FROM {alias}.sqlite_master WHERE type='table' AND name=?", (name,)
+            ).fetchone() for alias in ("main", "src")]
+            if not schema[0] or schema[0] != schema[1]:
+                raise ValueError(f"schema mismatch: {name}")
+            cursor = db.execute(f"SELECT max(rowid) FROM main.{name}").fetchone()[0]
+            if db.execute(f"SELECT count(*) FROM main.{name}").fetchone()[0] != counts[name]:
+                raise ValueError(f"target row count drift: {name}")
+            info = db.execute(f"PRAGMA main.table_info({name})").fetchall()
+            columns = [quote(r[1]) for r in info]
+            sql = (f"INSERT INTO main.{name}(rowid,{','.join(columns)}) "
+                   f"SELECT rowid,* FROM src.{name} WHERE rowid > ?")
+            # Only replace matching primary keys. Do not evict unrelated rows
+            # via a conflict on another unique index.
+            keys = [quote(r[1]) for r in info if r[5]]
+            if not keys:
+                raise ValueError(f"missing primary key: {name}")
+            match = " AND ".join(f"a.{key}=b.{key}" for key in keys)
+            bound = (cursor if cursor is not None else 0,)
+            db.execute(f"DELETE FROM main.{name} WHERE rowid IN ("
+                       f"SELECT b.rowid FROM src.{name} a JOIN main.{name} b ON {match} "
+                       "WHERE a.rowid > ?)", bound)
+            written = db.execute(sql, bound).rowcount
+            total = db.execute(f"SELECT count(*) FROM main.{name}").fetchone()[0]
+            if total != db.execute(f"SELECT count(*) FROM src.{name}").fetchone()[0]:
+                raise ValueError(f"source deletion or cursor drift requires review: {name}")
+            if written:
+                db.execute("UPDATE market_snapshot_v2 SET row_count=?,captured_at=CURRENT_TIMESTAMP "
+                           "WHERE source_table=?", (total, name))
+            result[name] = {"written": written, "cursor": db.execute(
+                f"SELECT max(rowid) FROM main.{name}").fetchone()[0]}
+        db.commit()
+    return result
+
+
 def refresh(source: Path, target: Path, *, allow_delete=False):
     """Reconcile an existing replica against one pinned read snapshot.
 

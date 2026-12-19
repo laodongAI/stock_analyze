@@ -73,6 +73,8 @@ class SectorMarketDataService:
         try:
             payload = self._em_get_json("/api/qt/stock/kline/get", params)
             klines = (payload.get("data") or {}).get("klines") or []
+            if not klines:
+                return frame
             new = pd.DataFrame(
                 [item.split(",")[:6] for item in klines],
                 columns=["日期", "开盘", "收盘", "最高", "最低", "成交量"],
@@ -84,5 +86,8 @@ class SectorMarketDataService:
             )
             if frame.empty:
                 raise
-        self._mark_fetched(f"sector_{sector}")
-        return self._load_daily("sector", sector)
+            return frame
+        updated = self._load_daily("sector", sector)
+        if len(updated) and updated["date"].max().date() >= self._last_trading_day():
+            self._mark_fetched(f"sector_{sector}")
+        return updated

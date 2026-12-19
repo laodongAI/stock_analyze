@@ -850,6 +850,12 @@ def create_bond_market_data_providers() -> tuple[Any, Any]:
     return get_market_data_provider("sina"), get_market_data_provider("tencent")
 
 
+def market_data_http_get() -> Callable:
+    from infrastructure.market_data.http_client import http_get
+
+    return http_get
+
+
 def create_bond_domain_service(service_name: str, **dependencies: Any) -> Any:
     """Compose a bond-domain Application service from explicit dependencies."""
     services = {
