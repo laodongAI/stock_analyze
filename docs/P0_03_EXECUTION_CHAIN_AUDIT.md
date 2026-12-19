@@ -287,3 +287,68 @@ V2 Paper Repository 的本地事务和账本能力已进一步细化，但 API/A
 ### 11.3 对前一节的修订
 
 此前“Router 只暴露账户和外部成交证据接口”的概括现已细化为具体端点与调用方法。仍不能宣称全仓 Repository 调用方为零；需要继续查找 tests/scripts/CLI/worker/service 中的直接调用，并核验 Fusion Paper 的 gateway mutation 方法。
+
+
+## 12. 2026-12-19 追加核验：Fusion Paper Worker / Gateway / Fill 账本路径
+
+核验文件：
+- `backend/stock_analysis/fusion_paper_engine.py`
+- `backend/application/services/fusion_paper_runtime.py`
+- `backend/application/services/fusion_paper_workers.py`
+- `backend/application/services/fusion_paper_execution.py`
+- `backend/infrastructure/legacy/fusion_paper_worker_gateway.py`
+- `backend/infrastructure/legacy/fusion_paper_execution_gateway.py`
+- `backend/infrastructure/repositories/fusion_paper_ledger.py`
+- `backend/app/dependencies.py` 与 `backend/app/worker_supervisor.py`
+
+### 12.1 实际调用图
+
+1. `worker_supervisor.start_background_services` 启动 `stock_analysis.fusion_paper_engine.paper_engine`。
+2. 兼容 Engine 构造 `FusionPaperRuntime`，注入扫描、持仓退出、策略委托撮合、Manual Paper 撮合、退化监控、日报和权益快照 callbacks。
+3. 三个策略 Paper callbacks 经旧模块兼容函数转发到 `get_fusion_paper_worker_service()`。
+4. Composition Root 组装 `FusionPaperWorkerService(LegacyFusionPaperWorkerGateway(FusionPaperLedgerRepository(...)), entry_decision_service=...)`。
+5. Gateway 注入 V1 market/strategy adapters，并把 `fusion_live` 指向 `FusionPaperLedgerRepository`。Repository connection provider 为 `store.connect()`，即 V1 数据库路径，不是 V2 Paper Repository。
+6. 另有 `FusionPaperExecutionService` → `LegacyFusionPaperExecutionGateway` → 同一 V1 Fusion Paper ledger 的显式命令适配器；Worker 自身主要直接经 worker gateway 的 `fusion_live` port 调用 ledger 方法。
+
+### 12.2 Worker 分阶段调用矩阵
+
+| 阶段 | Application 方法 | Gateway/Repository mutation | 重要状态 |
+|---|---|---|---|
+| 新开仓扫描 | `scan_approved_signals_once` | `ensure_schema`, `expire_pending_paper_orders`, `record_paper_event`, `enqueue_paper_order` | preflight/市场环境/策略审批/risk capacity 后创建 BUY pending order |
+| 退出扫描 | `monitor_paper_exits_once` | `ensure_schema`, `list_open_paper_positions`, `record_paper_event`, `enqueue_paper_exit_order` | 止损/止盈/行为退出/尾盘退出产生 SELL pending order |
+| 策略委托撮合 | `match_pending_paper_orders_once` | `expire_pending_paper_orders`, `list_pending_paper_orders`, fill/no-fill queries, `record_paper_no_fill`, `apply_paper_fill` / `apply_paper_exit_fill` | 下一根已完成 1m Bar，价格边界/成交量元数据/参与率检查后部分或全部成交 |
+| 退化评估 | `FusionPaperDegradationService.evaluate_once` | closed-position query, approval evidence query, `insert_paper_degradation_alerts` | 只告警，不自动切换策略或审批 |
+| 手动 Paper 撮合 | Runtime callback `manual_paper.match_pending(period="15")` | 走 Manual Paper 独立 ledger/matching path | 与 Fusion 策略账本分离，不应混算 |
+
+### 12.3 已确认的事务与幂等保护
+
+- BUY `enqueue_paper_order` 使用由 strategy/version/code/regime/variant/position/signal timestamp 构造的 SHA-256 signal_key；订单与 created lifecycle event 同一写入流程；唯一键冲突读取既有订单返回 idempotent reuse。
+- SELL `enqueue_paper_exit_order` 在 `BEGIN IMMEDIATE` 内读取持仓、计算已有 pending SELL reservation、检查可卖数量、写订单与 created event；可避免并发退出重复占用同一持仓数量。
+- BUY `apply_paper_fill` 和 SELL `apply_paper_exit_fill` 都在 `BEGIN IMMEDIATE` 后重读订单；按 (order_id, bar_at) 幂等重放；同订单成交 Bar 必须递增；校验信号时间、到期时间、剩余数量、成交量可信度与参与率。
+- BUY Fill、持仓数量/均价/费用、订单累计成交、生命周期事件、entry event、Fill result_json 在同一 SQLite transaction commit；SELL Fill、持仓减量/成本费用分摊/已实现盈亏、订单累计成交、生命周期事件、exit event、Fill result_json 也在同一 transaction commit。
+- SELL 的成本和入场费用按成交数量比例分摊，保留部分退出后剩余持仓及费用；卖出订单创建时按 pending SELL 数量预留可卖数量。
+- no_fill 使用 (order_id, bar_at, reason) 唯一约束，写入 no_fill、paper event、order event 后提交；它不是 Fill，委托继续 pending。
+
+### 12.4 确认的缺陷和设计风险
+
+1. **Runtime 单个大 try/catch 造成阶段级联跳过（RQ-06，P0-04）。** 每轮顺序执行 scan → exits → match strategy orders → match manual orders → degradation → equity snapshot；任一阶段抛异常会跳到整个 loop catch，后续阶段当轮全部不执行。尤其 scan 失败可能同时跳过已有持仓退出监控和 pending order 撮合。整改为每阶段独立 fault boundary、依赖关系声明和 safety priority：exit monitoring 与已有订单撮合不能被 entry scan 异常连带跳过；账本一致性异常则应进入 degraded/suspended，而非吞掉后继续。
+2. **BUY order 与 signal event 非原子（RQ-01/RQ-06，P0-03/P0-04）。** Worker 先调用 `enqueue_paper_order`（提交 order + lifecycle event），再调用 `record_paper_event(signal)`（另一写入）。若第二步失败，pending order 已存在但 signal event 缺失。应将 decision evidence 与 order/lifecycle event 放入一个原子 application command 或 transactional outbox；重试不得重复订单。
+3. **部分数据异常被静默降级（RQ-03/RQ-06）。** 正股映射/行情读取异常在 entry/exit strategy evaluation 中被转换为 `stock_bars=None`，随后仍调用策略评估；策略是否 fail-closed 需明确。持仓行为退出规则异常只 log，之后仍用止损/止盈/尾盘规则继续评估，这是可接受的独立硬风控 fallback，但必须在结果里暴露 degraded evidence，不能只留日志。
+4. **状态异常被计入普通 skipped（RQ-05/RQ-06）。** per-code/per-order/per-position 的广义 `except Exception` 只增加 skipped 并 log。数据库写失败、事务回滚、状态竞争、数据缺失和策略拒绝没有形成可区分的 worker health/outcome；需将 PersistenceFailure/LedgerInvariantViolation/ConcurrencyConflict 设为熔断级错误。
+5. **订单到期状态的并发核验（RQ-01）。** `expire_pending_paper_orders` 先查询候选，再在事务中逐条 conditional update；update status 条件可防止重复终态更新，仍需测试 expire 与 fill/cancel 并发竞态和 lifecycle event 数量恰好一次。
+6. **Worker 缺业务 watermark（RQ-06）。** Runtime 仅记录 last_scan_at/last_result/last_error，没有每个 stage 独立 last-success bar、last processed order cursor、recovery watermark；重启后依靠数据库 order/fill/no_fill 记录扫描重建。需证明大数据窗口、行情缺失和跨日情况下不会跳过或重复 Bar。
+7. **stop/start race 与 stale health（RQ-06）。** stop 在 join 超时后保留 thread reference；start 只在 thread alive 时返回 False，否则替换 Event 并起新线程。需测试旧线程在超时后仍执行 callback 时再次 start 的双线程风险，以及 status/last_error 的同步可见性。
+
+### 12.5 整改任务（可直接交给后续 AI/工程师）
+
+- **FP-01 Runtime stage isolation：** 将每轮 stage 拆为独立执行单元，定义 entry scan、exit monitor、strategy fill matcher、manual matcher、degradation、snapshot 的优先级与依赖；entry scan 异常不得阻断 exits/matching；账本异常进入 DEGRADED/SUSPENDED。验收：逐阶段注入异常，证明其他安全关键阶段按策略继续/停止；stage outcome 独立可观测。
+- **FP-02 Atomic signal/order evidence：** 将 BUY signal decision evidence、order row、created event、signal event 合并至一个 Repository transaction 或 transactional outbox；引入稳定 decision id/idempotency key。验收：在每个写入点 crash/fault injection，重启后不存在 orphan order、duplicate order 或缺失 signal evidence。
+- **FP-03 Failure taxonomy and breaker：** 定义行情不可用、策略拒绝、无成交、并发冲突、数据库不可用、账本不变量破坏等 typed outcomes；持久化错误和账本不一致触发熔断。验收：异常分类表覆盖所有 worker repository calls；每类对应明确 retry/skip/suspend 策略。
+- **FP-04 Fill lifecycle concurrency：** 覆盖 BUY/SELL partial fill、duplicate same bar/same args、same bar/different args、out-of-order bar、expiry-vs-fill、cancel-vs-fill、two concurrent SELL reservations、two concurrent fills、approval revoke。验收：Fill quantity = order filled_quantity = position delta；费用/PnL/FIFO 等式一致；每个状态变更仅一个 lifecycle event。
+- **FP-05 Worker stage watermark/recovery：** 增加 stage-specific last-success timestamps/bar watermarks、worker generation/lease ownership、恢复 reconciliation；禁止仅以 thread running 作为 READY。验收：在 scan、fill commit 前后、snapshot 中途 kill/restart，恢复后无重复/丢失 Fill，差异使 Worker 进入 SUSPENDED。
+- **FP-06 Runtime lifecycle race：** 为 stop timeout、旧线程未退出后 restart、重复 start/stop、shutdown during DB commit 建立 deterministic tests；stop 未完成必须返回结构化 timeout，start 不得创建第二个活动 worker。验收：线程数最多 1，未退出时拒绝 restart，超时清楚显示 stage/thread。
+- **FP-07 V2 Paper caller inventory：** 继续用全仓 Python 静态检索确认 `SQLitePaperAccountRepository.submit_order/record_fill/cancel_order/expire_order/mark_order_bar_processed/reconcile_account` 的 tests/scripts/CLI/worker/service/API callers；当前 Router 核验只确认账户创建、外部 evidence、只读 reconciliation，不能证明全仓 caller 为零。验收：每个 method 列出所有 caller、调用目的、risk gate、idempotency、transaction、exception handling；无 caller 也必须由全仓检索结果与测试/脚本清单证明。
+
+### 12.6 当前结论
+
+Fusion Paper 的 V1 ledger Fill transaction 比早期高层审计描述更完整：BUY/SELL Fill 及 position/order/lifecycle/paper event 在同一 transaction 中提交；主要缺口转为 Worker 阶段隔离、decision/order event 原子性、typed failure/熔断、watermark/recovery 和并发/故障注入证据。P0-03/P0-04 继续进行中。
