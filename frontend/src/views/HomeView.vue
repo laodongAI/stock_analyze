@@ -121,7 +121,6 @@ const alertReplayChart = computed(() => {
     times,
     ohlc: valid.map((row) => [Number(row.open), Number(row.close), Number(row.low), Number(row.high)]),
     volume: valid.map((row) => Number(row.volume || 0)),
-    macd: { dif: [], dea: [], hist: [] },
   };
 });
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(

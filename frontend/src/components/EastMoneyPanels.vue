@@ -12,7 +12,7 @@ interface PanelChart {
   times: string[];
   ohlc: number[][];              // [open, close, low, high]
   volume: number[];
-  macd: { dif: number[]; dea: number[]; hist: number[] };
+  macd?: { dif: number[]; dea: number[]; hist: number[] };
   kdj?: { k: number[]; d: number[]; j: number[] };
   rsi?: (number | null)[];
   ma?: { ma5?: number[]; ma10?: number[]; ma20?: number[] };
@@ -99,7 +99,8 @@ function formatKlineTooltip(params: { dataIndex?: number }[] | { dataIndex?: num
     const v = Array.isArray(values) ? values[index] : null;
     if (typeof v === "number" && Number.isFinite(v)) lines.push(`<div>${row(String(name), price(v))}</div>`);
   });
-  if (cd.macd) lines.push(`<div style="margin-top:5px">${row("DIF", (cd.macd.dif[index] ?? 0).toFixed(3))}${row("DEA", (cd.macd.dea[index] ?? 0).toFixed(3))}${row("MACD", (cd.macd.hist[index] ?? 0).toFixed(3))}</div>`);
+    lines.push(`<div style="margin-top:5px">${row("DIF", cd.macd.dif[index] == null ? "--" : cd.macd.dif[index].toFixed(3))}${row("DEA", cd.macd.dea[index] == null ? "--" : cd.macd.dea[index].toFixed(3))}${row("MACD", cd.macd.hist[index] == null ? "--" : cd.macd.hist[index].toFixed(3))}</div>`);
+  }
   if (cd.kdj) lines.push(`<div>${row("K", (cd.kdj.k[index] ?? 0).toFixed(2))}${row("D", (cd.kdj.d[index] ?? 0).toFixed(2))}${row("J", (cd.kdj.j[index] ?? 0).toFixed(2))}</div>`);
   if (cd.vwap?.[index] != null) lines.push(`<div>${row("均价", price(cd.vwap[index]!))}</div>`);
   if (cd.rsi?.[index] != null) lines.push(`<div>${row("RSI", cd.rsi[index]!.toFixed(2))}</div>`);
@@ -345,7 +346,7 @@ function render(preserveZoom = false) {
     series.push({ name: "VMA10", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
       data: cachedVma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
   }
-  if (macdIdx > 0) {
+  if (macdIdx > 0 && cd.macd) {
     series.push({ name: "DIF", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
       data: cd.macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
     series.push({ name: "DEA", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
@@ -455,9 +456,9 @@ function updateData() {
     add("VMA5", cachedVma5);
     add("VMA10", cachedVma10);
   }
-  add("DIF", cd.macd.dif);
-  add("DEA", cd.macd.dea);
-  add("MACD", cd.macd.hist);
+  add("DIF", cd.macd?.dif ?? []);
+  add("DEA", cd.macd?.dea ?? []);
+  add("MACD", cd.macd?.hist ?? []);
   if (cd.kdj) {
     add("K", cd.kdj.k);
     add("D", cd.kdj.d);
