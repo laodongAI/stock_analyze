@@ -423,6 +423,29 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
             notes.append("正股当日强势")
         if r["f_size"] >= 70:
             notes.append("剩余规模适中，弹性与流动性平衡")
+        # 将总分的实际因子来源随候选快照保存，避免只展示一个“共振数量”却看不到来源。
+        source_labels = {
+            "value": "双低价值", "safety": "评级/债底",
+            "liquidity": "成交流动性", "momentum": "正股动量", "size": "发行规模",
+        }
+        available_weight = sum(
+            float(weights[k]) for k in weights if pd.notna(r.get(f"f_{k}"))
+        )
+        resonance_sources = []
+        for factor_key, factor_weight in weights.items():
+            factor_score = r.get(f"f_{factor_key}")
+            if pd.isna(factor_score) or float(factor_weight) <= 0:
+                continue
+            contribution = (
+                float(factor_score) * float(factor_weight) / available_weight
+                * float(r["coverage"]) if available_weight > 0 else 0.0
+            )
+            resonance_sources.append({
+                "key": factor_key, "label": source_labels.get(factor_key, factor_key),
+                "score": round(float(factor_score), 1),
+                "weight": round(float(factor_weight), 4),
+                "contribution": round(contribution, 2),
+            })
         rows.append({
             "code": r["code"], "name": r.get("name"), "score": round(float(r["score"]), 1),
             "price": round(float(r["price"]), 3),
@@ -434,6 +457,8 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
             "factors": {k: (round(float(r[f"f_{k}"]), 1)
                             if pd.notna(r[f"f_{k}"]) else None) for k in weights},
             "data_coverage": round(float(r["coverage"]), 2),
+            "resonance_count": len(resonance_sources),
+            "resonance_sources": resonance_sources,
             "strategy_fit": (["价值防守", "波段低吸"] if profile in ("value", "defensive")
                              else ["日线趋势", "正股联动"] if profile == "momentum"
                              else ["按市况自适应"]),

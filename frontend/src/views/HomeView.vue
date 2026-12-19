@@ -327,6 +327,8 @@ interface SelectionRow {
   double_low: number; amount: number | null; stock_chg: number | null; rating: string | null;
   data_coverage: number; factors: Record<string, number | null>;
   strategy_fit: string[]; reasons: string[];
+  resonance_count?: number;
+  resonance_sources?: { key: string; label: string; score: number; weight: number; contribution: number }[];
 }
 const selectionProfile = ref("adaptive");
 const selectionRows = ref<SelectionRow[]>([]);
@@ -744,6 +746,15 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column prop="rating" label="评级" width="65" />
         <el-table-column label="策略适配" min-width="130">
           <template #default="{ row }">{{ row.strategy_fit.join(" / ") }}</template>
+        </el-table-column>        <el-table-column label="多因子来源" min-width="210">
+          <template #default="{ row }">
+            <el-tag v-for="source in (row.resonance_sources || [])" :key="source.key"
+                    size="small" effect="plain" style="margin:2px"
+                    :title="`因子分 ${source.score} · 权重 ${(source.weight * 100).toFixed(0)}% · 贡献 ${source.contribution}`">
+              {{ source.label }}
+            </el-tag>
+            <span v-if="!row.resonance_sources?.length" class="hint">来源证据缺失</span>
+          </template>
         </el-table-column>
         <el-table-column label="原因" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ row.reasons.join("；") || "需人工复核因子覆盖" }}</template>
