@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
 
+from backend.strategy_v2.application.errors import StrategyConflictError
 from backend.strategy_v2.application.serialization import content_hash
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
@@ -159,35 +161,91 @@ def import_strategy_document(repository: Any, path: str | Path, *, dry_run: bool
             "message": "该文件摘要已有成功导入回执，未重复写入。",
         }
     plan = plan_strategy_import(repository, document)
+    before_snapshot = repository.strategy_import_snapshot(document["namespace"])
     report: dict[str, Any] = {
         "status": "dry_run" if dry_run else "applied",
         "namespace": document["namespace"],
         "file_sha256": file_sha256,
         "strategy_count": len(document["strategies"]),
         "plan": plan,
+        "database_before": before_snapshot,
         "created": 0, "versions_appended": 0, "unchanged": 0,
+        "recovered_conflicts": 0,
     }
     if dry_run:
         return report
 
-    for item, action in zip(document["strategies"], plan, strict=True):
-        if action["action"] == "already_present":
-            report["unchanged"] += 1
-            continue
-        if action["action"] == "create_asset":
-            repository.create_asset(
-                name=item["name"], strategy_type=item["strategy_type"],
-                description=item["description"], expression=item["expression"],
-                validation=item["validation"], metadata=item["metadata"],
-            )
-            report["created"] += 1
+    # Each strategy is an idempotent unit. If another importer wins the race,
+    # refresh the plan and continue from the committed database state.
+    for item in document["strategies"]:
+        for attempt in range(3):
+            action = plan_strategy_import(
+                repository,
+                {"namespace": document["namespace"], "strategies": [item]},
+            )[0]
+            if action["action"] == "already_present":
+                report["unchanged"] += 1
+                break
+            try:
+                if action["action"] == "create_asset":
+                    repository.create_asset(
+                        name=item["name"], strategy_type=item["strategy_type"],
+                        description=item["description"], expression=item["expression"],
+                        validation=item["validation"], metadata=item["metadata"],
+                    )
+                    report["created"] += 1
+                else:
+                    repository.create_version(
+                        action["asset_id"], expression=item["expression"],
+                        validation=item["validation"], metadata=item["metadata"],
+                        name=item["name"], description=item["description"],
+                    )
+                    report["versions_appended"] += 1
+                break
+            except (sqlite3.IntegrityError, StrategyConflictError):
+                if attempt == 2:
+                    raise
+                report["recovered_conflicts"] += 1
         else:
-            repository.create_version(
-                action["asset_id"], expression=item["expression"],
-                validation=item["validation"], metadata=item["metadata"],
-                name=item["name"], description=item["description"],
-            )
-            report["versions_appended"] += 1
+            raise RuntimeError(f"策略 {item['strategy_id']} 并发冲突后无法恢复")
+
+    after_snapshot = repository.strategy_import_snapshot(document["namespace"])
+    verified: list[dict[str, Any]] = []
+    for item in document["strategies"]:
+        asset = repository.find_asset_by_import_identity(
+            document["namespace"], item["strategy_id"],
+        )
+        if asset is None:
+            raise RuntimeError(f"导入后核对失败：策略资产不存在 {item['strategy_id']}")
+        expected = content_hash({
+            "expression": item["expression"],
+            "metadata": item["metadata"],
+            "dependencies": _dependencies(
+                item["validation"], item["metadata"], include_native_contract=True,
+            ),
+        })
+        versions = repository.list_versions(asset["asset_id"])
+        if not any(version["content_hash"] == expected for version in versions):
+            raise RuntimeError(f"导入后核对失败：策略版本摘要不存在 {item['strategy_id']}")
+        verified.append({
+            "strategy_id": item["strategy_id"], "asset_id": asset["asset_id"],
+            "content_hash": expected, "version_count": len(versions),
+        })
+    report["database_after"] = after_snapshot
+    report["verified_strategies"] = verified
+    report["database_delta"] = {
+        "assets": after_snapshot["asset_count"] - before_snapshot["asset_count"],
+        "versions": after_snapshot["version_count"] - before_snapshot["version_count"],
+    }
+    report["verification"] = {
+        "all_strategy_versions_present": len(verified) == len(document["strategies"]),
+        "snapshot_digest_changed_or_empty_import": (
+            after_snapshot["content_sha256"] != before_snapshot["content_sha256"]
+            or not document["strategies"]
+        ),
+    }
+    if not report["verification"]["all_strategy_versions_present"]:
+        raise RuntimeError("导入后数据库核对未通过，未写入成功回执")
 
     repository.record_strategy_data_import(
         file_sha256=file_sha256, source_path=str(Path(path).expanduser().resolve()),
