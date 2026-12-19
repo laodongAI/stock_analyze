@@ -148,7 +148,8 @@ class SQLiteStrategyRepository:
         return self.get_version(asset_id,1)
 
     def create_version(self, asset_id: str, *, expression: Mapping[str,Any],
-                       validation: Mapping[str,Any], metadata: Mapping[str,Any]|None=None) -> dict[str,Any]:
+                       validation: Mapping[str,Any], metadata: Mapping[str,Any]|None=None,
+                       name: str | None = None, description: str | None = None) -> dict[str,Any]:
         meta=dict(metadata or {})
         deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars","node_contracts","feature_contracts","feature_contract_manifest_hash","node_contract_manifest_hash")}
         contract = meta.get("native_contract", {})
@@ -178,7 +179,11 @@ class SQLiteStrategyRepository:
                 (asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,version,parent_version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
-            db.execute("UPDATE strategy_assets SET updated_at=? WHERE asset_id=?",(now,asset_id))
+            db.execute(
+                "UPDATE strategy_assets SET name=?,description=?,updated_at=? WHERE asset_id=?",
+                (name.strip() if isinstance(name, str) and name.strip() else None,
+                 description if description is not None else None, now, asset_id),
+            ) if name is not None or description is not None else None
         return self.get_version(asset_id,version)
 
     def list_assets(self, *, strategy_type: str | None = None, limit: int = 100, offset: int = 0) -> list[dict[str,Any]]:
