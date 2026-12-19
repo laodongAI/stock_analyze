@@ -198,6 +198,26 @@ class SQLiteStrategyRepository:
                 (asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at)
                 VALUES(?,?,?,?,?,?,?,?)""",
                 (asset_id,version,parent_version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
+            import_identity = meta.get("import_identity")
+            if import_identity is not None:
+                if (not isinstance(import_identity, Mapping)
+                        or not isinstance(import_identity.get("namespace"), str)
+                        or not import_identity["namespace"].strip()
+                        or not isinstance(import_identity.get("strategy_id"), str)
+                        or not import_identity["strategy_id"].strip()):
+                    raise ValueError("import_identity 必须包含非空 namespace 和 strategy_id")
+                db.execute(
+                    "INSERT INTO strategy_asset_import_identities(namespace,strategy_id,asset_id,created_at) VALUES(?,?,?,?) "
+                    "ON CONFLICT(namespace,strategy_id) DO UPDATE SET asset_id=excluded.asset_id "
+                    "WHERE strategy_asset_import_identities.asset_id=excluded.asset_id",
+                    (import_identity["namespace"].strip(), import_identity["strategy_id"].strip(), asset_id, now),
+                )
+                owner = db.execute(
+                    "SELECT asset_id FROM strategy_asset_import_identities WHERE namespace=? AND strategy_id=?",
+                    (import_identity["namespace"].strip(), import_identity["strategy_id"].strip()),
+                ).fetchone()
+                if owner is None or owner["asset_id"] != asset_id:
+                    raise StrategyConflictError("策略导入身份已绑定到其他资产，拒绝覆盖")
             if name is not None or description is not None:
                 db.execute(
                     "UPDATE strategy_assets SET name=COALESCE(?,name),description=COALESCE(?,description),updated_at=? WHERE asset_id=?",
