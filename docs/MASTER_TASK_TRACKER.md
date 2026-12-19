@@ -253,3 +253,51 @@ RQ-06 必须实现独立 `_safe_stop(name, hook, timeout)` 包装：捕获每个
 
 
 **最新 CI 核验（main `08dd9047b6ce5d1a0fe26f141f412925ce9b2912`）：** GitHub Actions run `50443412618`（CI）、`50443412612`（Windows compatibility）、`50443412601`（Runner allocation probe）均为 failure；逐 job 读取后确认所有 job 的 `runner_id=0`、`runner_name` 为空、`steps=[]`。这是 Runner allocation failure，不是代码测试结果。
+
+## 9. 2026-12-19 增量核验：main 48cf957adefe6460632331460800bdad8068a526
+
+### 9.1 V2 Paper 原生写操作调用边界进一步确认
+
+本次重新读取当前 main 的 backend/strategy_v2/infrastructure/paper_account_repository.py、backend/api/v1/routers/strategy_v2.py、backend/strategy_v2/api/router.py、backend/app/strategy_v2_composition.py。
+
+- SQLitePaperAccountRepository 仍定义原生 submit_order()、record_fill()、cancel_order()，并在 repository 内执行订单/Fill/FIFO/ledger 的事务性写入。
+- 当前 V2 API Router 暴露账户、外部委托映射、外部成交 evidence、reconciliation 等功能，但未发现原生 Paper submit/fill/cancel 的 Router 入口。
+- 兼容 backend/strategy_v2/api/router.py 只是转发至 V1 Router 实现，不是第二套独立 Paper API。
+- Composition Root 对 repository 的注入不能证明执行服务被调用。仍需继续核查所有 Python 源码、测试、脚本和动态依赖装配中的直接调用点；GitHub 代码搜索本轮未返回可用索引结果，因此不能把“搜索无结果”作为“零调用方”的证明。
+
+RQ-09 当前应标记为“Repository 写能力存在、Router 原生写入口缺失、完整调用方清点未完成”。后续实现必须新增 Application use case，不允许 Router 直接调用 repository 写方法；也不得把 external evidence candidate 直接转换成内部 Fill。
+
+### 9.2 Worker Supervisor 具体故障语义
+
+当前 worker_supervisor.py 的 rollback tuple 是立即求值的 tuple expression，不是延迟执行的 hook 清单。任何一个 stop hook 抛异常都会中断 tuple 构造，后续 hooks 不会执行；rollback exception 还可能覆盖最初的 startup exception。
+
+正常 stop 同样逐条直接调用，某个 hook 抛异常后不会生成最终 result，也不会执行后续 checkpoint join 和 _services_started 汇总。返回 False/timeout 的 hook 与抛异常是不同故障类别，当前代码没有统一的结构化结果模型。
+
+RQ-06 实现设计补充：
+1. 把 hook 表定义成 (name, callable, timeout) 数据，不在构造表时调用函数。
+2. 用单一 _safe_stop 执行每项；每项独立 try/except，记录开始/结束时间、耗时、返回值、异常类型、异常消息和 traceback。
+3. 标准结果状态至少为 stopped / timeout / raised / unknown；不能将 truthy/falsey 未解释结果直接折叠成一个布尔值。
+4. 对 data_scope 这种返回 dict 的 stop hook，使用显式 adapter 将 stopped、错误信息和未知字段保留，不可直接 bool(dict) 判定成功。
+5. 所有 stop hooks 执行完毕后再停止/等待 WAL checkpoint，最后统一计算 all_stopped。
+6. 启动失败时保留 startup exception 为主异常；rollback failures 作为结构化附加信息记录，绝不覆盖主异常。
+7. 任一 hook raised/timeout/unknown 时 all_stopped=false，服务 ownership 不得清除；重入 start 必须明确拒绝或进入恢复流程，不能只依赖一个布尔变量。
+8. 对每个 hook 注入抛错和超时测试；覆盖多个 hook 连续失败、部分启动失败、checkpoint 未退出、重复 start/stop。
+
+### 9.3 CI 最新状态（当前 main SHA）
+
+当前 main 对应最新三个 workflow runs：CI 50443808349；Windows compatibility 50443808350；Runner allocation probe 50443808395。
+
+Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name 为空、steps=[]；Windows job 155646072025，runner_id=0、runner_name 为空、steps=[]。
+
+三个 workflow 均为 completed/failure，但 probe 已直接证明没有分配 Runner、没有执行 steps；CI/Windows 对应 jobs 也必须以 job 级 runner_id/steps 核验，不得仅凭 workflow conclusion 推断代码失败或通过。
+
+### 9.4 本轮状态
+
+- P0-03：继续进行中；V2 Paper Router 边界已复核，但所有仓储方法调用方/六条链路的完整调用图尚未全部闭合。
+- P0-04：继续进行中；Supervisor 的 stop hook 抛错中断、启动异常遮蔽风险已明确到实现级要求；其他 Worker 的逐项重试/lease/checkpoint/副作用审计仍需完成。
+- RQ-06：设计细化，尚未实现。
+- RQ-09：设计细化，尚未实现。
+- P0-05：仍待本地验收；没有访问本地 SQLite。
+- P6-01/P6-02：仍阻塞；当前 main 对应 workflow 未提供真实 Runner 执行证据。
+
+本轮只做源码与 workflow 元数据核验，没有修改交易逻辑、数据库 schema 或自动交易开关，也没有运行本地测试。
