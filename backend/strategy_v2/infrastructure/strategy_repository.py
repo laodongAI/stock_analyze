@@ -393,6 +393,11 @@ class SQLiteStrategyRepository:
     def find_asset_by_import_identity(self, namespace: str, strategy_id: str) -> dict[str, Any] | None:
         """Find a stable imported asset identity, including pre-index legacy imports."""
         with closing(self._connect()) as connection, connection as db:
+            assets_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_assets'"
+            ).fetchone()
+            if assets_table is None:
+                return None
             table = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_asset_import_identities'"
             ).fetchone()
@@ -419,6 +424,17 @@ class SQLiteStrategyRepository:
     def strategy_import_snapshot(self, namespace: str) -> dict[str, Any]:
         """Return a deterministic before/after inventory for one import namespace."""
         with closing(self._connect()) as connection, connection as db:
+            tables = {
+                str(row["name"]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('strategy_assets','strategy_versions')"
+                )
+            }
+            if tables != {"strategy_assets", "strategy_versions"}:
+                empty = canonical_json([])
+                return {
+                    "asset_count": 0, "version_count": 0,
+                    "content_sha256": hashlib.sha256(empty.encode("utf-8")).hexdigest(),
+                }
             rows = db.execute(
                 """SELECT a.asset_id,a.name,a.strategy_type,a.description,
                           v.version,v.content_hash,v.metadata_json
