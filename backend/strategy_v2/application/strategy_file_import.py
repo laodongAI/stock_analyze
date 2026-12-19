@@ -123,7 +123,7 @@ def plan_strategy_import(repository: Any, document: Mapping[str, Any]) -> list[d
             "expression": item["expression"],
             "metadata": item["metadata"],
             "dependencies": _dependencies(
-                item["validation"], item["metadata"], include_native_contract=False,
+                item["validation"], item["metadata"], include_native_contract=True,
             ),
         })
         if any(version["content_hash"] == expected for version in versions):
