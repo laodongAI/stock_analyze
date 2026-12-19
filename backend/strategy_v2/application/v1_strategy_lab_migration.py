@@ -64,6 +64,12 @@ def import_strategy_lab_research_native(
             key: value for key, value in item.items()
             if key not in {"source_digest", "source"}
         }
+        definition["equivalence"] = {
+            "scope": "native_trade_execution",
+            "status": "unsupported",
+            "label": "暂不支持",
+            "preservation_status": "research_definition_preserved",
+        }
         record = {
             "source_id": source_id, "source_version": source_version,
             "source_digest": digest, "research_kind": kind,
