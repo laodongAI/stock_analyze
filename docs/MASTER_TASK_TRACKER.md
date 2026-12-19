@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `79db1eb2f923b6e01f0131c03ea14c4395e66df6`  
+> **最近核对基线：** `c5016fe1015edc3a005ff907e5cfd78f88d1a359`  
 > **最近更新：** 2026-12-19  
 > **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -154,8 +154,11 @@
 - `backend/api/v1/routers/strategy_sets.py`：V1 Run create/prepare/start/stop/signals/queue/process/cancel；Strategy Set engine start/stop 与 paper version activation。
 - `backend/api/v1/routers/strategy_v2.py`：V2 backtest/paper accounts、external order mappings/deals sync/reconciliation 与 V1 migration endpoints。
 - `backend/api/v1/routers/paper_methods.py`：Fusion Paper 方法配置/账户查询；自动扫描与撮合由后台 Worker 驱动。
+- `tests/test_strategy_set_live.py`：现有覆盖正常启动/决策/成交/重启恢复/在途委托恢复，但未见 `_sink` 持久化异常故障注入测试；`tests/test_strategy_set_live_application.py` 仅覆盖 composition ports/calendar。
+- `tests/test_strategy_run_execution.py`：源码包含 Fill 事务失败回滚、子进程在成交事务提交前崩溃恢复、部分成交后撤单/过期等用例；`tests/test_manual_paper_sqlite_concurrency.py` 包含并发卖出/止损与 Worker 重启后 outbox 恢复用例。此处仅审阅测试源码，未执行。
+- `tests/test_fusion_paper_runtime.py` 目前主要覆盖 runtime orchestration/status；需继续核对 worker 的异常、并发和 ledger 失败用例。
 - `backend/app/worker_supervisor.py` + `backend/stock_analysis/ops.py`：监督线程启动/停止与 Redis/Mongo 自动拉起，不是交易执行持久化状态机。
 
-**证据边界：** 以上为 `main` 源码审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。
+**证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。针对 `c5016fe1015edc3a005ff907e5cfd78f88d1a359` 未检索到对应 `push` workflow run；需核对 Actions 是否配置/启用，不能把“无 run”解释为 CI 通过。
 
 **任务状态以本文件为准；聊天中的进度说明必须与本文件一致。**
