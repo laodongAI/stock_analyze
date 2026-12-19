@@ -189,3 +189,64 @@
 **证据边界：** 以上为 `main` 源码和测试定义静态审计，不代表测试已执行，也不能证明本地 SQLite 账本、真实券商或 Windows Runner 的行为。工作流已确认配置并触发；CI/Windows jobs 多次在分配 Runner 前失败（`runner_id=0`、无 steps），因此 CI 结果不能评价代码。另发现 V1 数据库存在 `V1_MARKET_DB_PATH` 与固定 `store.DB_PATH` 双入口，需本机环境核对。
 
 **任务状态以本文件为准；聊天中的进度说明必须与本文件一致。**
+
+
+## 8. 2026-12-19 追加审计：Strategy Set Live / V2 Paper / Worker 生命周期
+
+本节是对第 7 节远端静态证据的增量补充，核对基线为本节对应提交。只记录源码可直接证明的事实；未运行测试，不代表运行时验收。
+
+### 8.1 Strategy Set Live：确认内存先变更、账本分步写入
+
+核对文件：
+- `backend/application/services/strategy_set_live_engine.py`
+- `backend/application/services/legacy_strategy_set_engine.py`
+
+已确认的执行顺序：
+1. `Session._apply_fill()` 在内存中创建/修改 Position、数量、成本、费用、现金、订单累计成交量，并将 Fill append 到 `self.fills`、更新计数。
+2. 随后分别调用 `_persist("position")`、`_persist("fill")`、`_persist_order()`、`_persist("account")`；平仓还会另外写 trade 与 closed position。
+3. `_finish_order()` 在内存先改订单状态并从 pending 移除，再写订单。
+4. `_close_position()` 先 append trade，再写 trade，随后更新 exit_slot、从 positions 删除，再写 closed position。
+5. 上层 `RuleSetLiveEngine._sink()` 对各写入分支捕获异常，仅记录日志，不向 Session 传播；因此 Session 不知道某个 sink 是否失败，可能继续下一轮。
+
+结论：RQ-01 不只是“给现有 sink 加 try/except 或重试”。必须将一次成交/订单状态转换建模为不可变 TransitionProposal，由单一 repository transaction 写入所有相关账本行及 outbox/idempotency receipt；只有 commit 成功后才 apply 内存状态。任何写入/commit 失败时，Session 不得继续执行该 transition，且对应 strategy scope 至少 DEGRADED，出现账本状态不确定时 SUSPENDED。由于 `rs_*` 表结构、约束和现有写入方必须结合 P0-05 本地 DB 审计后才能确定，本阶段禁止直接改 DDL 或迁移账本。
+
+必须新增故障测试：position 写失败、fill 写失败、order 写失败、account 写失败、trade/closed-position 写失败、commit 失败、commit 成功但响应丢失、重复重放、进程在 commit 前/后崩溃、重启重建内存与账本逐字段一致。已有 `tests/test_strategy_set_live.py` 正常恢复测试不能替代上述故障矩阵。
+
+### 8.2 V2 Paper：当前 Router 未提供原生 submit/fill/cancel 写入 API
+
+核对文件：
+- `backend/strategy_v2/infrastructure/paper_account_repository.py`
+- `backend/api/v1/routers/strategy_v2.py`
+- `backend/strategy_v2/application/external_broker_ingestion.py`
+- `backend/app/strategy_v2_composition.py`
+
+源码核对结果：
+- Repository 定义 `submit_order()`、`record_fill()`、`cancel_order()`，这些是写入能力，不等于已接入执行链。
+- 当前 `strategy_v2.py` 的 Paper 路由可见账户创建/查询/对账、外部委托映射、外部成交证据导入/同步和 run reconciliation；没有调用上述三个原生订单写方法的 API 路由。
+- `ExternalBrokerEvidenceIngestionService.ingest_deals()/sync_from_ocr()` 调用 `evidence.persist_candidates()`，只持久化外部成交候选证据；不会调用 `paper_account_repository.record_fill()`，也不会将候选直接转为内部 Fill。
+- Composition Root 将 Paper repository 注入 timeline/review/reconciliation 等查询或重建服务；仅有依赖注入不证明原生订单执行已接通。
+
+结论：P0-03 的 V2 Paper 写路径核对可收敛为“当前 Router 未暴露原生 submit/fill/cancel，现有外部成交导入是 evidence-only”。仍需完成全仓调用方核对（包括测试、非 Router service、脚本和潜在 Worker），然后将 RQ-09 明确为缺失的 Application execution use case，而非直接把 Repository 方法暴露给 API。未来执行服务必须负责策略上下文校验、风险 assessment/admission、账户/订单锁、幂等、预留资金、状态机、事务和事件；外部成交需经过唯一映射及人工/自动准入审核，再按真实成交拆分写 Fill。不能直接把 OCR/券商候选当内部成交。
+
+### 8.3 Worker Supervisor：启动回滚与停止链路仍有单点中断风险
+
+核对文件：`backend/app/worker_supervisor.py`
+
+已确认：
+- `start_background_services()` 的异常回滚将多个 `stop_*()` 调用直接放入 tuple。Python 会在构造 tuple 时按顺序立即执行；任一 stop hook 抛异常，后续元素不会执行，且原始启动异常可能被回滚异常遮蔽。
+- `stop_background_services()` 也是直接顺序调用 stop hooks，没有逐 hook try/except 隔离；某一 stop hook 抛异常时，后续 Worker、WAL checkpoint 和最终状态汇总都可能无法执行。
+- 正常返回 False/timeout 的停止结果有汇总，但“stop hook 抛异常”与“线程未在 timeout 内结束”是不同故障，当前处理不等价。
+- `_services_started` 的最终值依赖所有停止结果；需要验证部分启动失败、回滚不完整后是否仍可安全重入，以及新 lifespan 是否会误认为服务已启动。
+
+RQ-06 必须实现独立 `_safe_stop(name, hook, timeout)` 包装：捕获每个 hook 的异常、记录完整异常类型/堆栈/耗时/返回值；无论前一个 hook 成败，都继续执行其余 hook；返回结构区分 stopped、timeout、raised、unknown。启动失败时保留原始 startup exception，并把 rollback failures 附加为结构化信息；回滚未完全成功时保持 ownership/health 状态为 degraded，禁止误报 all_stopped。测试要覆盖每个 stop hook 单独抛错、多个 hook 连续抛错、join timeout、重复 start/stop、部分启动失败、checkpoint 线程未退出。
+
+### 8.4 本轮状态变化
+
+- P0-03：仍为“进行中”。已进一步确认 Strategy Set Live 原子性缺陷和 V2 Paper 原生写入口缺失；尚未形成所有路由/服务/仓储/Worker 的全仓完整调用图。
+- P0-04：仍为“进行中”。Supervisor 启动回滚/停止流程单点异常中断已由源码直接确认；尚未核对每个 Worker 的 heartbeat/lease/checkpoint/重试与业务副作用。
+- RQ-01、RQ-06：需求更具体，但仍未实现。
+- RQ-09：进一步确认 V2 Router 当前没有原生 submit/fill/cancel 路由，外部成交 ingestion 仅保存证据候选。
+- P0-05：仍为“待本地验收”；本轮未读取本机 SQLite 文件。
+- P6-01/P6-02：仍为“阻塞”；本轮未取得真实 Runner steps/pytest/build 证据。
+
+**禁止误读：** 本节是远端源码静态审计，不是测试执行报告；不代表任何本地数据库、Windows、真实券商或 CI 验收通过。
