@@ -387,3 +387,10 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 - P0-05 仍待 Windows 本地双库只读审计 JSON；没有访问用户本地 SQLite。
 - P0-06 仍未开始；必须等待 P0-03/P0-04/P0-05 证据齐备并评审。
 - 未修改交易逻辑、未修改数据库 schema、未启用自动交易；本轮只更新审计文档和任务追踪。
+
+
+### 11.4 V2 Paper Router 逐端点核验补充
+
+继续核对 `backend/api/v1/routers/strategy_v2.py` 与 `backend/strategy_v2/application/external_broker_ingestion.py`，并已写入 P0-03 报告第 11 节：当前 Router 的 Paper 写入口包括账户创建（Repository.create_account）及 external order mapping/evidence candidate ingestion；另有账户/订单证据查询和只读 reconciliation。没有发现原生 Paper submit/fill/cancel API/Application use case。外部成交导入只执行 normalize + evidence.persist_candidates，不调用 Paper Repository 的 submit_order/record_fill。仍需全仓 caller 搜索，不能将未发现 Router 接线扩大解释为 Repository 方法零调用方。
+
+对应风险需求：RQ-03（全入口 admission）、RQ-05（对账 mismatch 的 Guard 行为）、RQ-09（Paper 原生执行应用服务与外部 evidence 转 Fill 的显式流程）。P0-03 继续进行中。
