@@ -13,6 +13,7 @@
 import hashlib
 import json
 import threading
+from pathlib import Path
 import time
 import traceback
 from collections import deque
@@ -32,6 +33,49 @@ from .store import is_trading_time
 
 # 模块日志器
 log = get_logger("alerts")
+
+
+def _alert_snapshot_directory() -> Path:
+    return Path(store.DB_PATH).resolve().parent / "alert_snapshots"
+
+
+def _alert_snapshot_id_from_archive(value: str | None) -> str | None:
+    try:
+        payload = json.loads(value or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    snapshot_id = str(payload.get("_alert_snapshot_id") or "")
+    return snapshot_id if len(snapshot_id) == 64 and all(c in "0123456789abcdef" for c in snapshot_id) else None
+
+
+def _write_alert_snapshot(snapshot_id: str, snapshot: dict) -> None:
+    directory = _alert_snapshot_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{snapshot_id}.json"
+    temporary = directory / f".{snapshot_id}.{threading.get_ident()}.tmp"
+    payload = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), default=str)
+    temporary.write_text(payload, encoding="utf-8")
+    temporary.replace(target)
+
+
+def _cleanup_orphan_alert_snapshots(connection) -> None:
+    directory = _alert_snapshot_directory()
+    if not directory.exists():
+        return
+    rows = connection.execute("SELECT dedup_extra FROM recent_alert").fetchall()
+    active = {
+        snapshot_id for (archive_value,) in rows
+        if (snapshot_id := _alert_snapshot_id_from_archive(archive_value))
+    }
+    for path in directory.glob("*.json"):
+        if path.stem not in active:
+            try:
+                path.unlink()
+            except OSError:
+                log.warning("清理孤立预警快照失败：%s", path, exc_info=True)
 
 
 def _alert_snapshot_frame(frame, limit: int = 240):
@@ -225,10 +269,6 @@ class AlertEngine:
     CREATE TABLE IF NOT EXISTS recent_alert(
       id INTEGER PRIMARY KEY AUTOINCREMENT, pushed_at TEXT, code TEXT,
       name TEXT, kind TEXT, detail TEXT, dedup_extra TEXT);
-    CREATE TABLE IF NOT EXISTS alert_evidence(
-      alert_id INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE, schema_version INTEGER NOT NULL,
-      captured_at TEXT NOT NULL, source_as_of TEXT, fingerprint TEXT NOT NULL,
-      evidence_json TEXT NOT NULL);
     """
 
     def _persist_db(self):
@@ -262,46 +302,47 @@ class AlertEngine:
             show_horizon = (datetime.now() - timedelta(hours=24)).strftime(
                 "%Y-%m-%d %H:%M:%S")
             recent = conn.execute(
-                "SELECT a.pushed_at, a.code, a.name, a.kind, a.detail, e.snapshot_id "
-                "FROM recent_alert a LEFT JOIN alert_evidence e ON e.alert_id=a.id "
-                "WHERE a.pushed_at >= ? ORDER BY a.id DESC LIMIT 200",
+                "SELECT pushed_at, code, name, kind, detail, dedup_extra FROM recent_alert "
+                "WHERE pushed_at >= ? ORDER BY id DESC LIMIT 200",
                 (show_horizon,)).fetchall()
-            for pushed_at, code, name, kind, detail, snapshot_id in reversed(recent):
+            for pushed_at, code, name, kind, detail, archive_value in reversed(recent):
+                snapshot_id = _alert_snapshot_id_from_archive(archive_value)
+                available = bool(snapshot_id and (_alert_snapshot_directory() / f"{snapshot_id}.json").is_file())
                 self.alerts.append({"time": (pushed_at or "")[-8:], "ts": pushed_at,
                                     "code": code, "name": name, "kind": kind,
                                     "detail": detail, "snapshot_id": snapshot_id,
-                                    "snapshot_status": "available" if snapshot_id else "missing"})
+                                    "snapshot_status": "available" if available else "missing"})
             log.info("预警状态已恢复：去重 key %d 个，近期预警 %d 条", len(self._seen), len(recent))
         except Exception as exc:
             log.warning("预警状态恢复失败（以空表启动）：%s", exc)
 
     def _persist_push(self, key, now, record, dedup_extra, snapshot=None):
         """把一条推送写入 SQLite（best-effort：失败只记警告，不影响推送主链路）。"""
+        archive_value = dedup_extra
+        if snapshot is not None and record.get("snapshot_id"):
+            try:
+                _write_alert_snapshot(record["snapshot_id"], snapshot)
+                archive_value = json.dumps({
+                    "_alert_snapshot_id": record["snapshot_id"],
+                    "dedup_extra": dedup_extra,
+                }, ensure_ascii=False, separators=(",", ":"))
+            except Exception as exc:
+                log.warning("预警点时快照写入失败（保留预警本身）：%s", exc)
+                record["snapshot_id"] = None
+                record["snapshot_status"] = "missing"
         try:
             conn = self._persist_db()
             with conn:
                 conn.execute("INSERT OR REPLACE INTO alert_seen(key, ts) VALUES (?,?)",
                              (json.dumps(list(key), ensure_ascii=False), now))
-                cursor = conn.execute(
+                conn.execute(
                     "INSERT INTO recent_alert(pushed_at, code, name, kind, detail, dedup_extra) "
                     "VALUES (?,?,?,?,?,?)",
                     (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), record["code"],
-                     record["name"], record["kind"], record["detail"], dedup_extra))
-                alert_id = int(cursor.lastrowid)
-                if snapshot is not None:
-                    evidence_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
-                                                separators=(",", ":"), default=str)
-                    conn.execute(
-                        "INSERT INTO alert_evidence(alert_id,snapshot_id,schema_version,captured_at,"
-                        "source_as_of,fingerprint,evidence_json) VALUES (?,?,?,?,?,?,?)",
-                        (alert_id, record["snapshot_id"], 1, snapshot.get("captured_at"),
-                         snapshot.get("source_as_of"), record["snapshot_id"], evidence_json),
-                    )
-                # 只保留最近 500 条；同步清理不再有父预警的证据记录。
+                     record["name"], record["kind"], record["detail"], archive_value))
                 conn.execute("DELETE FROM recent_alert WHERE id NOT IN "
                              "(SELECT id FROM recent_alert ORDER BY id DESC LIMIT 500)")
-                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
-                             "(SELECT id FROM recent_alert)")
+            _cleanup_orphan_alert_snapshots(conn)
         except Exception as exc:
             log.warning("预警落 SQLite 失败（推送不受影响）：%s", exc)
 
@@ -384,10 +425,9 @@ class AlertEngine:
             with conn:   # with 事务保证 DELETE 提交（历史事故：漏 commit 锁库）
                 cur = conn.execute("DELETE FROM recent_alert WHERE pushed_at < ?",
                                    (cutoff,))
-                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
-                             "(SELECT id FROM recent_alert)")
                 conn.execute("DELETE FROM alert_seen WHERE ts < ?",
                              (time.time() - DEDUP_MINUTES * 120,))
+            _cleanup_orphan_alert_snapshots(conn)
             with self._lock:
                 fresh = [r for r in self.alerts if str(r.get("ts") or "") >= cutoff]
                 dropped_mem = len(self.alerts) - len(fresh)
@@ -472,6 +512,7 @@ class AlertEngine:
                     conn.execute("DELETE FROM recent_alert WHERE kind LIKE '%止损%'")
                 conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
                              "(SELECT id FROM recent_alert)")
+            _cleanup_orphan_alert_snapshots(conn)
         except Exception as exc:
             log.warning("平仓止损预警 SQLite 清理失败（内存已清）：%s", exc)
         if removed:
