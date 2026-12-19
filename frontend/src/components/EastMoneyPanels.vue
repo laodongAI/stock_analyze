@@ -99,6 +99,7 @@ function formatKlineTooltip(params: { dataIndex?: number }[] | { dataIndex?: num
     const v = Array.isArray(values) ? values[index] : null;
     if (typeof v === "number" && Number.isFinite(v)) lines.push(`<div>${row(String(name), price(v))}</div>`);
   });
+  if (cd.macd && [cd.macd.dif?.[index], cd.macd.dea?.[index], cd.macd.hist?.[index]].some((v) => v != null && Number.isFinite(v))) {
     lines.push(`<div style="margin-top:5px">${row("DIF", cd.macd.dif[index] == null ? "--" : cd.macd.dif[index].toFixed(3))}${row("DEA", cd.macd.dea[index] == null ? "--" : cd.macd.dea[index].toFixed(3))}${row("MACD", cd.macd.hist[index] == null ? "--" : cd.macd.hist[index].toFixed(3))}</div>`);
   }
   if (cd.kdj) lines.push(`<div>${row("K", (cd.kdj.k[index] ?? 0).toFixed(2))}${row("D", (cd.kdj.d[index] ?? 0).toFixed(2))}${row("J", (cd.kdj.j[index] ?? 0).toFixed(2))}</div>`);
