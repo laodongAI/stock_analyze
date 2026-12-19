@@ -345,3 +345,10 @@ Runner probe 的两个 Job：Ubuntu job 155646071830，runner_id=0、runner_name
 - P6-01/P6-02：等待当前 queued workflow 分配 Runner。
 
 本轮未改交易逻辑、未改数据库 schema、未启用自动交易、未运行本地 pytest/typecheck/build。
+
+
+### P0-04 追加核验（ops / EastMoney / AlertEngine）
+
+正式报告 docs/P0_04_WORKER_LIFECYCLE_AUDIT.md 已追加第 7 节：ops Redis/Mongo supervisor 实际采用 60s 起步、指数退避至 3600s；EastMoney position auto-sync 为 60s 固定周期、快速同步失败后 reanchor retry 一次、stop join 上限 5s；AlertEngine 恢复持久化去重状态、扫描异常记录 traceback，但手动 scan async daemon thread 未保留 handle。由此修正之前过于笼统的“ops retry 细节待核”结论。以上仍是静态审计，不代表故障注入测试通过。
+
+当前 P0-04 仍进行中：尚需逐项审计剩余 worker 的业务 checkpoint/watermark 和并发停止语义，并且需要实际 Runner 执行测试。P0-03/P0-04 报告链接保持第 10 节；P0-06 领域契约冻结继续等待审计证据与本地双库报告。
