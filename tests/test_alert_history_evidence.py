@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 
 from infrastructure.persistence.repositories.v1_alert_history import (
@@ -56,6 +55,7 @@ def test_alert_push_persists_immutable_point_in_time_evidence(monkeypatch, tmp_p
 def test_legacy_alert_without_snapshot_is_explicitly_unavailable(monkeypatch, tmp_path):
     db_path = tmp_path / "legacy-alert.db"
     monkeypatch.setattr(alerts.store, "connect", lambda: sqlite3.connect(str(db_path)))
+    monkeypatch.setattr(alerts.store, "DB_PATH", str(db_path))
     monkeypatch.setattr(alerts.docstore, "insert_alert", lambda record: None)
 
     engine = alerts.AlertEngine()
