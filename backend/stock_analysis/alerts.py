@@ -10,6 +10,7 @@
 
 同一转债同一类型30分钟不重复报；坎位按节点时间去重。
 """
+import hashlib
 import json
 import threading
 import time
@@ -31,6 +32,19 @@ from .store import is_trading_time
 
 # 模块日志器
 log = get_logger("alerts")
+
+
+def _alert_snapshot_frame(frame, limit: int = 240):
+    """Serialize the exact point-in-time tail used by alert evaluation; never fetch current data here."""
+    if frame is None or not hasattr(frame, "empty") or frame.empty:
+        return []
+    try:
+        return json.loads(frame.tail(max(1, int(limit))).to_json(
+            orient="records", date_format="iso", force_ascii=False,
+        ))
+    except Exception:
+        log.warning("预警快照序列化行情窗口失败", exc_info=True)
+        return []
 
 TOP_N = 20
 SCAN_INTERVAL = 60
@@ -211,6 +225,10 @@ class AlertEngine:
     CREATE TABLE IF NOT EXISTS recent_alert(
       id INTEGER PRIMARY KEY AUTOINCREMENT, pushed_at TEXT, code TEXT,
       name TEXT, kind TEXT, detail TEXT, dedup_extra TEXT);
+    CREATE TABLE IF NOT EXISTS alert_evidence(
+      alert_id INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE, schema_version INTEGER NOT NULL,
+      captured_at TEXT NOT NULL, source_as_of TEXT, fingerprint TEXT NOT NULL,
+      evidence_json TEXT NOT NULL);
     """
 
     def _persist_db(self):
@@ -244,32 +262,46 @@ class AlertEngine:
             show_horizon = (datetime.now() - timedelta(hours=24)).strftime(
                 "%Y-%m-%d %H:%M:%S")
             recent = conn.execute(
-                "SELECT pushed_at, code, name, kind, detail FROM recent_alert "
-                "WHERE pushed_at >= ? ORDER BY id DESC LIMIT 200",
+                "SELECT a.pushed_at, a.code, a.name, a.kind, a.detail, e.snapshot_id "
+                "FROM recent_alert a LEFT JOIN alert_evidence e ON e.alert_id=a.id "
+                "WHERE a.pushed_at >= ? ORDER BY a.id DESC LIMIT 200",
                 (show_horizon,)).fetchall()
-            for pushed_at, code, name, kind, detail in reversed(recent):
+            for pushed_at, code, name, kind, detail, snapshot_id in reversed(recent):
                 self.alerts.append({"time": (pushed_at or "")[-8:], "ts": pushed_at,
                                     "code": code, "name": name, "kind": kind,
-                                    "detail": detail})
+                                    "detail": detail, "snapshot_id": snapshot_id,
+                                    "snapshot_status": "available" if snapshot_id else "missing"})
             log.info("预警状态已恢复：去重 key %d 个，近期预警 %d 条", len(self._seen), len(recent))
         except Exception as exc:
             log.warning("预警状态恢复失败（以空表启动）：%s", exc)
 
-    def _persist_push(self, key, now, record, dedup_extra):
+    def _persist_push(self, key, now, record, dedup_extra, snapshot=None):
         """把一条推送写入 SQLite（best-effort：失败只记警告，不影响推送主链路）。"""
         try:
             conn = self._persist_db()
             with conn:
                 conn.execute("INSERT OR REPLACE INTO alert_seen(key, ts) VALUES (?,?)",
                              (json.dumps(list(key), ensure_ascii=False), now))
-                conn.execute(
+                cursor = conn.execute(
                     "INSERT INTO recent_alert(pushed_at, code, name, kind, detail, dedup_extra) "
                     "VALUES (?,?,?,?,?,?)",
                     (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), record["code"],
                      record["name"], record["kind"], record["detail"], dedup_extra))
-                # 只保留最近 500 条，防止无限膨胀
+                alert_id = int(cursor.lastrowid)
+                if snapshot is not None:
+                    evidence_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":"), default=str)
+                    conn.execute(
+                        "INSERT INTO alert_evidence(alert_id,snapshot_id,schema_version,captured_at,"
+                        "source_as_of,fingerprint,evidence_json) VALUES (?,?,?,?,?,?,?)",
+                        (alert_id, record["snapshot_id"], 1, snapshot.get("captured_at"),
+                         snapshot.get("source_as_of"), record["snapshot_id"], evidence_json),
+                    )
+                # 只保留最近 500 条；同步清理不再有父预警的证据记录。
                 conn.execute("DELETE FROM recent_alert WHERE id NOT IN "
                              "(SELECT id FROM recent_alert ORDER BY id DESC LIMIT 500)")
+                conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
+                             "(SELECT id FROM recent_alert)")
         except Exception as exc:
             log.warning("预警落 SQLite 失败（推送不受影响）：%s", exc)
 
@@ -442,7 +474,7 @@ class AlertEngine:
             log.info("平仓止损预警已自动清理：%d 条（当前在持 %d 只）", removed, len(held))
         return removed
 
-    def push(self, code, name, kind, detail, dedup_extra=""):
+    def push(self, code, name, kind, detail, dedup_extra="", snapshot=None):
         """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
         key = (code, kind, dedup_extra)
         now = time.time()
@@ -453,6 +485,18 @@ class AlertEngine:
                   "ts": pushed_at.isoformat(timespec="seconds"),
                   "code": code, "name": name, "kind": kind,
                   "detail": detail}
+        if snapshot is not None:
+            snapshot = dict(snapshot)
+            snapshot["alert"] = {"code": code, "name": name, "kind": kind,
+                                 "detail": detail, "dedup_extra": dedup_extra}
+            encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), default=str)
+            snapshot_id = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            record["snapshot_id"] = snapshot_id
+            record["snapshot_status"] = "available"
+        else:
+            record["snapshot_id"] = None
+            record["snapshot_status"] = "missing"
         with self._lock:
             # 去重判定与写入必须在同一把锁内：6 个扫描线程 + 止损线程会并发推送同一 (code, kind)
             if now - self._seen.get(key, 0) < DEDUP_MINUTES * 60:
@@ -461,7 +505,7 @@ class AlertEngine:
             self.alerts.appendleft(record)
             self._pushed += 1
         # 持久化到 SQLite（重启恢复用，审计 B11）+ 归档到 MongoDB（best-effort）
-        self._persist_push(key, now, record, dedup_extra)
+        self._persist_push(key, now, record, dedup_extra, snapshot)
         docstore.insert_alert(dict(record, ts=datetime.now().isoformat(timespec="seconds")))
 
     def _opening_watch(self, code, name, df, comp, found):
@@ -515,10 +559,15 @@ class AlertEngine:
         """
         code, name = row["code"], row["name"]
         found = []
+        snapshot_frames = {}
+        signal_evidence = {}
         trading = is_trading_time()
         sh, cyb = idx_daily if idx_daily else (None, None)
+        if sh is not None: snapshot_frames["sh_daily"] = sh
+        if cyb is not None: snapshot_frames["cyb_daily"] = cyb
         try:
             df = fetch_bond_kline(code, "15")   # 与图表同口径：5分钟沉淀重采样，历史更深信号更稳
+            snapshot_frames["bond_15m"] = df
             if trading:
                 rebound = rebound_above_previous_open(df)
                 if rebound:
@@ -527,11 +576,13 @@ class AlertEngine:
                 from .bonds import fetch_index_kline as _fik
                 try:
                     sh15 = _fik("000001", "15")     # 拐点信号的大盘同周期过滤
+                    snapshot_frames["sh_15m"] = sh15
                 except Exception as exc:
                     log.warning("%s 大盘15分钟过滤数据获取失败，本轮拐点信号不带大盘过滤：%s", code, exc)
                     sh15 = None
                 sig = build_signals(df, BOND_MINUTE_PARAMS, sh, cyb, "any", index_min_df=sh15)
                 last = sig.iloc[-1]
+                signal_evidence = {key: last.get(key) for key in ("breakout", "stag_bull", "turn_up", "turn_dn")}
                 if bool(last["breakout"]):
                     found.append((code, name, "放量突破",
                                   f"现价{row['trade']:.2f} 涨{row['changepercent']:.2f}% 突破近32根高点", ""))
@@ -565,6 +616,7 @@ class AlertEngine:
         try:
             if trading:
                 df5 = fetch_bond_minute(code, "5")
+                snapshot_frames["bond_5m"] = df5
                 flip = boundary_flip(df5)
                 if flip:
                     found.append((code, name, flip[0], flip[1], flip[1][:5]))
@@ -577,6 +629,7 @@ class AlertEngine:
         try:
             from .bonds import fetch_bond_daily
             dd = fetch_bond_daily(code)
+            snapshot_frames["bond_daily"] = dd
             if len(dd) >= 25:
                 prev_high = dd["high"].rolling(20).max().shift(1)
                 vol_ma = dd["volume"].rolling(20).mean()
@@ -592,6 +645,7 @@ class AlertEngine:
         # 只在盘中提示，作为短线止盈/不追高依据。
         try:
             df15 = fetch_bond_kline(code, "15")
+            snapshot_frames.setdefault("bond_15m", df15)
             if len(df15) >= 25 and trading:
                 b = df15.iloc[-2] if len(df15) > 1 else None   # 最近一根已完成 bar
                 cur = df15.iloc[-1]
@@ -617,7 +671,52 @@ class AlertEngine:
             elif s_chg >= 1.0 and b_chg >= 1.0:
                 found.append((code, name, "股债共振",
                               f"正股涨{s_chg:.2f}% 转债涨{b_chg:.2f}% 同向走强", ""))
-        return found
+        if not found:
+            return found
+        quote_fields = ("code", "name", "trade", "changepercent", "amount", "volume",
+                        "open", "high", "low", "price")
+        quote = {key: row.get(key) for key in quote_fields if key in row}
+        try:
+            quote = json.loads(pd.Series(quote).to_json(force_ascii=False))
+        except Exception:
+            quote = {"code": code, "name": name}
+        comparison = comp_map.get(code) or {}
+        try:
+            comparison = json.loads(pd.Series(comparison).to_json(force_ascii=False))
+        except Exception:
+            comparison = {}
+        frames = {}
+        for frame_name, frame in snapshot_frames.items():
+            limit = 120 if "daily" in frame_name else 240
+            frames[frame_name] = _alert_snapshot_frame(frame, limit)
+        source_as_of = None
+        try:
+            latest = snapshot_frames.get("bond_15m")
+            if latest is not None and not latest.empty:
+                time_column = "datetime" if "datetime" in latest.columns else "date"
+                if time_column in latest.columns:
+                    source_as_of = pd.Timestamp(latest[time_column].iloc[-1]).isoformat()
+        except Exception:
+            source_as_of = None
+        snapshot = {
+            "schema_version": 1,
+            "snapshot_type": "alert_input_context",
+            "replay_capability": "context_only",
+            "captured_at": datetime.now().isoformat(timespec="seconds"),
+            "source_as_of": source_as_of,
+            "code": code,
+            "quote": quote,
+            "comparison": comparison,
+            "source_frames": frames,
+            "signal_evidence": signal_evidence,
+            "frame_row_counts": {key: len(value) for key, value in frames.items()},
+            "limitations": [
+                "保存预警生成时可获得的行情窗口和判定字段，不读取当前行情补造历史。",
+                "当前快照是上下文回看证据，不代表完整策略代码/全部历史输入的确定性重执行。",
+                "缺失的行情周期保留为空数组，不以当前行情替代。",
+            ],
+        }
+        return [tuple(item) + (snapshot,) for item in found]
 
     def _holdings_codes(self) -> set:
         """真实持仓代码：必须每轮必扫，不能被成交额排名挤掉。"""
