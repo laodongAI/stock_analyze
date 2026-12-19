@@ -880,7 +880,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span>均涨跌 {{ marketEmotion.mean_change_pct == null ? "-" : `${marketEmotion.mean_change_pct.toFixed(2)}%` }}</span>
           <span>中位涨跌 {{ marketEmotion.median_change_pct == null ? "-" : `${marketEmotion.median_change_pct.toFixed(2)}%` }}</span>
         </div>
-        <div class="hint">{{ marketEmotion.quality_note }} · 质量状态：{{ marketEmotion.quality_status }}</div>
+        <div class="hint">{{ marketEmotion.quality_note }} · 涨跌字段覆盖状态：{{ marketEmotion.quality_status }}</div>
       </div>
       <el-alert v-else-if="marketEmotionError" type="warning" :closable="false"
         :title="`全市场统计不可用：${marketEmotionError}`" style="margin-bottom:8px" />
