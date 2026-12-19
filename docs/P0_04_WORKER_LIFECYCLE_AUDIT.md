@@ -178,3 +178,38 @@ backend/stock_analysis/alerts.py：
 ### 7.4 更新后的判断
 
 ops 的服务拉起已有指数退避，不应在总表误记为“无退避”；EastMoney position sync 是固定周期 + 单次 reanchor retry；AlertEngine 有异常捕获和状态恢复，但异步手动扫描 thread 没有 retained handle。上述 worker 仍未经过真实 Windows runner 执行故障测试。
+
+
+## 8. 2026-12-19 追加核验：V2 Backtest Worker 任务租约与恢复边界
+
+依据当前 main 的 `backend/strategy_v2/application/backtest_worker.py` 与 `backend/strategy_v2/infrastructure/backtest_job_repository.py` 逐方法核对。此 Worker 是独立 CLI 进程，不由 ASGI `worker_supervisor` 管理；不得把它算作主 Supervisor 已覆盖的生命周期。
+
+### 8.1 已确认机制
+
+- CLI 参数：默认 poll 2 秒、lease 300 秒；poll 最低 0.2 秒，lease 范围 5–3600 秒；`--once` 可单次处理后退出。DB 路径分别读取 `STRATEGY_V2_DB_PATH` 与 `V1_MARKET_DB_PATH`。
+- `claim_next` 使用 `BEGIN IMMEDIATE`，领取 queued job 或 lease 已过期的 running job；attempt_count 达 max_attempts 时转 failed；每次 claim 写 append-only job event。
+- job 具有唯一 run_id/idempotency_key、request_hash、attempt_count/max_attempts、lease_owner/lease_expires_at；默认最多 3 次尝试。
+- heartbeat 间隔为 lease_seconds/3，限制在 2–30 秒；heartbeat 由独立 daemon thread 执行。
+- `assert_lease` 在回测运行检查点校验 running 状态、owner 和 expiry；`finish` / `fail_or_retry` 也会在事务内拒绝过期或非 owner 写入。
+- 运行抛错时先查询 BacktestRun 是否已到终态；若已终态则只补写 job finish，避免重复执行。若 run 已创建但非终态，自动重放被禁止，job 进入不可重试失败路径。
+- `fail_or_retry` 依据 retryable 与 attempt_count 决定回 queued 或 failed，并写 job event；lease 过期可由后续 claim 接管。
+
+### 8.2 已发现的生命周期风险/未证明事项
+
+1. heartbeat 捕获 `BacktestJobConflict` 会设置 `lease_lost`；其他 heartbeat exception 仅 log，不设置 lease_lost。后续 `lease_guard` 会再次检查 DB lease，但在两次 guard 之间正在执行的长任务是否能及时停止，取决于 BacktestRunService 检查点密度，必须做 lease loss fault injection。
+2. heartbeat thread 在 finally 中 `join(timeout=2)`；没有检查 join 后 thread 是否仍存活，也没有把 heartbeat 未退出作为 worker job 的显式不健康结果。
+3. CLI 主循环没有 stop Event / signal handler / graceful shutdown protocol；正常外部终止依赖进程退出和 lease expiry 接管。需要验证终止时 run 是否已提交、是否产生非终态 run、后续 claim 是否正确阻止重复记账。
+4. Worker 独立于 ASGI Supervisor，缺统一进程 ownership、健康报告、RECOVERING/Guard scope 和启动前账户/订单/Fill 对账；Backtest job lease 不能替代 Paper/交易账本 Execution Guard。
+5. `fail_or_retry` 的 retryable 分类由 worker 对 ValueError/TypeError/AccountError/SuiteRepositoryError/BacktestRunConflict 等异常作区分；需逐类确认数据库不可用、lease loss、策略数据冲突、非终态 run 等异常不会被错误地重试。
+6. 任务租约过期后允许 claim 接管，但需证明旧 Worker 在所有 side-effect checkpoint 前后均被 fencing；只在特定 lease_guard 调用点检查，不足以自动证明整个回测过程无 stale-owner side effect。
+
+### 8.3 新增整改任务与风险需求映射
+
+- **RQ-06 / P0-04：** 将独立 CLI Worker 纳入 Worker Registry/运行清单；增加 stop signal、heartbeat thread join outcome、lease lost 状态、last-success watermark 和结构化 job health。
+- **RQ-05 / P0-04：** job lease 与交易 Execution Guard 分层；lease 失效或 reconciliation mismatch 必须阻断后续风险增加操作，不能把 job lease 当账户级安全状态。
+- **RQ-09 / P0-03：** Paper order/fill worker 与 Backtest job worker 分开建调用图，不能因 backtest worker 有 lease 就推断 Paper execution worker 已接通。
+- **RQ-04 / P2-04：** 回测运行非终态崩溃、终态已提交但 queue ack 丢失、lease expiry、stale owner、duplicate claim 需要 V1/V2 golden-vector 与账本一致性测试。
+
+### 8.4 当前结论
+
+V2 Backtest Worker 具备数据库租约、heartbeat、终态 reconciliation 和有限重试；同时存在 heartbeat 非冲突异常未立即 fencing、join 超时未报告、缺少 graceful stop/统一 Guard 等待验证点。以上为源码静态发现，尚无真实 Runner 故障注入日志。P0-04 继续进行中。
