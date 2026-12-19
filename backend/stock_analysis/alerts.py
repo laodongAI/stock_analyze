@@ -384,6 +384,7 @@ class AlertEngine:
             with conn:   # with 事务保证 DELETE 提交（历史事故：漏 commit 锁库）
                 cur = conn.execute("DELETE FROM recent_alert WHERE pushed_at < ?",
                                    (cutoff,))
+                             "(SELECT id FROM recent_alert)")
                 conn.execute("DELETE FROM alert_evidence WHERE alert_id NOT IN "
                              "(SELECT id FROM recent_alert)")
                 conn.execute("DELETE FROM alert_seen WHERE ts < ?",
