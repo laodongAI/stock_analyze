@@ -6,10 +6,11 @@
 
 项目当前源码中的默认数据库路径：
 
-- V1：`data_cache/store.db`（由 `backend/stock_analysis/store.py` 解析）。
-- V2：`STRATEGY_V2_DB_PATH` 环境变量；未设置时为相对进程工作目录的 `data_cache/strategy_v2.db`（由 `backend/infrastructure/persistence/sqlite/paths.py` 解析）。
+- V1 旧版 Store：`data_cache/store.db`（由 `backend/stock_analysis/store.py` 固定解析，未读取 `V1_MARKET_DB_PATH`）。
+- V1 行情数据库在 V2 Composition Root 中：`V1_MARKET_DB_PATH` 环境变量；未设置时为 `data_cache/store.db`（`backend/app/strategy_v2_composition.py`）。
+- V2 策略数据库：`STRATEGY_V2_DB_PATH` 环境变量；未设置时为相对进程工作目录的 `data_cache/strategy_v2.db`（`backend/app/strategy_v2_composition.py` / `backend/infrastructure/persistence/sqlite/paths.py`）。
 
-如果设置了 `STRATEGY_V2_DB_PATH`，必须使用该变量指向的实际路径，不要误审默认路径。
+**配置一致性检查：** 如果设置了 `V1_MARKET_DB_PATH`，必须与 V1 Store 实际 `data_cache/store.db` 指向同一文件；若不是同一文件，两个 V1 访问入口可能读写不同数据库，必须把两个路径都单独审计并报告差异。设置了 `STRATEGY_V2_DB_PATH` 时也必须审计该变量指向的真实文件，不要误审默认路径。
 
 审计工具：`backend/infrastructure/persistence/sqlite/schema_audit.py`。它使用 SQLite 只读连接采集 schema、列、索引、外键、schema fingerprint、page/freelist、journal mode、user_version；`--row-counts` 会逐表 COUNT。备份通过 SQLite online backup API 完成，并对备份执行 integrity_check。
 
@@ -24,6 +25,11 @@ $env:PYTHONPATH = "$PWD\\backend"
 # 若 V2 使用默认路径：
 $v1 = "data_cache\\store.db"
 $v2 = "data_cache\\strategy_v2.db"
+
+# V1_MARKET_DB_PATH 仅被 V2 Composition Root 使用；若它与 V1 Store 默认路径不同，需另外审计两个文件。
+if ($env:V1_MARKET_DB_PATH) {
+    $v1 = $env:V1_MARKET_DB_PATH
+}
 
 # 若设置了 STRATEGY_V2_DB_PATH，请替换上面的 $v2：
 if ($env:STRATEGY_V2_DB_PATH) {
