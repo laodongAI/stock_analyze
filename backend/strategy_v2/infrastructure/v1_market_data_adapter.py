@@ -41,7 +41,11 @@ class LoadedMarketBars:
 
 
 class V1SQLiteMarketDataAdapter:
-    def __init__(self, database_path: str = "data_cache/store.db") -> None:
+    def __init__(self, database_path: str = "data_cache/store.db", *,
+                 minute_label: str = "open") -> None:
+        if minute_label not in {"open", "close"}:
+            raise ValueError("minute_label must be open or close")
+        self.minute_label = minute_label
         self.database_path = str(Path(database_path).expanduser().resolve())
 
     def _connect(self) -> sqlite3.Connection:
@@ -148,7 +152,7 @@ class V1SQLiteMarketDataAdapter:
                     label = label.replace(tzinfo=EXCHANGE_TZ)
                 else:
                     label = label.astimezone(EXCHANGE_TZ)
-                close_time = label + timedelta(minutes=minutes)
+                close_time = label if self.minute_label == "close" else label + timedelta(minutes=minutes)
                 if close_time > as_of_local or (start_local and close_time < start_local):
                     continue
                 parsed_rows.append((close_time, row))
