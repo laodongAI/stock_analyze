@@ -49,7 +49,8 @@
         "strategy_lab",
         "strategy_set_store",
         "strategy_set_presets",
-        "legacy_typed_strategy"
+        "legacy_typed_strategy",
+        "legacy_typed_orphan_definitions"
       ],
       "properties": {
         "fusion_strategy_version": { "type": "array" },
@@ -57,7 +58,8 @@
         "strategy_lab": { "type": "array" },
         "strategy_set_store": { "type": "array" },
         "strategy_set_presets": { "type": "array" },
-        "legacy_typed_strategy": { "type": "array" }
+        "legacy_typed_strategy": { "type": "array" },
+        "legacy_typed_orphan_definitions": { "type": "array" }
       }
     },
     "historical_records": { "type": "object" },
