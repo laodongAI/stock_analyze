@@ -126,7 +126,7 @@ def market_emotion():
             "flat_count": int((valid == 0).sum()),
             "mean_change_pct": round(float(valid.mean()), 4) if valid_count else None,
             "median_change_pct": round(float(valid.median()), 4) if valid_count else None,
-            "quality_status": "unknown" if age is None else ("complete" if valid_count == total else "partial"),
+            "quality_status": "unknown" if age is None or total == 0 else ("complete" if valid_count == total else "partial"),
             "quality_note": "统计覆盖完整 bond_spot 样本；时间为缓存年龄推算值，非逐标的原始行情时间。",
         }
     except Exception:
@@ -470,6 +470,19 @@ def favorites_set(body: dict = Body(default={})):
         return err("自选超过 1000 只，疑似异常数据")
     from stock_analysis import trading
     trading.config_set("fav_bonds", clean)
+    # 移除自选时同步清理分组成员，避免日后重新加回时意外恢复旧分组。
+    raw_groups = trading.config_get("fav_bond_groups", {})
+    if isinstance(raw_groups, dict):
+        allowed = set(clean)
+        clean_groups = {
+            str(name).strip()[:24]: [
+                str(code).strip().zfill(6) for code in codes
+                if str(code).strip() and str(code).strip().zfill(6) in allowed
+            ]
+            for name, codes in raw_groups.items()
+            if str(name).strip() and isinstance(codes, list)
+        }
+        trading.config_set("fav_bond_groups", clean_groups)
     return {"ok": True, "codes": clean}
 
 
@@ -510,6 +523,7 @@ def favorites_groups_set(body: dict = Body(default={})):
     favorites = trading.config_get("fav_bonds", [])
     allowed = {str(code).strip().zfill(6) for code in (favorites or []) if str(code).strip()}
     groups = {}
+    assigned_codes = set()
     for raw_name, raw_codes in raw_groups.items():
         name = str(raw_name).strip()[:24]
         if not name:
@@ -521,8 +535,9 @@ def favorites_groups_set(body: dict = Body(default={})):
             code = str(raw_code).strip().zfill(6)
             if code_error(code):
                 return err(f"分组 {name} 包含无效代码")
-            if code in allowed and code not in clean:
+            if code in allowed and code not in clean and code not in assigned_codes:
                 clean.append(code)
+                assigned_codes.add(code)
         groups[name] = clean
     trading.config_set("fav_bond_groups", groups)
     return {"ok": True, "groups": groups}
