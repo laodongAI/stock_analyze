@@ -47,8 +47,9 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
         raise ValueError("策略数据文件根节点必须是对象")
     if set(document) - {"schema_version", "namespace", "strategies"}:
         raise ValueError("策略数据文件包含未定义的顶层字段")
-    if document.get("schema_version") != 1:
-        raise ValueError("schema_version 必须为 1")
+    schema_version = document.get("schema_version")
+    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version != 1:
+        raise ValueError("schema_version 必须为整数 1")
     namespace = document.get("namespace")
     strategies = document.get("strategies")
     if not isinstance(namespace, str) or not namespace.strip():
@@ -69,12 +70,13 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
         strategy_id, name, kind = item.get("strategy_id"), item.get("name"), item.get("strategy_type")
         if not isinstance(strategy_id, str) or not strategy_id.strip():
             raise ValueError(f"{prefix}.strategy_id 必须是非空字符串")
+        strategy_id = strategy_id.strip()
         if strategy_id in seen:
             raise ValueError(f"策略标识重复: {strategy_id}")
         seen.add(strategy_id)
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"{prefix}.name 必须是非空字符串")
-        if kind not in _ALLOWED_TYPES:
+        if not isinstance(kind, str) or kind not in _ALLOWED_TYPES:
             raise ValueError(f"{prefix}.strategy_type 必须是 selection/buy/sell/risk")
         expression = item.get("expression")
         if not isinstance(expression, Mapping):
@@ -84,6 +86,9 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
             raise ValueError(f"{prefix}.metadata 必须是对象")
         if "import_identity" in metadata or "import_display" in metadata:
             raise ValueError(f"{prefix}.metadata.import_identity/import_display 是导入器保留字段")
+        description = item.get("description", "")
+        if not isinstance(description, str):
+            raise ValueError(f"{prefix}.description 必须是字符串")
         validation = checker.validate(expression).as_dict()
         if not validation["valid"]:
             issues = validation["issues"]
@@ -92,7 +97,7 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
             "strategy_id": strategy_id,
             "name": name.strip(),
             "strategy_type": kind,
-            "description": str(item.get("description") or ""),
+            "description": description,
             "expression": dict(expression),
             "metadata": {
                 **dict(metadata),
@@ -101,7 +106,7 @@ def load_strategy_document(path: str | Path) -> tuple[dict[str, Any], str]:
                 },
                 "import_display": {
                     "name": name.strip(),
-                    "description": str(item.get("description") or ""),
+                    "description": description,
                 },
             },
             "validation": validation,
