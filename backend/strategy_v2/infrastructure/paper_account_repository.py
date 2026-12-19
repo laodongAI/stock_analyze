@@ -301,10 +301,9 @@ class SQLitePaperAccountRepository:
         return self.get_account(account_id)
 
     @staticmethod
-    def _check_buy_reservations(db, account, symbol):
-        """Called after idempotency lookup under the account write transaction."""
-        amounts = []
-        pending = False
+    def _buy_reservations(db, account):
+        """Reconcile the same pinned ledger view for reads and buy admission."""
+        amounts = {}
         for order in db.execute("""
             SELECT symbol,status,quantity,remaining_quantity,limit_price,fee_rate,reserved_cash
             FROM paper_orders WHERE account_id=? AND side='BUY'
@@ -312,20 +311,22 @@ class SQLitePaperAccountRepository:
         """, (account["account_id"],)):
             qty = order["remaining_quantity"]
             status = order["status"]
+            if (type(qty) is not int or type(order["quantity"]) is not int
+                    or not order["symbol"] or any(type(order[key]) not in (int, float)
+                        for key in ("limit_price", "fee_rate", "reserved_cash"))):
+                raise BuyReservationError("DATA_UNAVAILABLE", "在途买单字段异常")
             expected = qty * order["limit_price"] * (1 + order["fee_rate"])
-            if (status not in {"open", "partial"} or type(qty) is not int
-                    or not 0 < qty <= order["quantity"]
+            if (status not in {"open", "partial"} or not 0 < qty <= order["quantity"]
                     or (status == "partial") != (qty < order["quantity"])
                     or order["limit_price"] <= 0 or order["fee_rate"] < 0
                     or not math.isfinite(expected)
                     or not math.isclose(order["reserved_cash"], expected, rel_tol=0, abs_tol=1e-6)):
                 raise BuyReservationError("DATA_UNAVAILABLE", "在途买单状态、数量或预留资金异常")
-            amounts.append(order["reserved_cash"])
-            pending |= order["symbol"] == symbol
-        if not math.isclose(math.fsum(amounts), account["frozen_cash"], rel_tol=0, abs_tol=1e-6):
+            amounts.setdefault(order["symbol"], []).append(order["reserved_cash"])
+        totals = {key: math.fsum(values) for key, values in amounts.items()}
+        if not math.isclose(math.fsum(totals.values()), account["frozen_cash"], rel_tol=0, abs_tol=1e-6):
             raise BuyReservationError("DATA_UNAVAILABLE", "冻结资金与在途买单不符")
-        if pending:
-            raise BuyReservationError("BUY_ALREADY_PENDING", "同一账户同券已有未结买单")
+        return totals
 
     def submit_order(self, *, account_id: str, run_id: str, snapshot_id: str,
                      symbol: str, side: str, quantity: int, limit_price: float,
@@ -367,7 +368,8 @@ class SQLitePaperAccountRepository:
                 raise AccountError("模拟账户不存在")
             reserve = 0.0
             if side == "BUY":
-                self._check_buy_reservations(db, account, symbol)
+                if symbol in self._buy_reservations(db, account):
+                    raise BuyReservationError("BUY_ALREADY_PENDING", "同一账户同券已有未结买单")
                 reserve = quantity * limit_price * (1.0 + fee_rate)
                 if account["cash"] - account["frozen_cash"] < reserve:
                     raise AccountError("可用资金不足，拒绝冻结订单资金")
@@ -630,15 +632,20 @@ class SQLitePaperAccountRepository:
 
     def get_account(self, account_id: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             account = db.execute("SELECT * FROM paper_accounts WHERE account_id=?", (account_id,)).fetchone()
             if account is None:
                 raise AccountError("模拟账户不存在")
+            try:
+                reservations = self._buy_reservations(db, account)
+            except BuyReservationError:
+                reservations = None
             positions = db.execute("SELECT * FROM paper_positions WHERE account_id=? AND quantity>0",
                                    (account_id,)).fetchall()
             events = db.execute("SELECT COUNT(*) AS n FROM paper_ledger_events WHERE account_id=?",
                                 (account_id,)).fetchone()["n"]
         return {**dict(account), "positions": [dict(row) for row in positions],
-                "ledger_event_count": events}
+                "ledger_event_count": events, "buy_reservations": reservations}
 
     def reconcile_account(self, account_id: str) -> dict[str, Any]:
         """Rebuild balances/positions from immutable fills and open order reservations."""

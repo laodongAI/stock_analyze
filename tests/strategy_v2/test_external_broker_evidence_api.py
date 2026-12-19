@@ -114,9 +114,13 @@ def test_external_reconciliation_reports_same_run_fill_and_fifo_variances(monkey
                       price=118.25, fee=0.12, idempotency_key="buy-fill")
     sell = paper.submit_order(
         account_id=account["account_id"], run_id="run-1", snapshot_id="snapshot-1",
-        symbol="123255", side="SELL", quantity=10, limit_price=125, fee_rate=0,
+        symbol="123255", side="SELL", quantity=10, limit_price=121.5, fee_rate=0,
         idempotency_key="sell-order", signal_timestamp=t2, strategy_version="sell-v1",
     )
+    from backend.strategy_v2.application.errors import AccountError
+    with pytest.raises(AccountError, match="卖出成交价低于订单价格下限"):
+        paper.record_fill(order_id=sell["order_id"], timestamp=t3, quantity=10,
+                          price=121.49, fee=0.13, idempotency_key="invalid-sell-fill")
     paper.record_fill(order_id=sell["order_id"], timestamp=t3, quantity=10,
                       price=121.5, fee=0.13, idempotency_key="sell-fill")
 

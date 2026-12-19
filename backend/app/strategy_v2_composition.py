@@ -69,6 +69,12 @@ def external_broker_evidence_repository() -> Any:
 
 
 def v1_eastmoney_deal_reader() -> Any:
+    snapshot = os.getenv("V2_BROKER_EVIDENCE_DB_PATH")
+    if snapshot is not None:
+        if not snapshot.strip():
+            raise ValueError("V2 broker evidence path is empty")
+        from backend.strategy_v2.infrastructure.broker_deal_snapshot import BrokerSnapshotReader
+        return BrokerSnapshotReader(snapshot)
     from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import V1EastMoneyDealReader
     return V1EastMoneyDealReader(os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"))
 

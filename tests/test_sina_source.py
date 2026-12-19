@@ -335,12 +335,13 @@ def test_stock_and_index_minute_fall_back_to_sina(monkeypatch):
     calls = []
     monkeypatch.setattr(s, "minute_window",
                         lambda asset, sym, p, beg, end: calls.append((asset, sym, p)) or _frame())
-    monkeypatch.setattr(data, "accumulate_minute",
+    service = data._get_stock_market_data_service()
+    monkeypatch.setattr(service.providers["eastmoney"], "minute_window",
+                        lambda *a, **kw: (_ for _ in ()).throw(RESET))
+    monkeypatch.setattr(service, "accumulate_minute",
                         lambda asset, code, period, window, **k: window("20261124", "20261124"))
     monkeypatch.setattr(bonds, "accumulate_minute",
                         lambda asset, code, period, window, **k: window("20261124", "20261124"))
-    monkeypatch.setattr(data, "em_kline", lambda *a, **k: (_ for _ in ()).throw(RESET))
-    monkeypatch.setattr(data, "em_trends", lambda *a, **k: (_ for _ in ()).throw(RESET))
     monkeypatch.setattr(bonds, "em_kline", lambda *a, **k: (_ for _ in ()).throw(RESET))
     monkeypatch.setattr(bonds, "em_trends", lambda *a, **k: (_ for _ in ()).throw(RESET))
     data.fetch_minute("002988", "5")
@@ -356,15 +357,19 @@ def test_stock_daily_falls_back_to_sina_with_adjusted_prices(monkeypatch):
 
     raw = pd.DataFrame({"date": ["2026-11-24"], "开盘": [26.02], "收盘": [27.15], "最高": [27.97],
                         "最低": [26.02], "成交量": [5487855]})
-    ak_api, ak_calls = [], []
+    from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+    ak_calls = []
 
     class Ak:
         stock_zh_a_hist_sina = staticmethod(lambda **k: ak_calls.append(k) or raw)
 
-    monkeypatch.setattr(data, "ak", Ak)
-    monkeypatch.setattr(data, "ensure_akshare_patch", lambda: None)
-    monkeypatch.setattr(data, "_call_bounded", lambda f: f())
-    monkeypatch.setattr(data, "em_kline", lambda *a, **k: (_ for _ in ()).throw(RESET))
+    service = data._get_daily_market_data_service()
+    provider = AkShareDailyProvider(Ak)
+    monkeypatch.setattr(service, "retry_call", lambda f, **kw: f())
+    monkeypatch.setattr(service, "eastmoney_stock_daily", lambda code: (_ for _ in ()).throw(RESET))
+    monkeypatch.setattr(service, "sina_stock_daily",
+                        lambda code: provider.fetch_sina_stock_daily(code, s.stock_symbol))
+    monkeypatch.setattr(service, "tencent_stock_daily", lambda code: pytest.fail("unexpected fallback"))
     df = data._stock_daily("002988")
     assert ak_calls == [{"symbol": "sz002988", "adjust": "qfq"}]
     assert df["volume"].iloc[0] == pytest.approx(54878.55)   # 股 → 手
@@ -523,12 +528,12 @@ def test_weekend_accepts_friday_close(monkeypatch):
 
 
 def test_offhours_stale_snapshot_triggers_real_fetch(monkeypatch):
-    import datetime as dt
     local = pd.DataFrame({"code": ["x"], "price": [206.0]})
     monkeypatch.setattr(bonds, "_local_comparison", lambda: local)
     monkeypatch.setattr(bonds, "_snapshot_is_current", lambda: False)
     monkeypatch.setattr(bonds, "is_trading_time", lambda now=None: False)
-    monkeypatch.setattr(bonds, "_ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(store, "ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(bonds, "MIN_COMPARISON_ROWS", 1)
     monkeypatch.setattr(bonds, "_last_good_comp", None)
     monkeypatch.setattr(bonds, "_last_good_comp_at", 0.0)
     monkeypatch.setattr(bonds, "_comp_net_ok_at", 0.0)
@@ -544,10 +549,11 @@ def test_offhours_current_snapshot_is_served_without_network(monkeypatch):
     monkeypatch.setattr(bonds, "_local_comparison", lambda: local)
     monkeypatch.setattr(bonds, "_snapshot_is_current", lambda: True)
     monkeypatch.setattr(bonds, "is_trading_time", lambda now=None: False)
-    monkeypatch.setattr(bonds, "_ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(store, "ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(bonds, "MIN_COMPARISON_ROWS", 1)
 
     def no_network(*a, **k):
-        raise AssertionError("快照已是最新，不应走网络")
+        pytest.fail("快照已是最新，不应走网络")
 
     monkeypatch.setattr(bonds, "em_get_json", no_network)
     assert bonds.fetch_comparison() is local

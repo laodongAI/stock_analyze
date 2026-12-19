@@ -6,6 +6,7 @@ from datetime import date, datetime
 import math
 from typing import Callable, Mapping, Sequence
 
+from backend.domains.trading.account_risk import v2_exposure
 from backend.domains.trading.order_risk import as_decimal, buy_budget
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
@@ -258,8 +259,8 @@ class BacktestRunner:
                 current_mark = current_bar_mark
                 if equity_before > 0 and not missing_position_marks and current_mark is not None:
                     current_value = position_quantity * current_mark
-                    risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
-                    risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
+                    risk_state.update(v2_exposure(account_state, context.symbol, market_value_before,
+                                                  current_value))
                     risk_state["portfolio_drawdown_pct"] = (
                         max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
                     )

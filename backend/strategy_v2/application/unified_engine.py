@@ -6,6 +6,7 @@ from datetime import datetime
 import math
 from typing import Sequence
 
+from backend.domains.trading.account_risk import v2_exposure
 from backend.strategy_v2.application.decision_runtime import (
     DecisionContext, DecisionResult, SignalType, StrategyRuntime,
 )
@@ -127,17 +128,9 @@ class UnifiedExecutionEngine:
         risk_state = dict(context.risk_state)
         risk_state["portfolio_drawdown_pct"] = drawdown
         if curve is not None and curve.get("equity") is not None and float(curve["equity"]) > 0:
-            if context.symbol in marks:
-                risk_state["single_bond_position_pct"] = (
-                    current_quantity * float(marks[context.symbol]["price"])
-                    / float(curve["equity"]) * 100.0
-                )
-            else:
-                risk_state["single_bond_position_pct"] = 0.0 if current_quantity == 0 else None
-            risk_state["total_position_pct"] = (
-                float(curve["market_value"]) / float(curve["equity"]) * 100.0
-                if curve.get("market_value") is not None else None
-            )
+            symbol_value = (current_quantity * float(marks[context.symbol]["price"])
+                            if context.symbol in marks else (None if current_quantity else 0))
+            risk_state.update(v2_exposure(account, context.symbol, curve.get("market_value"), symbol_value))
         else:
             risk_state["single_bond_position_pct"] = None
             risk_state["total_position_pct"] = None

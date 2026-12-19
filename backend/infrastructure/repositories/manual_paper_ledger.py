@@ -167,21 +167,23 @@ class ManualPaperLedgerRepository:
             (account_id, code),
         ).fetchall()
         try:
-            equity, pending, protected = manual_reservations(
+            assessment, pending, protected = manual_reservations(
                 code=code, available_cash=account[0], frozen_cash=account[1],
                 positions=positions, orders=orders, stops=stops,
                 commission_rate=BOND_COST.commission, slippage_rate=BOND_COST.slippage,
             )
         except ValueError as exc:
             raise ValueError(f"DATA_UNAVAILABLE，无法核实风险预留，{exc}") from exc
-        return assess_manual_buy_risk(
-            equity=equity, pending_risk=pending, protected_risk=protected,
+        result = assess_manual_buy_risk(
+            equity=assessment.equity, pending_risk=pending, protected_risk=protected,
             limit_price=limit_price,
             stop_price=stop_price,
             quantity=quantity,
             commission_rate=BOND_COST.commission,
             slippage_rate=BOND_COST.slippage,
         )
+
+        return {**result, "account_risk": assessment.evidence()}
 
     def create_order(self, account_id: str, code: str, side: str, limit_price: float,
                      quantity: int, signal_at: str, expires_at: str, reason: str = "",
