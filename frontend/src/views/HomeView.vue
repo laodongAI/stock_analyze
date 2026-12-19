@@ -9,7 +9,8 @@ import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
 import { useFavBonds } from "@/composables/useFavBonds";
 import PctText from "@/components/PctText.vue";
-import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import EastMoneyPanels, { type SRLine } from "@/components/EastMoneyPanels.vue";
+import { findSwingsFromOhlc, paramsForPeriod, pickTopNSupportResistanceWithPeriod } from "@/utils/swing";
 import { alertAlive, alertSide, alertTagType, latestAlertPerCode } from "@/utils/alertKind";
 
 const router = useRouter();
@@ -140,17 +141,45 @@ interface SideQuad {
   info: { bond_name: string | null; bond_price: number | null; bond_chg: number | null;
           premium: number | null };
   charts: { bond?: { times: string[]; ohlc: number[][]; volume: number[];
-                     macd: { dif: number[]; dea: number[]; hist: number[] } } };
+                     macd: { dif: number[]; dea: number[]; hist: number[] };
+                     marks?: { i: number; type: string; text: string }[];
+                     ma?: { ma5?: number[]; ma10?: number[]; ma20?: number[] };
+                     kdj?: { k: number[]; d: number[]; j: number[] };
+                     rsi?: (number | null)[]; vwap?: (number | null)[] } };
 }
 const sideQuad = ref<SideQuad | null>(null);
+let sideQuadRequestSeq = 0;
+
+/** 右侧快览沿用图表详情页同一峰谷算法；策略信号与支撑阻力均不是成交记录。 */
+const sideSwings = computed(() => {
+  const ohlc = sideQuad.value?.charts?.bond?.ohlc;
+  return ohlc?.length ? findSwingsFromOhlc(ohlc, paramsForPeriod(sidePeriod.value)) : [];
+});
+const sideSrLines = computed<SRLine[]>(() => {
+  const ohlc = sideQuad.value?.charts?.bond?.ohlc;
+  const currentPrice = ohlc?.[ohlc.length - 1]?.[1];
+  if (!Number.isFinite(currentPrice) || !sideSwings.value.length) return [];
+  const sr = pickTopNSupportResistanceWithPeriod(
+    { [sidePeriod.value]: sideSwings.value }, currentPrice as number, 3,
+  );
+  return [
+    ...sr.resistances.map((item) => ({ price: item.price, kind: "R" as const, period: item.period })),
+    ...sr.supports.map((item) => ({ price: item.price, kind: "S" as const, period: item.period })),
+  ];
+});
 
 async function loadSideQuad() {
   if (!sideCode.value) return;
+  const requestId = ++sideQuadRequestSeq;
+  const requestCode = sideCode.value;
+  const requestPeriod = sidePeriod.value;
   sideLoading.value = true;
   try {
     // 走 /api/quad 响应缓存（SWR）：重复打开秒出；周期切换由服务端缓存承接
-    sideQuad.value = await apiGet<SideQuad>(
-      `/api/quad?code=${sideCode.value}&period=${sidePeriod.value}`);
+    const result = await apiGet<SideQuad>(
+      `/api/quad?code=${encodeURIComponent(requestCode)}&period=${encodeURIComponent(requestPeriod)}`);
+    if (requestId !== sideQuadRequestSeq || requestCode !== sideCode.value || requestPeriod !== sidePeriod.value) return;
+    sideQuad.value = result;
   } catch (e) {
     ElMessage.error((e as Error).message);
   } finally {
@@ -164,6 +193,7 @@ function openSideChart(code: string) {
   void loadSideQuad();
 }
 function closeSideChart() {
+  sideQuadRequestSeq += 1;
   sideCode.value = "";
   sideQuad.value = null;
 }
@@ -820,7 +850,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <el-button size="small" text @click="closeSideChart">✕ 收起</el-button>
     </div>
     <div class="sc-body">
-      <EastMoneyPanels :chart="sideQuad?.charts?.bond" />
+      <EastMoneyPanels :chart="sideQuad?.charts?.bond" :swings="sideSwings" :sr-lines="sideSrLines" />
     </div>
   </el-card>
   </div>

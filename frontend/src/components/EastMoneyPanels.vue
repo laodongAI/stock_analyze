@@ -34,7 +34,7 @@ const props = defineProps<{
   renderVersion?: number;
   /** 尾部数据版本；变化时只更新数据系列，不重建图表布局。 */
   dataVersion?: number;
-  /** 买卖点标记（回测/预警）：entry/exit 为 bar 时间字符串，ret 为轮收益率。 */
+  /** 回测成交标记（不是实盘账户成交）：entry/exit 为 bar 时间字符串，ret 为该笔回测收益率。 */
   tradeMarks?: { entry_time: string; entry_price: number; exit_time: string; exit_price: number; ret: number }[];
   /** 面板显隐。 */
   panels?: { vol?: boolean; macd?: boolean; kdj?: boolean; rsi?: boolean };
@@ -215,19 +215,26 @@ function render(preserveZoom = false) {
         data: data, showSymbol: false, lineStyle: { width: 1, color: color } });
       legendData.push(name);
     });
-    // 信号标注（后端 build_signals）：scatter 系列，value:[x,y]（markPoint 才支持 coord）
+    // 策略信号标注：独立于回测成交标记；无明确方向时用橙色，不冒充买卖点。
     if (cd.marks?.length) {
       series.push({
-        name: "信号", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
+        name: "策略信号（非成交）", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
         data: cd.marks
           .filter((mk) => mk && Number.isInteger(mk.i) && mk.i >= 0 && mk.i < cd.ohlc.length)
           .map((mk) => ({
             name: mk.text,
             value: [mk.i, cd.ohlc[mk.i][3]],   // 贴最高价上方（ohlc[3]=high）
+            symbol: "triangle",
+            symbolRotate: (mk.type || "").includes("down") || mk.type === "exit" ? 180 : 0,
+            symbolSize: 7,
+            itemStyle: { color: (mk.type || "").includes("up") || mk.type === "entry"
+              ? "#e74c3c" : (mk.type || "").includes("down") || mk.type === "exit"
+                ? "#27ae60" : "#f39c12" },
             label: { show: true, formatter: mk.text, fontSize: 9,
-                     color: (mk.type || "").includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
+                     color: (mk.type || "").includes("up") || mk.type === "entry" ? "#e74c3c"
+                       : (mk.type || "").includes("down") || mk.type === "exit" ? "#27ae60" : "#f39c12" },
           })),
-        symbolSize: 1,
+        symbolSize: 7,
       });
     }
     // 峰谷三角（swing.ts pivot）：peak 尖朝下贴 high、valley 尖朝上贴 low。
@@ -261,14 +268,14 @@ function render(preserveZoom = false) {
     tm.forEach((t, n) => {
       const bi = locate(t.entry_time);
       const si = locate(t.exit_time);
-      if (bi !== undefined) buyPts.push({ coord: [bi, t.entry_price], value: `B${n + 1}`,
+      if (bi !== undefined) buyPts.push({ coord: [bi, t.entry_price], value: `回测买入 B${n + 1}`,
         itemStyle: { color: "#e74c3c" },
         label: { show: true, position: "bottom", fontSize: 9, color: "#e74c3c",
-                 formatter: `B${n + 1}` } });
-      if (si !== undefined) sellPts.push({ coord: [si, t.exit_price], value: `S${n + 1} ${pct(t.ret)}`,
+                 formatter: `回测买 B${n + 1}` } });
+      if (si !== undefined) sellPts.push({ coord: [si, t.exit_price], value: `回测卖出 S${n + 1} ${pct(t.ret)}`,
         itemStyle: { color: "#27ae60" },
         label: { show: true, position: "top", fontSize: 9, color: "#27ae60",
-                 formatter: `S${n + 1} ${pct(t.ret)}` } });
+                 formatter: `回测卖 S${n + 1} ${pct(t.ret)}` } });
     });
     const mainIdx = series.findIndex((s) => s.name === "K线" || s.name === "价格");
     if (mainIdx >= 0) {
@@ -283,7 +290,7 @@ function render(preserveZoom = false) {
   // 线体浅白虚线（用户反馈：红绿粗线太扎眼）；R/S 语义只留在左侧小标签颜色上。
   // 分时图同样显示（用户规则：自己周期+更大周期的 SR 都显示）。
   if (props.srLines?.length) {
-    const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
+    const periodLabel = (p: string) => p === "daily" ? "日线" : p === "weekly" ? "周线" : `${p}分钟`;
     // 支撑阻力必须落在当前证券这份 K 线数据的真实价格区间内。
     // ECharts markLine 对区间外 yAxis 值可能挤压自动量程/将标签贴到绘图区边缘，
     // 造成标签显示 276.74、水平线却落在 150 一带的误导。区间外价位不画线，
