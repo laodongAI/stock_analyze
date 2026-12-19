@@ -625,10 +625,8 @@ class AlertEngine:
                     sh15 = None
                 sig = build_signals(df, BOND_MINUTE_PARAMS, sh, cyb, "any", index_min_df=sh15)
                 last = sig.iloc[-1]
-                signal_evidence = {
-                    key: (bool(last.get(key)) if pd.notna(last.get(key)) else None)
-                    for key in ("breakout", "stag_bull", "turn_up", "turn_dn")
-                }
+                # 保存当时完整的指标/判定行，回放展示原始计算结果，不依赖当前代码重算。
+                signal_evidence = json.loads(last.to_json(date_format="iso"))
                 if bool(last["breakout"]):
                     found.append((code, name, "放量突破",
                                   f"现价{row['trade']:.2f} 涨{row['changepercent']:.2f}% 突破近32根高点", ""))
