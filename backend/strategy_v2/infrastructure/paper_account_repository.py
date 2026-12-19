@@ -411,7 +411,11 @@ class SQLitePaperAccountRepository:
             account_id, symbol, side = order["account_id"], order["symbol"], order["side"]
             gross = quantity * price
             if side == "BUY":
-                allocated_reserve = order["reserved_cash"] * quantity / order["remaining_quantity"]
+                # Release the exact remaining reservation on the last fill. Multiplying
+                # then dividing it by the same quantity can leave dust or violate CHECK.
+                allocated_reserve = order["reserved_cash"]
+                if quantity < order["remaining_quantity"]:
+                    allocated_reserve = allocated_reserve * quantity / order["remaining_quantity"]
                 actual_cost = gross + fee
                 if actual_cost > allocated_reserve + 1e-8:
                     raise AccountError("成交成本超过冻结资金，拒绝记账")

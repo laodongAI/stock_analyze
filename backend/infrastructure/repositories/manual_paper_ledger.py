@@ -64,6 +64,8 @@ class ManualPaperLedgerRepository:
         """)
 
     def _finite(self, value: Any, label: str, minimum: float = 0.0) -> float:
+        if isinstance(value, bool):
+            raise ValueError(f"{label}必须是有效数字")
         return FusionPaperLedgerRepository._finite(value, label, minimum)
 
     @staticmethod
@@ -171,8 +173,8 @@ class ManualPaperLedgerRepository:
         if side not in ("BUY", "SELL"):
             raise ValueError("委托方向仅支持BUY/SELL")
         price = self._finite(limit_price, "委托价格", 0.01)
-        qty = int(quantity)
-        if qty < 10 or qty % 10:
+        qty = quantity
+        if type(qty) is not int or qty < 10 or qty % 10:
             raise ValueError("委托数量必须是10张的整数倍")
         import pandas as pd
         signal_ts = pd.Timestamp(signal_at)
@@ -210,9 +212,9 @@ class ManualPaperLedgerRepository:
                 risk = self._buy_risk_assessment(
                     conn, account_id, price, stop, qty,
                 )
-                if risk["risk_amount"] > risk["risk_budget"] + 1e-8:
+                if qty > risk["max_quantity"]:
                     raise ValueError(
-                        f"单笔风险超出账户权益2%上限：预计风险{risk['risk_amount']:.2f}元，"
+                        f"单笔风险超出账户权益2%上限：按未舍入金额计算超限，预计风险约{risk['risk_amount']:.2f}元，"
                         f"预算{risk['risk_budget']:.2f}元；当前止损价下最大建议数量为{risk['max_quantity']}张"
                     )
                 if float(account[0]) + 1e-8 < reserve:

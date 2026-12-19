@@ -153,6 +153,7 @@ class UnifiedExecutionEngine:
             signal_timestamp=datetime.fromisoformat(order["signal_timestamp"]),
             side=OrderSide(order["side"]),
             quantity=int(order["remaining_quantity"]),
+            limit_price=order["limit_price"],
             participation_rate=float(order["participation_rate"]),
             slippage_bps=float(order["slippage_bps"]),
             fee_rate=float(order["fee_rate"]),

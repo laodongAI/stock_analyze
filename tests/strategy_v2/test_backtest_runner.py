@@ -61,8 +61,8 @@ def _setup(path):
     return strategies, suites, reports, accounts, suite
 
 
-@pytest.mark.parametrize("trusted", [True, False])
-def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted):
+@pytest.mark.parametrize("trusted, first_close", [(True, 100), (False, 100), (True, 110)])
+def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted, first_close):
     path = str(tmp_path / "strategy-v2.db")
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
@@ -134,7 +134,7 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted):
         if i < 99:
             next_time = timestamp + timedelta(minutes=5)
             future[timestamp] = [ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
-                102, 99, 100, 1000, volume_trusted=True, status_trusted=trusted or i > 0, limits_trusted=True, limit_up=120, limit_down=80)]
+                111, 99, first_close if i == 0 else 100, 1000, volume_trusted=True, status_trusted=trusted or i > 0, limits_trusted=True, limit_up=120, limit_down=80)]
     runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
     result = runner.run(
         run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], account_name="oos-test",
@@ -143,11 +143,15 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted):
         data_provenance={"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
         participation_rate=1, slippage_bps=0, fee_rate=0,
     )
-    if not trusted:
+    saved = runner.runs.list_decision_evidence("backtest-1")[0]["payload"]
+    assert saved["buy_sizing"] == result.decisions[0]["buy_sizing"]
+    assert saved["buy_sizing"]["max_quantity"] == 200
+    assert saved["order"]["quantity"] == 200
+    if not trusted or first_close > 100:
+        code = "STATUS_UNTRUSTED" if not trusted else "ORDER_LIMIT_EXCEEDED"
         detail = result.report["decisions"][0]["execution"]
         assert detail == {"status": "blocked", "reason_code": "NO_EXECUTABLE_LIQUIDITY",
-                          "rejection_codes": ["STATUS_UNTRUSTED"]}
-        saved = runner.runs.list_decision_evidence("backtest-1")[0]["payload"]
+                          "rejection_codes": [code]}
         assert saved["execution"] == detail and not saved["fills"]
         assert saved["decision"]["signal"] == "BUY"
         return
@@ -345,25 +349,21 @@ def test_default_order_sizing_obeys_position_risk_cash_and_cb_lot_caps():
         "max_trade_loss_pct": 2.0, "stop_loss_pct": 1.5,
         "max_single_bond_position_pct": 20.0, "max_total_position_pct": 70.0,
     }
-    quantity = BacktestRunner._max_safe_order_quantity(
+    quantity = BacktestRunner._buy_sizing(
         account_state={"cash": 100000.0, "frozen_cash": 0.0},
         current_position=None, equity=100000.0, market_value=0.0,
         current_mark=100.0,
-        future_bars=[ExecutionBar(
-            datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc),
-            100, 101, 99, 100, 1000,
-        )],
         risk_policy=risk_policy, fee_rate=0.0005, slippage_bps=5,
     )
-    assert quantity == 190  # conservative next-Bar price and 10-bond lot rounding
+    assert quantity["max_quantity"] == 190  # signal price plus slippage, rounded to lots
 
-    cash_limited = BacktestRunner._max_safe_order_quantity(
+    cash_limited = BacktestRunner._buy_sizing(
         account_state={"cash": 950.0, "frozen_cash": 0.0},
         current_position=None, equity=100000.0, market_value=0.0,
-        current_mark=100.0, future_bars=[], risk_policy=risk_policy,
+        current_mark=100.0, risk_policy=risk_policy,
         fee_rate=0.0005, slippage_bps=0,
     )
-    assert cash_limited == 0  # insufficient for one 10-bond lot including fees
+    assert cash_limited["max_quantity"] == 0  # insufficient for one 10-bond lot including fees
 
 
 def test_risk_review_blocks_backtest_without_account_state_equity_or_fifo_evidence(tmp_path):
@@ -387,3 +387,24 @@ def test_risk_review_blocks_backtest_without_account_state_equity_or_fifo_eviden
     assert "BACKTEST_ACCOUNT_STATE_SNAPSHOTS" in reviewed["blockers"]
     assert "BACKTEST_ACCOUNT_EQUITY_CURVE" in reviewed["blockers"]
     assert "BACKTEST_FIFO_LOT_RECONCILIATION" in reviewed["blockers"]
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({}, 900),  # 2% stop + 10 bps round-trip fees + 10 bps slippage
+    ({"account_state": {"cash": 100000, "frozen_cash": 98000}}, 10),
+    ({"market_value": 98500}, 10),
+    ({"current_mark": float("inf")}, 0), ({"slippage_bps": False}, 0),
+    ({"fee_rate": -0.1}, 0), ({"account_state": {"cash": 100000}}, 0),
+])
+def test_sizing_includes_costs_and_unavailable_inputs(change, expected):
+    params = dict(account_state={"cash": 100000, "frozen_cash": 0}, current_position=None,
+                  equity=100000, market_value=0, current_mark=100, fee_rate=0.0005,
+                  slippage_bps=5, risk_policy={"max_trade_loss_pct": 2, "stop_loss_pct": 2,
+                      "max_single_bond_position_pct": 100, "max_total_position_pct": 100})
+    result = BacktestRunner._buy_sizing(**{**params, **change})
+    assert result["max_quantity"] == expected
+    if not expected:
+        assert result["status"] == "DATA_UNAVAILABLE"
+    else:
+        assert result["quantity_caps"]["stop_risk"] == 900
+        assert float(result["risk_per_bond"]) == pytest.approx(2.2)

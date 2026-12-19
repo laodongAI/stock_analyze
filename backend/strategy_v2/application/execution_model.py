@@ -50,6 +50,7 @@ class ExecutionRequest:
     slippage_bps: float = 5.0
     fee_rate: float = 0.0005
     max_wait_bars: int = 3
+    limit_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,13 @@ class NextBarExecutionModel:
                 or not isinstance(request.max_wait_bars, int)
                 or isinstance(request.max_wait_bars, bool) or request.max_wait_bars < 1):
             raise ValueError("slippage/fee/max_wait_bars invalid")
+
+        limit = request.limit_price
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, (int, float))
+            or not math.isfinite(limit) or limit <= 0
+        ):
+            raise ValueError("limit_price must be finite and positive")
 
         ordered = tuple(bars)
         for bar in ordered:
@@ -197,6 +205,13 @@ class NextBarExecutionModel:
                 continue
             if request.side is OrderSide.SELL and price < bar.limit_down:
                 rejected["PRICE_BELOW_LIMIT"] = None
+                continue
+
+            if limit is not None and (
+                (request.side is OrderSide.BUY and price > limit)
+                or (request.side is OrderSide.SELL and price < limit)
+            ):
+                rejected["ORDER_LIMIT_EXCEEDED"] = None
                 continue
 
             fee = price * quantity * request.fee_rate

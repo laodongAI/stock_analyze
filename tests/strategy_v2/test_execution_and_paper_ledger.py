@@ -1034,7 +1034,8 @@ def test_v2_rejections_count_once_per_order_and_only_within_window():
     assert later.rejection_codes == result.rejection_codes + ("SUSPENDED",)
 
 
-def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path):
+@pytest.mark.parametrize("rejection", ["STATUS_UNTRUSTED", "ORDER_LIMIT_EXCEEDED"])
+def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path, rejection):
     class FrozenSignals:
         def evaluate(self, context):
             signal = {0: SignalType.BUY, 3: SignalType.SELL}.get(context.bar_index, SignalType.HOLD)
@@ -1056,7 +1057,8 @@ def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path):
             process = (RealtimePaperAdapter(engine).process_completed_bar if mode == "paper"
                        else HistoricalBacktestAdapter(engine).process_bar)
             price = 102 if i >= 4 else 100
-            bar = replace(_bar(i, open_price=price), status_trusted=i != 1)
+            gap = i == 1 and rejection == "ORDER_LIMIT_EXCEEDED"
+            bar = replace(_bar(i, open_price=105 if gap else price), status_trusted=i != 1 or gap)
             position = sum(p["quantity"] for p in repo.get_account(account_id)["positions"])
             context = DecisionContext(
                 run_id="run", snapshot_id="frozen", symbol="123001", timeframe="1m",
@@ -1076,7 +1078,7 @@ def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path):
         allocations = sorted((a["quantity"], a["realized_pnl"], a["allocated_exit_fee"])
                              for a in repo.list_fill_lot_allocations(account_id))
         assert [e[1] for e in events] == [0, 50, 30, 50, 30]
-        assert events[0][2] == ("STATUS_UNTRUSTED",)
+        assert events[0][2] == (rejection,)
         assert [e[-1] for e in events] == [0, 50, 80, 30, 0]
         assert events[-1][-2] == 0
         expected_cash = 100000 + 80 * (102 * 0.9995 * 0.9995 - 100 * 1.0005 * 1.0005)
@@ -1087,3 +1089,18 @@ def test_v2_adapters_share_rejection_partial_fills_restart_and_fifo(tmp_path):
         return events, allocations
 
     assert trace("backtest") == trace("paper")
+
+
+@pytest.mark.parametrize("side, outside", [(OrderSide.BUY, 101), (OrderSide.SELL, 99)])
+def test_order_limit_skips_gap_and_allows_equality(side, outside):
+    req = ExecutionRequest(_time(0), side, 10, slippage_bps=0, limit_price=100)
+    result = NextBarExecutionModel().execute(req, [_bar(1, open_price=outside), _bar(2)])
+    assert result.rejection_codes == ("ORDER_LIMIT_EXCEEDED",)
+    assert result.status is FillStatus.FILLED and result.fills[0].timestamp == _time(2)
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, float("nan"), float("inf")])
+def test_invalid_order_limit_is_rejected(limit):
+    with pytest.raises(ValueError, match="limit_price"):
+        NextBarExecutionModel().execute(ExecutionRequest(_time(0), OrderSide.BUY, 10,
+                                                        limit_price=limit), [_bar(1)])

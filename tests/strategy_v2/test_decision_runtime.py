@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from backend.strategy_v2.application.decision_runtime import (
@@ -537,3 +538,52 @@ def test_required_sell_exit_bypasses_unavailable_bar_state_storage(tmp_path):
     result = runtime.evaluate(context)
     assert result.signal is SignalType.SELL
     assert result.reason_code == "SELL_RULE_MATCH"
+
+
+def test_approved_strategy_parity_across_gap_expiry_entry_and_exit(tmp_path):
+    from backend.strategy_v2.application.unified_engine import (
+        HistoricalBacktestAdapter, RealtimePaperAdapter,
+    )
+
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    start = datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)
+
+    def replay(mode):
+        accounts = SQLitePaperAccountRepository(str(tmp_path / (mode + ".db")))
+        aid = accounts.create_account(mode, 100000)["account_id"]
+        engine = UnifiedExecutionEngine(StrategyRuntime(strategies, suites), NextBarExecutionModel(), accounts)
+        process = (HistoricalBacktestAdapter(engine).process_bar if mode == "backtest"
+                   else RealtimePaperAdapter(engine).process_completed_bar)
+        events = []
+        for i, (price, macd) in enumerate([(100, 1), (105, 0), (100, 1), (100, 0), (101, -1), (102, 0)]):
+            timestamp = start + timedelta(minutes=5 * i)
+            context = _context(snapshot, timestamp=timestamp, bar_index=i, macd_hist=macd)
+            context = replace(context, execution_mode=mode, run_id=mode,
+                              features={**context.features, "bond_price": price})
+            bar = ExecutionBar(timestamp, price, price + 1, price - 1, price, 1000,
+                               volume_trusted=True, status_trusted=True, limits_trusted=True,
+                               limit_up=120, limit_down=80)
+            outcome = process(context, account_id=aid, completed_bar=bar, order_quantity=20,
+                              participation_rate=1, slippage_bps=5, fee_rate=0.0005, max_wait_bars=1)
+            decision = outcome.decision
+            state = accounts.get_account(aid)
+            events.append({
+                "signal": decision.signal, "reason": decision.reason_code,
+                "truth": decision.evidence["truth"], "bindings": decision.strategy_bindings,
+                "orders": [(o["order"]["status"], o["execution"].rejection_codes,
+                            o["execution"].fills) for o in outcome.pending_orders],
+                "cash": state["cash"], "frozen": state["frozen_cash"],
+                "position": sum(p["quantity"] for p in state["positions"]),
+            })
+        assert [e["signal"] for e in events] == [
+            SignalType.BUY, SignalType.HOLD, SignalType.BUY, SignalType.HOLD, SignalType.SELL, SignalType.HOLD,
+        ]
+        assert events[1]["orders"] == [("expired", ("ORDER_LIMIT_EXCEEDED",), ())]
+        assert events[1]["cash"] == 100000 and events[1]["frozen"] == 0
+        assert [e["position"] for e in events] == [0, 0, 0, 20, 20, 0]
+        assert events[-1]["frozen"] == 0 and events[-1]["cash"] > 100000
+        assert accounts.reconcile_account(aid)["balanced"]
+        assert accounts.reconcile_fifo_lots(aid)["balanced"]
+        return events, [a["realized_pnl"] for a in accounts.list_fill_lot_allocations(aid)]
+
+    assert replay("backtest") == replay("paper")

@@ -477,6 +477,16 @@ export interface BacktestRunStartResponse {
     reason_code: string;
     order_id: string | null;
     fill_count: number;
+    buy_sizing?: {
+      status: string;
+      max_quantity: number;
+      quantity_caps?: Record<string, number>;
+      risk_budget?: string;
+      risk_per_bond?: string;
+      signal_price?: string;
+      stop_price?: string;
+      reserve_price?: string;
+    };
     execution?: {
       status: string;
       reason_code: string;

@@ -6,6 +6,7 @@ from datetime import date, datetime
 import math
 from typing import Callable, Mapping, Sequence
 
+from backend.domains.trading.order_risk import as_decimal, buy_budget
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
 from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
@@ -349,12 +350,13 @@ class BacktestRunner:
                     ),
                     key=lambda bar: bar.timestamp,
                 ))[:1]
-                max_quantity = self._max_safe_order_quantity(
+                sizing = self._buy_sizing(
                     account_state=account_state, current_position=current_position,
                     equity=equity_before, market_value=market_value_before,
-                    current_mark=current_mark, future_bars=future_bars,
+                    current_mark=None if missing_position_marks else current_mark,
                     risk_policy=risk_policy, fee_rate=fee_rate, slippage_bps=slippage_bps,
                 )
+                max_quantity = sizing["max_quantity"]
                 requested_quantity = order_sizer(execution_context) if order_sizer else max_quantity
                 valid_requested = (
                     isinstance(requested_quantity, int) and not isinstance(requested_quantity, bool)
@@ -422,6 +424,7 @@ class BacktestRunner:
                         "evidence": dict(outcome.decision.evidence),
                     },
                     "risk_state": dict(risk_state),
+                    "buy_sizing": sizing,
                     "order": dict(outcome.order) if outcome.order else None,
                     "fills": [dict(fill) for fill in outcome.fills],
                     "pending_orders": [dict(order) for order in outcome.pending_orders],
@@ -437,6 +440,7 @@ class BacktestRunner:
                     "order_id": outcome.order.get("order_id") if outcome.order else None,
                     "fill_count": len(outcome.fills),
                     "execution": execution_detail,
+                    "buy_sizing": sizing,
                     "decision_evidence_id": persisted_evidence["evidence_id"],
                     "decision_evidence_hash": persisted_evidence["payload_hash"],
                     "risk_state": {
@@ -678,48 +682,49 @@ class BacktestRunner:
             raise
 
     @staticmethod
-    def _max_safe_order_quantity(
+    def _buy_sizing(
         *, account_state: Mapping, current_position: Mapping | None,
         equity: float, market_value: float, current_mark: float | None,
-        future_bars: Sequence[ExecutionBar], risk_policy: Mapping,
-        fee_rate: float, slippage_bps: float,
-    ) -> int:
-        """Size CB orders under stop-risk, per-bond, portfolio and cash caps.
-
-        Quantities are rounded down to the standard 10-bond lot. The requested
-        strategy/order-sizer quantity is clamped to this independent hard ceiling.
-        """
-        if current_position is not None or current_mark is None or current_mark <= 0 or equity <= 0:
-            return 0
-        required = (
-            risk_policy.get("max_trade_loss_pct"),
-            risk_policy.get("stop_loss_pct"),
-            risk_policy.get("max_single_bond_position_pct"),
-            risk_policy.get("max_total_position_pct"),
+        risk_policy: Mapping, fee_rate: float, slippage_bps: float,
+    ) -> dict:
+        """The signal-time buy ceiling is independent of subsequent execution bars."""
+        unavailable = {"status": "DATA_UNAVAILABLE", "max_quantity": 0}
+        if current_position is not None:
+            return {"status": "POSITION_EXISTS", "max_quantity": 0}
+        if not isinstance(risk_policy, Mapping):
+            return unavailable
+        values = (
+            risk_policy.get("max_trade_loss_pct"), risk_policy.get("stop_loss_pct"),
+            risk_policy.get("max_single_bond_position_pct"), risk_policy.get("max_total_position_pct"),
+            current_mark, equity, market_value, account_state.get("cash"),
+            account_state.get("frozen_cash"), fee_rate, slippage_bps,
         )
-        if any(not isinstance(value, (int, float)) or isinstance(value, bool)
-               or not math.isfinite(float(value)) or float(value) <= 0 for value in required):
-            return 0
-        max_trade, stop_loss, single_cap, total_cap = map(float, required)
-        if stop_loss > max_trade:
-            return 0
-        reserve_price = max(
-            [float(current_mark)] + [
-                float(bar.close) * (1.0 + slippage_bps / 10000.0)
-                for bar in future_bars if bar.is_closed and bar.close > 0
-            ]
-        )
-        if reserve_price <= 0:
-            return 0
-        available_cash = float(account_state["cash"]) - float(account_state["frozen_cash"])
-        single_remaining = equity * single_cap / 100.0
-        total_remaining = equity * total_cap / 100.0 - market_value
-        risk_budget_notional = equity * max_trade / stop_loss
-        cash_capacity = available_cash / (1.0 + fee_rate)
-        max_notional = min(single_remaining, total_remaining, risk_budget_notional, cash_capacity)
-        if max_notional <= 0:
-            return 0
-        return max(0, int(max_notional / reserve_price / 10.0) * 10)
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
+            return unavailable
+        (max_trade, stop_loss, single_cap, total_cap, price, equity, market_value,
+         cash, frozen, fee, bps) = (as_decimal(v, "买入预算参数") for v in values)
+        if not (0 < stop_loss <= max_trade <= 2 and 0 < single_cap <= 100
+                and 0 < total_cap <= 100 and price > 0 and equity > 0
+                and min(market_value, cash, frozen) >= 0 and 0 <= fee < 1 and 0 <= bps < 10000):
+            return unavailable
+        slip = bps / 10000
+        stop = price * (1 - stop_loss / 100)
+        budget = buy_budget(equity=equity, price=price, stop=stop, commission_rate=fee,
+                            slippage_rate=slip, risk_fraction=max_trade / 100)
+        reserve = price * (1 + slip)
+        ceilings = {
+            "stop_risk": budget.max_quantity,
+            "single_bond": int((equity * single_cap / 100) // (reserve * 10)) * 10,
+            "portfolio": int(max(0, equity * total_cap / 100 - market_value) // (reserve * 10)) * 10,
+            "cash": int(max(0, cash - frozen) // (reserve * (1 + fee) * 10)) * 10,
+        }
+        quantity = min(ceilings.values())
+        return {
+            "status": "SIZED" if quantity else "BELOW_LOT_SIZE",
+            "max_quantity": quantity, "quantity_caps": ceilings,
+            "risk_budget": str(budget.budget), "risk_per_bond": str(budget.risk_per_bond),
+            "signal_price": str(price), "stop_price": str(stop), "reserve_price": str(reserve),
+        }
 
     @staticmethod
     def _max_realized_trade_loss(

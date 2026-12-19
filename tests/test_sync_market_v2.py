@@ -154,3 +154,15 @@ def test_period_and_code_coverage_exposes_stale_siblings(replica):
     assert report["coverage"]["minute/stock/5m"] == {"total": 2, "stale": 1, "examples": ["B"]}
     assert report["coverage"]["minute/stock/15m"]["stale"] == 1
     assert worker.cycle(*replica, check=True) == (report, code)
+
+
+def test_execution_diagnostic_does_not_treat_sync_health_as_trading_evidence(replica):
+    from scripts.check_market_execution import check
+
+    assert check(*replica)[1] == 2
+    assert not replica[1].exists()
+    assert worker.cycle(*replica)[1] == 0
+    report, code = check(*replica)
+    assert code == 5 and not report["data_alerts"]
+    assert report["execution_evidence"]["blockers"] == ["TICK_SCHEMA_INCOMPLETE"]
+    assert worker.cycle(*replica, check=True)[1] == 0

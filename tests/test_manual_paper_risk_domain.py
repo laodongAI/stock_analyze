@@ -45,3 +45,22 @@ def test_manual_buy_risk_with_zero_equity_has_no_sizing_capacity():
     assert result["risk_amount"] == pytest.approx(12.3)
     assert result["risk_pct"] == 1.0
     assert result["max_quantity"] == 0
+
+
+@pytest.mark.parametrize("stop, capacity", [(80.11, 100), (80.01, 100), (79.91, 90)])
+def test_risk_at_199_200_201_basis_points(stop, capacity):
+    result = assess_manual_buy_risk(equity=100000, limit_price=100, stop_price=stop,
+                                    quantity=100, commission_rate=0, slippage_rate=0)
+    assert result["max_quantity"] == capacity
+
+
+@pytest.mark.parametrize("changes", [
+    {"price": True}, {"stop": None}, {"equity": float("nan")}, {"slippage_rate": float("inf")},
+    {"risk_fraction": 0.02001}, {"risk_fraction": 0}, {"lot_size": True},
+])
+def test_shared_budget_rejects_invalid_inputs(changes):
+    from domains.trading.order_risk import buy_budget
+
+    inputs = dict(equity=100000, price=100, stop=99, commission_rate=0, slippage_rate=0)
+    with pytest.raises(ValueError):
+        buy_budget(**{**inputs, **changes})

@@ -323,7 +323,7 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
         stop_id=stop[0], bar_at=trigger_at,
         fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
     )
-    assert duplicate == {"filled": False, "reason": "stale_bar"}
+    assert duplicate == {**stop_fill, "idempotent_replay": True}
     assert conn.execute(
         "SELECT COUNT(*) FROM fusion_manual_stop_fill WHERE stop_id=?", (stop[0],)
     ).fetchone()[0] == 1
@@ -612,7 +612,7 @@ def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
     # Simulate a lost response/restart: the event remains queryable with the
     # same id and a repeated trigger cannot create another outbox row.
     replay = repo.trigger_manual_stop("event-stop", trigger_at)
-    assert replay["reason"] == "already_checked" or replay["triggered"] is False
+    assert replay == {**first, "triggered": False}
     recovered = repo.list_pending_manual_stop_events()
     assert len(recovered) == 1
     assert recovered[0]["event_id"] == event_id
@@ -1046,7 +1046,7 @@ def test_manual_order_fill_replays_canonical_result_after_order_completion(tmp_p
         account["account_id"], "123001", "BUY", 100, 50,
         (now - timedelta(minutes=1)).isoformat(),
         (now + timedelta(minutes=30)).isoformat(), "canonical-fill-replay",
-        stop_price=45,
+        stop_price=95,
     )
     bar_at = now.isoformat()
     first = repo.apply_manual_order_fill(
@@ -1130,3 +1130,21 @@ def test_manual_cancel_partial_fill_race_is_serialized_across_processes(tmp_path
         assert position is None
         assert account_state[0] == pytest.approx(100_000)
     check.close()
+
+
+@pytest.mark.parametrize("qty, stop, error", [
+    (100, 80.11996, "2%上限"),  # 2000.004 and 2000.00 display the same to cents
+    (100.5, 99, "整数倍"),
+    (100, True, "有效数字"),
+])
+def test_invalid_or_fractionally_over_budget_order_does_not_reserve(monkeypatch, qty, stop, error):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match=error):
+        repo.create_order(account["account_id"], "123001", "BUY", 100, qty, now.isoformat(),
+                          (now + timedelta(minutes=30)).isoformat(), stop_price=stop)
+    assert tuple(conn.execute("SELECT available_cash,frozen_cash FROM fusion_manual_account").fetchone()) == (100000, 0)
+    assert not conn.execute("SELECT 1 FROM fusion_manual_order").fetchone()
+    valid = repo.create_order(account["account_id"], "123001", "BUY", 100, 100, now.isoformat(),
+                              (now + timedelta(minutes=30)).isoformat(), stop_price=80.12)
+    assert valid["order_id"]

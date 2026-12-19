@@ -136,11 +136,26 @@ const rejectionLabels: Record<string, string> = {
   VOLUME_UNTRUSTED: "核查成交量来源", INVALID_VOLUME_UNIT: "核对手、张换算",
   SUSPENDED: "停牌", AT_LIMIT_UP: "涨停", AT_LIMIT_DOWN: "跌停",
   PARTIAL_FILL: "有效窗口内仅部分成交", NO_EXECUTABLE_LIQUIDITY: "核查可成交流动性",
+  ORDER_LIMIT_EXCEEDED: "滑点后成交价超出委托限价",
   BELOW_LOT_SIZE: "参与率下不足一手", PRICE_OUTSIDE_BAR: "滑点后价格超出行情区间",
   PRICE_ABOVE_LIMIT: "超过涨停价", PRICE_BELOW_LIMIT: "低于跌停价",
   INVALID_FLAGS: "行情标记异常", INVALID_NUMERIC_DATA: "行情数值缺失或无效",
   INVALID_OHLCV_OR_LIMITS: "核对量价与涨跌停区间", NO_NEXT_BAR: "缺少下一根已完成行情",
 };
+type BuySizing = NonNullable<BacktestRunStartResponse["decisions"]>[number]["buy_sizing"];
+const capLabels: Record<string, string> = {
+  stop_risk: "止损风险", single_bond: "单券仓位", portfolio: "总仓位", cash: "可用资金",
+};
+function sizingHint(sizing: BuySizing) {
+  if (!sizing) return "—";
+  if (sizing.status === "DATA_UNAVAILABLE") return "预算数据不可用";
+  if (sizing.status === "POSITION_EXISTS") return "已有持仓";
+  const limits = Object.entries(sizing.quantity_caps ?? {})
+    .filter(([, qty]) => qty === sizing.max_quantity)
+    .map(([key]) => capLabels[key] ?? key);
+  return [sizing.max_quantity + " 张", ...limits].join(" · ");
+}
+
 function executionHint(execution: NonNullable<BacktestRunStartResponse["decisions"]>[number]["execution"]) {
   if (!execution) return "—";
   const codes = execution.rejection_codes?.length ? execution.rejection_codes
@@ -516,6 +531,21 @@ watch(selectedSuiteId, () => {
                 <el-table-column prop="bar_timestamp" label="信号 Bar" min-width="180" />
                 <el-table-column prop="signal" label="信号" width="90" />
                 <el-table-column prop="reason_code" label="信号原因" min-width="190" />
+                <el-table-column label="买入上限与约束" min-width="178">
+                  <template #default="{ row }">
+                    <el-tooltip v-if="row.buy_sizing?.quantity_caps" placement="top">
+                      <template #content>
+                        <div>风险预算 {{ row.buy_sizing.risk_budget }} 元，每张风险 {{ row.buy_sizing.risk_per_bond }} 元</div>
+                        <div>信号价 {{ row.buy_sizing.signal_price }} 元，计划止损价 {{ row.buy_sizing.stop_price }} 元</div>
+                        <div v-for="(qty, key) in row.buy_sizing.quantity_caps" :key="key">
+                          {{ capLabels[String(key)] ?? key }}上限 {{ qty }} 张
+                        </div>
+                      </template>
+                      <span tabindex="0">{{ sizingHint(row.buy_sizing) }}</span>
+                    </el-tooltip>
+                    <span v-else>{{ sizingHint(row.buy_sizing) }}</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="撮合结果" width="110">
                   <template #default="{ row }">
                     <el-tag v-if="row.execution" :type="row.execution.status === 'filled' ? 'success' : 'warning'">

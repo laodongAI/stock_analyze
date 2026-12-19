@@ -159,3 +159,22 @@ def test_do_not_bridge_known_missing_daily_reference(tmp_path):
         code="123001", timestamp=datetime.fromisoformat("2026-04-02T10:00:00+08:00"))
     assert result.status_trusted and not result.limits_trusted
     assert result.limit_up is None and result.limit_down is None
+
+
+@pytest.mark.parametrize("options, age, expected", [
+    ({}, 120, 1), ({}, 121, 0), ({}, -1, 0),
+    ({"include_previous": False}, 0, 0), ({"include_event_table": False}, 0, 0),
+    ({"status": ""}, 0, 0), ({"phase": "集合竞价"}, 0, 0),
+])
+def test_latest_tick_diagnostic_requires_status_limits_and_freshness(tmp_path, options, age, expected):
+    from scripts.check_market_execution import latest_evidence
+
+    path = tmp_path / "market.db"
+    _make_db(path, **options)
+    stamp = "2026-04-02T10:00:00+08:00"
+    at = datetime.fromisoformat(stamp) + timedelta(seconds=age)
+    evidence = latest_evidence(path, stamp, at)
+    assert evidence["rows"] == 1 and evidence["verified"] == expected
+    assert bool(evidence["blockers"]) is (not expected)
+    assert sum(evidence["unverified_reasons"].values()) == 1 - expected
+    assert latest_evidence(path, "old", at)["blockers"] == ["TICK_WATERMARK_MISMATCH"]
