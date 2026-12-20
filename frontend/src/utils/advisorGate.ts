@@ -2,16 +2,22 @@
 import type { Tick } from "./intraday";
 
 type Kind = "equity" | "balanced" | "debt";
-interface Thresholds {
+export interface Thresholds {
   callDays:number; exitDays:number; resetDays:number; premium:number; swing:number; drop:number;
   callRemaining:number; weakDays:number; floorMonths:number; hotRatio:number;
 }
-interface Policy {
+export interface Limits {
+  block:number; reduce:number; tighten:number; cooldown:number; maxWeight:number; sectorWeight:number;
+  maxSpread:number; discount:number;
+}
+export interface Policy {
+  limits:Limits; created_at?:string;
   version:string; operator:string; effective_from:string; groups: Record<Kind,Thresholds>;
 }
 // Append a new snapshot for the next trading day. Each chart pins one version.
 export const policies:Policy[]=[{
   version:"SR-M1",operator:"Codex",effective_from:"2026-12-20",
+  limits:{block:35,reduce:55,tighten:75,cooldown:180,maxWeight:20,sectorWeight:35,maxSpread:30,discount:0.1},
   groups:{
     equity:{callDays:10,exitDays:5,resetDays:15,premium:40,swing:8,drop:15,callRemaining:3,weakDays:2,floorMonths:6,hotRatio:2},
     balanced:{callDays:10,exitDays:5,resetDays:15,premium:50,swing:10,drop:15,callRemaining:3,weakDays:2,floorMonths:6,hotRatio:2},
@@ -26,6 +32,10 @@ export function policyAt(day:string, history=policies) {
         !/^\d{4}-\d{2}-\d{2}$/.test(p.effective_from) ||
         new Date(p.effective_from).toISOString().slice(0,10)!==p.effective_from || p.effective_from<=prior)
       throw new Error("策略生效日、版本或操作人不合法");
+    const l=p.limits;
+    if(!l || !Object.values(l).every(Number.isFinite) || !(l.block>0 && l.block<l.reduce && l.reduce<l.tighten && l.tighten<=95 &&
+      l.maxWeight>0 && l.maxWeight<=l.sectorWeight && l.sectorWeight<=100 && l.cooldown>=180 && l.cooldown<=300 &&
+      l.maxSpread>0 && l.maxSpread<=200 && l.discount>=0 && l.discount<=0.2)) throw new Error("评分阈值无效");
     for (const k of ["equity","balanced","debt"] as const) {
       const g=p.groups[k];
       if (!g || ![g.callDays,g.exitDays,g.resetDays,g.callRemaining,g.weakDays,g.floorMonths].every(n=>Number.isInteger(n)&&n>0&&n<=30) ||
@@ -44,6 +54,9 @@ export interface Evidence {
     source?:string; operator?:string; reviewed_at?:string; type?:Kind; terms_verified?:boolean;
     call_announced?:boolean; call_days?:number; call_required_days?:number; days_to_exit?:number; reset_days?:number;
     weak_days_after_refusal?:number; months_to_maturity?:number; floor_limited?:boolean;
+    effective_conversion?:number; effective_date?:string; pending_adjustment?:boolean; conversion_open?:boolean;
+    clause_cap?:number; clause_floor?:number; tick_size?:number; coverage?:number;
+    rating_warning?:boolean; delist_warning?:boolean; ex_date_today?:boolean;
   };
 }
 interface GuardInput {

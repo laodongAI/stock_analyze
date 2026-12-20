@@ -5,10 +5,12 @@ import { useAdvisorDisplay } from "@/composables/useAdvisorDisplay";
 import type { MinuteData, Turn } from "@/utils/intraday";
 import type { PriceZone } from "@/utils/swing";
 import type { Badge, crossing } from "@/utils/advisorGate";
+import type { projection } from "@/utils/resonance";
 import { amount } from "@/api/risk";
 
 const props = defineProps<{ data:MinuteData; levels:(PriceZone & {label:string})[]; turns:Turn[]; badges:Badge[];
-  blocked:boolean; pulse:string; cross?:ReturnType<typeof crossing>; hot:boolean; exitOnly:boolean }>();
+  blocked:boolean; pulse:string; cross?:ReturnType<typeof crossing>; hot:boolean; exitOnly:boolean;
+  projection?:ReturnType<typeof projection> }>();
 const emit=defineEmits<{draft:[item:Badge]}>();
 const {history,showHints}=useAdvisorDisplay();
 const glyph={B:"△",TP:"⚐",SL:"◇",成本:"┄",卖出:"▽"};
@@ -27,6 +29,7 @@ function positionPulse() {
 }
 watch(()=>props.pulse,positionPulse,{flush:"post"});
 const indicator = ref("MACD"), overlay = ref(true), bands = ref(true);
+const mapped = ref(false);
 const dark = ref(false);
 const theme = new MutationObserver(() => { dark.value = document.documentElement.classList.contains("dark"); });
 const red="#e55555", green="#11a479", gold="#d99520", blue="#4899f7", violet="#ac7aea";
@@ -54,6 +57,10 @@ function draw(reset = false) {
     name:z.label, yAxis:z.center, lineStyle:{ color:z.kind === "peak" ? red : green, width:1, type:"dashed" },
     label:{ formatter:z.label, color:z.kind === "peak" ? red : green, position:"end" },
   }));
+  const refBands=props.projection && mapped.value && !props.blocked ? [
+    ["正股折算·防守",props.projection.conservative], ["正股折算·弹性",props.projection.base],
+    ["正股折算·阻力",props.projection.ceiling],
+  ] as const : [];
   if (showHints.value) for (const item of props.badges) {
     const muted=props.blocked || item.key==="成本";
     labels.push({name:item.key,yAxis:item.price,lineStyle:{color:color(item),width:muted?1:1.6,
@@ -114,8 +121,10 @@ function draw(reset = false) {
         itemStyle:{color:gold,color0:gold,borderColor:gold,borderColor0:gold,opacity:0.55}}]:[])],
         itemStyle:{color:red,color0:green,borderColor:red,borderColor0:green},
         markLine:{silent:false,symbol:"none",data:labels}, markPoint:{silent:true,data:marks},
-        markArea:{silent:true,data:bands.value ? props.levels.map(z=>[
-          {yAxis:z.low,itemStyle:{color:z.kind==="peak"?red:green,opacity:0.09}},{yAxis:z.high}]) : []}},
+        markArea:{silent:true,data:[...(bands.value ? props.levels.map(z=>[
+          {yAxis:z.low,itemStyle:{color:z.kind==="peak"?red:green,opacity:0.09}},{yAxis:z.high}]) : []),
+          ...refBands.map(([name,zone])=>[{name,yAxis:zone[0],itemStyle:{color:violet,opacity:.14},
+            label:{color:violet,position:"insideRight",fontSize:10}}, {yAxis:zone[1]}])]}},
       ...ma,stock,
       {type:"bar",name:"成交量",xAxisIndex:1,yAxisIndex:1,data:bars.map(b=>({
         value:comparable(b)?b.volume:null, itemStyle:{color:b.ohlc[1]>=b.ohlc[0]?red:green,
@@ -132,7 +141,8 @@ function focus(time:string) {
 }
 defineExpose({focus});
 watch([indicator],()=>draw(true));
-watch([() => props.data.bars, () => props.data.forming, overlay,bands,showHints,history,dark,()=>JSON.stringify(props.badges),()=>props.blocked,()=>props.cross],()=>draw());
+watch([() => props.data.bars, () => props.data.forming, overlay,bands,showHints,history,dark,mapped,
+  ()=>JSON.stringify(props.projection),()=>JSON.stringify(props.badges),()=>props.blocked,()=>props.cross],()=>draw());
 onMounted(()=>{
   dark.value = document.documentElement.classList.contains("dark");
   theme.observe(document.documentElement,{attributes:true,attributeFilter:["class"]});
@@ -153,10 +163,17 @@ onUnmounted(()=>theme.disconnect());
     </el-radio-group>
     <el-checkbox v-model="bands" size="small">价区</el-checkbox>
     <el-checkbox v-if="data.profile" v-model="overlay" size="small">正股等幅</el-checkbox>
-    <el-checkbox v-model="showHints" size="small">建议层 · 未挂单</el-checkbox>
-    <el-checkbox v-model="history" size="small">历史拐点</el-checkbox>
-    <slot />
+    <el-checkbox v-model="showHints" size="small">推演 · 未挂单</el-checkbox>
+    <el-popover trigger="click" placement="bottom-end" :width="228">
+      <template #reference><el-button size="small" link type="primary">图层与预警 ▾</el-button></template>
+      <div class="layers">
+        <el-checkbox v-if="data.profile" v-model="mapped" :disabled="!projection" size="small">正股折算{{ projection?'':' · 待核' }}</el-checkbox>
+        <el-checkbox v-model="history" size="small">历史拐点</el-checkbox>
+        <slot name="settings"/>
+      </div>
+    </el-popover>
   </div>
+  <slot />
   <div v-if="showHints && (badges.length || hot || cross)" class="badges" :class="{muted:blocked}">
     <span v-if="blocked">待核验</span>
     <strong v-if="hot" :style="{color:gold}">溢价过高·慎追</strong>
@@ -184,8 +201,9 @@ onUnmounted(()=>theme.disconnect());
 @media(prefers-reduced-motion:no-preference) { .pulse { animation:ping 1.3s ease-in-out 3; } @keyframes ping { 50% { box-shadow:0 0 8px currentColor; } } }
 .controls { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
 .controls :deep(.el-checkbox) { margin:0; }
-.plot { position:relative; }
-.graph { height:clamp(355px,46vh,750px); width:100%; }
+.layers{display:grid;gap:6px;justify-items:start}
+.plot { position:relative;flex:1;min-height:355px; }
+.graph { height:100%; width:100%;position:absolute;inset:0; }
 .key { position:absolute; top:0; left:66px; font-size:11px; pointer-events:none; }
 .vol { top:49.5%; }
 .aux { top:69%; }

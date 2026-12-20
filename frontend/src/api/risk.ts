@@ -10,7 +10,7 @@ export interface Finding {
 }
 interface Evidence {
   tick?: { ts: string; price: number; chg_pct?: number; best_bid?: number; best_ask?: number; trading_status?: string; market_phase?: string };
-  profile?: { name: string; expire_date?: string; updated_at: string };
+  profile?: { name: string; industry?:string; expire_date?: string; updated_at: string };
   events?: { event_type: string; event_status: string; announced_date?: string; effective_date?: string;
     redemption_date?: string; last_trade_date?: string; observed_at: string; source: string }[];
 }

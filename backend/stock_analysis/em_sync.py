@@ -233,8 +233,8 @@ def clear_credentials() -> dict:
 
 # ---------------- 登录辅助 ----------------
 
-def client_status() -> dict:
-    """客户端与交易面板的即时状态（不跑 OCR，供前端轮询）。"""
+def panel_status() -> dict:
+    """查询窗口与缓存状态，不打开数据库或触发 OCR。"""
     main = em_client.find_main_hwnd()
     pane = em_client.find_trade_pane(main) if main else None
     dialog = em_client.find_login_dialog()
@@ -246,17 +246,20 @@ def client_status() -> dict:
         state = em_client.cached_state()
     else:
         state = "closed"
+    return dict(running=main is not None, pane_open=pane is not None, login_dialog=dialog is not None,
+                rect=list(em_client.pane_rect(pane)) if pane else None, state=state)
+
+
+def client_status() -> dict:
+    """客户端与交易面板的即时状态（不跑 OCR，供前端轮询）。"""
+    status = panel_status()
     pos = _conn().execute("SELECT MAX(updated_at) FROM em_position").fetchone()
     positions_as_of = pos[0] if pos else None
     account = latest_account()
     account_as_of = account["as_of"] if account else None
     ages = [a for a in (_age_seconds(positions_as_of), _age_seconds(account_as_of)) if a is not None]
     return {
-        "running": main is not None,
-        "pane_open": pane is not None,
-        "login_dialog": dialog is not None,
-        "rect": list(em_client.pane_rect(pane)) if pane else None,
-        "state": state,
+        **status,
         "positions_as_of": positions_as_of,
         "account_as_of": account_as_of,
         "stale_seconds": max(ages) if ages else None,
@@ -705,24 +708,27 @@ def _sync_records(kind: str, force: bool = False) -> dict:
         db_table = "em_order" if kind == "order" else "em_deal"
 
         with _conn() as c:
-            existing = c.execute(f"SELECT id,raw FROM {db_table} WHERE trade_date=?",
+            batch = c.execute("INSERT INTO em_sync_log(ts,kind,ok,msg) VALUES (?,?,1,?)",
+                              (_now(), kind, f"同步当日{label} {len(rows)} 条")).lastrowid
+            key = "order_no" if kind == "order" else "deal_no"
+            existing = c.execute(f"SELECT id,raw,{key} FROM {db_table} WHERE trade_date=?",
                                  (today,)).fetchall()
             by_identifier = {}
             by_content = {}
-            for row_id, raw_text in existing:
+            for row_id, raw_text, stored_no in existing:
                 try:
                     raw = json.loads(raw_text or "{}")
                 except (TypeError, ValueError):
                     raw = {}
                 if not isinstance(raw, dict):
                     raw = {}
-                identifier = str(raw.get("order_no") or raw.get("deal_no") or "")
+                identifier = str(stored_no or raw.get(key) or "")
                 if identifier:
                     by_identifier[identifier] = row_id
                 if not identifier:
                     by_content.setdefault(_record_content(kind, raw), row_id)
             for r in rows:
-                raw = json.dumps(r.get("raw", {}), ensure_ascii=False)
+                raw = json.dumps({**(r.get("raw") or {}), "_sync_id": batch}, ensure_ascii=False)
                 num = int(r["num"]) if r.get("num") else None
                 if kind == "order":
                     identifier = str(r.get("order_no") or "")
@@ -733,7 +739,7 @@ def _sync_records(kind: str, force: bool = False) -> dict:
                         row_id = by_content.get(content)
                     values = (r.get("time"), r.get("code"), r.get("name"), r.get("side"),
                               r.get("price"), num, r.get("status"), identifier or None,
-                              int(r["filled_num"]) if r.get("filled_num") else None,
+                              int(r["filled_num"]) if r.get("filled_num") not in (None, "") else None,
                               r.get("filled_amount"), r.get("avg_price"), r.get("market"), raw)
                     if row_id is None:
                         c.execute("""INSERT INTO em_order(trade_date,ts,code,name,side,price,num,status,
@@ -763,7 +769,7 @@ def _sync_records(kind: str, force: bool = False) -> dict:
                                      deal_no=?,order_no=?,market=?,shareholder=?,raw=? WHERE id=?""",
                                   (*values, row_id))
 
-        _log_sync(kind, True, f"同步当日{label} {len(rows)} 条")
+        log.info("同步当日%s %d 条", label, len(rows))
         result = {"ok": True, "count": len(rows), "snapshot": snap, "rows": rows,
                   "as_of": _now(),
                   # 语义模型（P2）：识别条数+来源区域+置信度+校验标记，独立 _meta 并存

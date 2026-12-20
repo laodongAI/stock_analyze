@@ -26,6 +26,8 @@ class SubChartQueryService:
             frame, has_more = self._index_page("000001", period, max_bars)
         elif kind == "cyb":
             frame, has_more = self._index_page("399006", period, max_bars)
+        elif kind == "sz":
+            frame, has_more = self._index_page("399001", period, max_bars)
         else:
             raise ValueError(f"不支持的 kind {kind}")
         chart = self._chart_payload(frame, max_bars=max_bars)

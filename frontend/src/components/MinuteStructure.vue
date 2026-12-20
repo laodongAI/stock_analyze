@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import AdvisorDraft from "./AdvisorDraft.vue";
+import { freshness } from "@/utils/riskFreshness";
+import RiskPolicies from "./RiskPolicies.vue";
+import ResonancePanel from "./ResonancePanel.vue";
+import { evaluateContext, stockState, transition, isFresh, type Depth, type Notices, type Memory } from "@/utils/resonance";
+import type { Policy } from "@/utils/advisorGate";
 import { useAdvisorDisplay } from "@/composables/useAdvisorDisplay";
 import { crossing, evaluateGate, policyAt, proposals, type Badge } from "@/utils/advisorGate";
 import { ElNotification } from "element-plus";
@@ -21,6 +26,8 @@ const tick = ref<Tick|null>(null);
 const issue = ref(""), sync = ref(""), streaming = ref(false);
 const {effects,notify,showHints}=useAdvisorDisplay();
 const now = ref(Date.now());
+// Advance the local clock before checking incoming evidence between 1s timer ticks.
+watch(()=>props.report?.assessed_at,()=>{now.value=Date.now();},{flush:"sync"});
 const latest = computed(()=>data.value?.bars.at(-1));
 const zones = computed(()=>data.value ? minuteStructure(data.value.bars, props.period) : null);
 const plan = computed(()=>data.value && interpretMinute(data.value,zones.value));
@@ -52,7 +59,16 @@ const age = computed(()=>{
   const ts=Date.parse(tick.value.ts.replace(" ","T").replace(/(?<!Z)(?<![+-]\d\d:\d\d)$/,"+08:00"));
   return Number.isFinite(ts) ? Math.floor((now.value-ts)/1000) : null;
 });
-const policy=shallowRef<ReturnType<typeof policyAt>>();
+const versions=shallowRef<Policy[]>([]);
+const policy=computed(()=>policyAt(data.value?.checked.slice(0,10)??"",versions.value));
+const depth=shallowRef<Depth>(), news=shallowRef<Notices>();
+const depthError=ref(""), noticeError=ref("");
+const stockLevels=computed(()=>{
+  const c=data.value?.context;
+  if(!c)return;
+  return stockState(c,minuteStructure(c.stock_bars,props.period),minuteStructure(c.stock_bars.slice(0,-1),props.period),
+    n=>minuteStructure(c.stock_bars.slice(0,-n),props.period));
+});
 const details=ref(false), pulse=ref("");
 const lastCross=shallowRef<ReturnType<typeof crossing>>();
 let pulseTimer=0;
@@ -61,7 +77,8 @@ function clearPulse() {
   pulse.value="";
 }
 const draft=ref<Badge>();
-const gate=computed(()=>{
+const openedBlocked=ref(true);
+const baseGate=computed(()=>{
   const snapshot=data.value, t=tick.value;
   const stamp=new Date(now.value).toLocaleString("sv-SE",{timeZone:"Asia/Shanghai"});
   const hm=stamp.slice(11,16);
@@ -71,16 +88,37 @@ const gate=computed(()=>{
   const checkAge=now.value-Date.parse((snapshot?.checked??"").replace(" ","T")+"+08:00");
   const barAge=now.value-Date.parse((snapshot?.as_of??"").replace(" ","T")+"+08:00");
   return evaluateGate({policy:policy.value,evidence:snapshot?.evidence,tick:t,age:age.value,ratio:latest.value?.ratio??null,
-    session,stale:!!(snapshot?.pending || issue.value || sync.value || !props.monitor || !streaming.value ||
+    session,stale:!!(snapshot?.pending || issue.value || sync.value || noticeError.value || !props.monitor || !streaming.value ||
       snapshot?.as_of.slice(0,10)!==stamp.slice(0,10) || !snapshot ||
       !(checkAge>=0 && checkAge<=30000) || !(barAge>=0 && barAge<Number(props.period)*60000)),
     conflict:!!props.report?.rule_results.some(r=>r.code===props.code && r.rule_id==="EVENT_CONFLICT"),
     statusVerified:t?.status_verified===true,
-    accountBlocked:!props.report || !(reportAge>=0 && reportAge<=180000) || props.report.decision==="BLOCK" || props.report.decision==="DATA_UNAVAILABLE" ||
+    accountBlocked:!props.report || !(reportAge>=0 && reportAge<=180000) || ["SUSPEND","BLOCK","DATA_UNAVAILABLE"].includes(props.report.decision) ||
       props.report.rule_results.some(r=>(!r.code || r.code===props.code) &&
       (r.decision==="BLOCK" || r.decision==="DATA_UNAVAILABLE" ||
         ["QUOTE_TIME","LIQUIDITY","ACCOUNT_TIME","POSITION_TIME","BROKER_RECONCILIATION","INACTIVE","BALANCE"].includes(r.rule_id)))});
 });
+const result=computed(()=>data.value && props.asset==="bond" ? evaluateContext(data.value,depth.value,news.value,
+  stockLevels.value,props.report,baseGate.value,policy.value,now.value,tick.value):undefined);
+const memory=shallowRef<Memory>({action:"BLOCK",at:now.value});
+watch([result,now],()=>{
+  const score=result.value?.score;
+  memory.value=policy.value ? transition(memory.value,score?.raw??"BLOCK",score?.total??null,policy.value.limits,now.value)
+    : {action:"BLOCK",at:now.value};
+},{flush:"sync"});
+const gate=computed(()=>{
+  const base=baseGate.value, codes=[...base.codes], action=memory.value.action;
+  const exitOnly=base.exitOnly || !!result.value?.call;
+  if(exitOnly && !base.exitOnly) codes.unshift({code:"CALL_TRIGGERED_EXIT",level:"CRIT",message:"公告确认赎回实施，限退出核对"});
+  if(action!=="ALLOW")codes.push({code:"RESONANCE_"+action,level:action==="BLOCK"?"CRIT":"WARN",
+    message:"四维 "+action+" · "+(result.value?.issues[0]??(memory.value.since?"恢复观察中":"风险约束"))});
+  const blocked=base.blocked || exitOnly || action==="BLOCK";
+  return {...base,codes,exitOnly,blocked,canChase:base.canChase && action==="ALLOW" && !blocked,
+    canPulse:base.canPulse && !blocked && action==="ALLOW"};
+});
+const verifiedOrders=computed(()=>props.report?.ledger_type==="live_account" && depth.value?.connected &&
+  isFresh(depth.value.broker.as_of??undefined,now.value) && isFresh(depth.value.checked,now.value)
+  ? depth.value.broker.orders.filter(o=>o.matched && o.remaining && o.remaining>0):[]);
 const hot=computed(()=>gate.value.codes.some(r=>r.code==="PREMIUM_EXTREME_HIGH"));
 const eligible=computed(()=>props.monitor && gate.value.canPulse && props.asset==="bond");
 let lastEligible=0;
@@ -95,14 +133,16 @@ const badges=computed(()=>{
   const turn=turns.value.find(t=>t.confirmed===b.time && t.status==="量价确认");
   return proposals(gate.value,{stop:guard.value?.plan.stop,target:guard.value?.plan.target,cost:cost.value,
     price:z.price,ratio:b.ratio,breakout:!!z.crossed && plan.value?.state==="动量一致偏强",
-    rebound:!!turn?.up && plan.value?.title==="支撑回收",bearish:!!turn && !turn.up});
+    rebound:!!turn?.up && plan.value?.title==="支撑回收",bearish:!!turn && !turn.up})
+    .filter(b=>b.key!=="B" || memory.value.action==="ALLOW");
 });
 const half=computed(()=>props.position?.available!=null ? Math.floor(props.position.available/20)*10 : 0);
 function preview(item:Badge) {
+  openedBlocked.value=gate.value.blocked;
   draft.value=item;
 }
 watch([cost,half,()=>data.value?.as_of],()=>{draft.value=undefined;});
-watch(()=>gate.value.blocked,blocked=>{if(blocked && draft.value?.key==="B") draft.value=undefined;});
+watch(()=>memory.value.action,action=>{if(action!=="ALLOW" && draft.value?.key==="B") draft.value=undefined;});
 const confluence=ref("");
 let comparison=0;
 async function compare(data:MinuteData) {
@@ -156,6 +196,28 @@ function inWindow() {
   const day=new Date(s.slice(0,10)+"T00:00:00Z").getUTCDay(), hm=s.slice(11,16);
   return day>0 && day<6 && ((hm>="09:30" && hm<"11:35") || (hm>="13:00" && hm<"15:05"));
 }
+let depthBusy=false, newsBusy=false, nextDepth=0, nextNews=0;
+function evidence(initial=false) {
+  if(disposed || props.asset!=="bond" || document.hidden || (!initial && !props.monitor))return;
+  const time=Date.now();
+  if(!depthBusy && time>=nextDepth){
+    depthBusy=true;
+    nextDepth=time+(inWindow()?10000:60000);
+    void apiGet<Depth>("/api/v1/risk/evidence/depth/"+props.code).then(d=>{
+      if(disposed || d.code!==props.code)return;
+      now.value=Date.now();depth.value=d;depthError.value="";
+    }).catch(()=>{depth.value=undefined;depthError.value="五档与委托核验失败";}).finally(()=>{depthBusy=false;});
+  }
+  if(!newsBusy && time>=nextNews){
+    newsBusy=true;
+    nextNews=time+900000;
+    void apiGet<Notices>("/api/v1/risk/evidence/disclosures/"+props.code).then(n=>{
+      if(disposed || n.code!==props.code)return;
+      now.value=Date.now();news.value=n;noticeError.value="";
+    }).catch(()=>{noticeError.value="公告读取失败，保留上次线索";nextNews=Date.now()+60000;})
+      .finally(()=>{newsBusy=false;});
+  }
+}
 async function collect() {
   const profile=data.value?.profile;
   const jobs = [props.period==="1"?"1":"5", ...(props.period==="1"?[]:["1"])].flatMap(p=>{
@@ -165,13 +227,18 @@ async function collect() {
       urls.push("/api/sub_chart?kind=stock&code="+profile.stock_code+"&period="+p);
     return urls.map(url=>apiGet(url));
   });
+  if(props.asset==="bond"){
+    const p=props.period==="1"?"1":"5";
+    for(const kind of ["sh","sz","cyb"])jobs.push(apiGet("/api/sub_chart?kind="+kind+"&period="+p));
+    jobs.push(apiGet("/api/v1/risk/evidence/sector/"+props.code+"?period="+p));
+  }
   const result=await Promise.allSettled(jobs);
   sync.value=result.some(r=>r.status==="rejected")?"行情同步不完整，显示本地记录":"";
 }
 function schedule() {
   window.clearTimeout(timer);
   if (!disposed && props.monitor && !document.hidden)
-    timer=window.setTimeout(()=>refresh(true),data.value?.active===false ? 60000 : 15000);
+    timer=window.setTimeout(()=>refresh(true),data.value?.active===false ? 60000 : 10000);
 }
 async function refresh(poll=false) {
   if (running || disposed) return;
@@ -203,7 +270,6 @@ async function refresh(poll=false) {
     if (old && next.as_of!==old.as_of) {
       carry.value=previousInUpdate?.time===old.as_of && !next.pending && !old.pending && props.monitor ? guard.value?.plan : undefined;
     }
-    if (!old || old.checked.slice(0,10)!==next.checked.slice(0,10)) policy.value=policyAt(next.checked.slice(0,10));
     data.value=next;
     if (!streaming.value || !tick.value || !next.tick || tick.value.ts<=next.tick.ts) tick.value=next.tick;
     issue.value="";
@@ -239,7 +305,8 @@ function resume() {
 watch(()=>props.monitor,resume);
 onMounted(()=>{
   document.addEventListener("visibilitychange",resume);
-  clock=window.setInterval(()=>now.value=Date.now(),1000);
+  evidence(true);
+  clock=window.setInterval(()=>{now.value=Date.now();evidence();},1000);
   void refresh();
 });
 onUnmounted(()=>{
@@ -250,7 +317,17 @@ onUnmounted(()=>{
   window.clearTimeout(timer);
   window.clearInterval(clock);
 });
-defineExpose({focus:(time:string)=>chart.value?.focus(time)});
+const status=computed(()=>({
+  action:memory.value.action,exit:gate.value.exitOnly,limit:policy.value?.limits.maxWeight,
+  reasons:gate.value.codes.filter(c=>c.level==="CRIT").map(c=>c.message),
+  times:[["图表收盘",data.value?.as_of,Number(props.period)*60],...(props.asset==="bond" ? [
+    ["转债快照",tick.value?.ts,10],["五档",depth.value?.bond?.time,15],["正股",depth.value?.stock?.time,15],
+    ...(props.report?.ledger_type==="live_account"?[["委托核验",depth.value?.broker.as_of,15]]:[])
+  ]:[])] as [string,string|null|undefined,number][],
+}));
+const quoteAge=computed(()=>freshness(tick.value?.ts,now.value,10));
+const closeAge=computed(()=>freshness(data.value?.as_of,now.value,Number(props.period)*60));
+defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
 </script>
 
 <template>
@@ -258,53 +335,60 @@ defineExpose({focus:(time:string)=>chart.value?.focus(time)});
   <el-button v-if="issue && !data && period==='1'" @click="emit('fallback')">无可用分时，改看 5 分钟</el-button>
   <el-skeleton v-if="!data && !issue" :rows="5" animated />
   <template v-if="data && latest && plan">
-    <div class="ticker">
-      <strong>{{ data.profile?.name }} {{ code }}　{{ period }} 分 · 收 {{ fmt(latest.ohlc[1]) }}</strong>
-      <span>{{ data.as_of }} · {{ data.bars.length }} 根</span>
-      <span>{{ monitor ? (data.active ? '同步窗口 · 15 秒轮询' : '非同步时段 · 60 秒检查') : '历史快照 · 非实时' }}</span>
-      <span v-if="monitor">检查 {{ data.checked.slice(11) }} {{ asset==='bond' ? (streaming?'· 推送已连':'· 轮询模式') : '' }}</span>
-      <el-checkbox v-if="monitor && asset==='bond'" v-model="notify" size="small">异动弹窗</el-checkbox>
-    </div>
-    <div class="ticker" v-if="data.profile">
-      <el-button link type="primary" @click="emit('stock',data.profile.stock_code)">{{ data.profile.stock_name }} {{ data.profile.stock_code }}</el-button>
-      <span>同刻收 {{ amount(latest.stock) }}</span>
-      <span v-if="tick">快照 <b :key="tick.price" :class="{flash:effects && eligible}">{{ fmt(tick.price) }}</b> · {{ tick.ts }}　买一 / 卖一 {{ fmt(tick.best_bid) }} / {{ fmt(tick.best_ask) }}　溢价 {{ amount(tick.premium) }}%</span>
-      <b v-if="age==null || age<0 || age>10" class="danger">快照缺失或过期</b>
-      <b v-else :class="{amber:age>3}">快照距今 {{ age }} 秒</b>
-    </div>
+    <div class="desk">
+      <div class="center">
+        <div class="ticker">
+          <strong>{{ data.profile?.name }} {{ code }}</strong>
+          <span :title="data.as_of" :class="{aged:closeAge.stale}">{{ period }} 分收 {{ fmt(latest.ohlc[1]) }} · {{ data.as_of.slice(5,16) }}（{{ closeAge.text }}{{ closeAge.age!=null?'前':'' }}）</span>
+          <el-button v-if="data.profile" link type="primary" @click="emit('stock',data.profile.stock_code)">{{ data.profile.stock_name }} {{ data.profile.stock_code }}</el-button>
+          <span v-if="monitor">{{ data.checked.slice(11) }} · {{ streaming?'推送已连':'轮询模式' }}</span>
+        </div>
+        <div class="ticker quote" v-if="data.profile" :class="{aged:quoteAge.stale}" :title="tick?.ts">
+          <span>快照 <b :key="tick?.price" :class="{flash:effects && eligible}">{{ fmt(tick?.price) }}</b></span>
+          <span>买一 / 卖一 {{ fmt(tick?.best_bid) }} / {{ fmt(tick?.best_ask) }}</span>
+          <span>溢价 {{ amount(tick?.premium) }}%</span>
+          <span>{{ quoteAge.stale?'已过期或缺失':'距今' }} · {{ quoteAge.text }}</span>
+        </div>
     <div v-if="data.gap || data.pending || data.forming" class="amber">
       <span v-if="data.gap">缺口 {{ data.gap }} 后重算。 </span>
       <span v-if="data.pending">截至 {{ data.pending }} 仍缺完整 K 线。 </span>
       <span v-if="data.forming">金色 K 线形成中 · 已采至 {{ data.forming.time }}，不参与确认。</span>
     </div>
-    <div v-if="asset==='bond'" class="gate" :class="{danger:gate.exitOnly || gate.codes[0]?.code==='CALL_DATE_CONFLICT'}">
-      <b>{{ gate.exitOnly ? 'EXIT_ONLY · 限退出核对' : gate.blocked ? 'BLOCK · 待核验' : '只读推演' }}</b>
-      {{ gate.codes.slice(0,3).map(c=>c.message).join(' · ') }}
-      <span v-if="gate.exitOnly"> · 请核对减仓与转股截止时间</span>
-      <span v-if="data.evidence?.sellback && !report?.rule_results.some(r=>r.code===code && r.rule_id==='SELLBACK_WINDOW')">　回售 {{ data.evidence.sellback.join(' 至 ') }}</span>
-      <el-button link size="small" @click="details=true">全部原因 {{ gate.codes.length }} ›</el-button>
-    </div>
-    <div class="desk">
-      <div class="center">
         <MinuteChart ref="chart" :data="data" :levels="levels" :turns="turns" :badges="badges" :blocked="gate.blocked"
+          :projection="gate.blocked ? undefined : result?.projection"
           :pulse="effects && eligible ? pulse : ''" :cross="lastCross" :hot="hot" :exit-only="gate.exitOnly" @draft="preview">
-          <el-checkbox v-model="effects" size="small">预警动效 · 仅盘中</el-checkbox>
-          <small v-if="report?.ledger_type==='live_account'">券商挂单未核实</small>
+          <template #settings>
+            <el-checkbox v-model="effects" size="small">预警动效 · 仅盘中</el-checkbox>
+            <el-checkbox v-if="monitor && asset==='bond'" v-model="notify" size="small">异动弹窗</el-checkbox>
+            <el-button link size="small" @click="details=true">拐点与口径 ›</el-button>
+          </template>
+          <small v-for="(o,i) in verifiedOrders" :key="'live'+i">■ 券商已报 {{ o.side }} {{ fmt(o.price) }} × {{ o.remaining }} 张</small>
           <small v-for="(o,i) in paperOrders" :key="i">■ 模拟在途 {{ o.side }} {{ fmt(o.limit_price) }} × {{ o.remaining }} 张</small>
-          <el-button link size="small" @click="details=true">? 拐点与口径</el-button>
         </MinuteChart>
       </div>
       <aside>
+    <ResonancePanel v-if="result" :data="data" :depth="depth" :news="news" :now="now" :result="result"
+      :memory="memory" :levels="stockLevels" :cooldown="policy?.limits.cooldown??180" :feed-error="depthError||noticeError">
+      <RiskPolicies :key="data.checked.slice(0,10)" @update="versions=$event" />
+    </ResonancePanel>
+        <div v-if="asset==='bond'" class="gate" :class="{danger:gate.exitOnly || gate.codes[0]?.code==='CALL_DATE_CONFLICT'}">
+          <b v-if="gate.exitOnly">EXIT_ONLY · 限退出核对</b>
+          <span v-else>{{ gate.blocked ? '仅限只读预览' : '只读推演' }}</span>
+          <el-button link size="small" @click="details=true">门禁依据与指标口径 ›</el-button>
+        </div>
+        <div class="technical">
         <strong :class="{pulse:effects && gate.canPulse && pulse}">{{ issue ? '行情更新失败' : plan.title }}</strong> · {{ plan.state }}
         <p>{{ plan.action }}</p><b v-if="confluence">{{ confluence }}</b>
         <div class="ruler" v-if="ruler.length">
           <i v-for="p in ruler" :key="p.label" :style="{left:p.left+'%'}" :title="p.label+' '+fmt(p.value)" :class="{price:p.label==='收'}"></i>
         </div>
         <small>{{ ruler.map(p=>p.label+' '+fmt(p.value)).join('　') }}</small>
+        <details><summary>支撑 / 阻力评级与锚点 · {{ levels.length }} 个价区</summary>
         <details v-for="z in levels" :key="z.label">
           <summary><b :class="z.kind==='peak'?'danger':'green'">{{ z.label }}</b>　{{ fmt(z.low) }} – {{ fmt(z.high) }}　{{ z.strength.grade }} {{ z.strength.score }}</summary>
           <small>距离 {{ amount(z.distance) }}% · 时效 {{ z.strength.recency }} · 锚点 {{ z.strength.anchors }} · 极值 {{ z.strength.extreme }} · 反应 {{ z.strength.reaction }}</small>
           <div v-for="a in z.anchors" :key="a.time">{{ a.time }} · {{ fmt(a.price) }} · {{ a.source.includes('20')?'含前20根极值':'峰谷' }} · {{ a.confirmed }} 可确认</div>
+        </details>
         </details>
         <div class="guard" v-if="cost">
           成本 {{ fmt(cost) }} · {{ amount((latest.ohlc[1]/cost-1)*100) }}%
@@ -313,20 +397,23 @@ defineExpose({focus:(time:string)=>chart.value?.focus(time)});
         </div>
         <template v-if="asset==='bond'">
           <div v-if="!position"><b>买入评估 · {{ gate.blocked?'待核验':'观察' }}</b>　正股涨跌 {{ amount(tick?.stock_chg) }}%</div>
-          <div>转股价值 {{ amount(tick?.convert_value) }} · 五档深度未接入</div>
-          <el-button v-if="position" size="small" :disabled="half<10" @click="preview({key:'卖出',price:latest.ohlc[1],detail:'减仓 50%'})">减仓 50% 草稿</el-button>
-          <el-button v-else size="small" @click="preview({key:'B',price:latest.ohlc[1],detail:'观察价'})">查看工作台草稿</el-button>
+          <div :class="{aged:quoteAge.stale}">快照转股价值 {{ amount(tick?.convert_value) }}</div>
+          <el-button v-if="position" size="small" :link="gate.blocked" :disabled="half<10" @click="preview({key:'卖出',price:latest.ohlc[1],detail:'减仓 50%'})">{{ gate.blocked?'只读预览 · 半仓数量':'减仓 50% 草稿' }}</el-button>
+          <el-button v-else size="small" :disabled="memory.action!=='ALLOW'" @click="preview({key:'B',price:latest.ohlc[1],detail:'观察价'})">查看工作台草稿</el-button>
         </template>
+        <details><summary>量能与技术指标</summary>
         <p>成交量　{{ amount(latest.volume,0) }} {{ latest.unit }} · {{ volumeText(latest.ratio) }}</p>
         <p>MACD　{{ fmt(latest.hist) }} · {{ plan.indicators[0] }}</p>
         <p>KDJ　{{ [latest.k,latest.d,latest.j].map(v=>amount(v,1)).join(' / ') }} · {{ plan.indicators[1] }}</p>
         <p>RSI　{{ amount(latest.rsi,1) }} · {{ plan.indicators[2] }}</p>
+        </details>
+        </div>
       </aside>
     </div>
-    <AdvisorDraft v-model="draft" :code="code" :name="data.profile?.name" :at="data.as_of"
+    <AdvisorDraft :preview-only="gate.blocked || openedBlocked" v-model="draft" :code="code" :name="data.profile?.name" :at="data.as_of"
       :available="position?.available" :warning="gate.codes.map(c=>c.message).join(' · ')" />
     <el-drawer v-model="details" append-to-body size="min(620px,96vw)" title="推演依据 · 仅限当前图表">
-      <p v-for="r in gate.codes" :key="r.code">{{ r.level }} · {{ r.code }} · {{ r.message }}</p>
+      <p v-for="r in gate.codes" :class="{danger:r.level==='CRIT',amber:r.level==='WARN'}" :key="r.code">{{ r.level }} · {{ r.code }} · {{ r.message }}</p>
       <p>{{ policy?.version }} · {{ policy?.operator }} · 生效 {{ policy?.effective_from }} · {{ gate.kind }}（未分类按平衡型展示）</p>
       <p v-if="data.evidence?.review.source">复核依据 {{ data.evidence.review.source }} · {{ data.evidence.review.operator }} · {{ data.evidence.review.reviewed_at }}</p>
       <p v-if="gate.limits">强赎预警 {{ gate.limits.callDays }}/30 或距已核实计数门槛 ≤ {{ gate.limits.callRemaining }} 天，退出核对 ≤ {{ gate.limits.exitDays }} 交易日。下修观察 {{ gate.limits.resetDays }}/30，拒绝后弱势 ≥ {{ gate.limits.weakDays }} 天或剩余不足 {{ gate.limits.floorMonths }} 个月且底价受限时警示。溢价超过 {{ gate.limits.premium }}% 且（振幅 ≥ {{ gate.limits.swing }}% 或量比 ≥ {{ gate.limits.hotRatio }}），溢价变动 ≥ {{ gate.limits.drop }} 个百分点。</p>
@@ -335,18 +422,22 @@ defineExpose({focus:(time:string)=>chart.value?.focus(time)});
       <p>本周期前 125 根内，峰谷左右各 {{ interval.lookbackRight }} 根确认，间隔至少 {{ interval.minDistance }} 根，合并前 20 根极值。半宽为前 14 根 ATR 的 15%（前收的 0.03% 至 0.5%）。评分按锚点 45、时效 20、极值 10、两根反应 25，70 起强、45 起中。色带是当前价区回覆历史，不能作为历史信号。</p>
       <p>三角标在拐点根，红绿为量价确认，金色为候选或仅价格确认。确认时间见悬停。MACD 12/26/9 双倍柱，KDJ 9/3/3，RSI 14（沿用项目无损失时取 50），只描述状态。均线按根数计算。</p>
       <p>最新量源 {{ latest.provider || '未知' }} · {{ latest.base }} 分钟。量柱仅显示与末根同源同单位同子周期的数据，同段前 5 日均量为基准，1.5 倍起视为放量。监控只同步行情，不代表券商账户更新。</p>
-      <p v-if="data.profile">正股按首个共同收盘点等比例叠加，缺失不补。历史溢价按档案转股价 {{ amount(data.profile.convert_price) }}（{{ data.profile.updated_at }}）固定估算，未还原历次调价，盘口数量未接入。</p>
+      <p v-if="data.profile">正股按首个共同收盘点等比例叠加，缺失不补。图中历史溢价按档案转股价 {{ amount(data.profile.convert_price) }}（{{ data.profile.updated_at }}）固定估算，未还原历次调价。四维评分仅用实采收盘溢价。</p>
     </details>
     </el-drawer>
   </template>
 </template>
 <style scoped>
-.gate { font-size:12px; color:var(--el-text-color-secondary); background:var(--el-fill-color-light); padding:3px 8px; }
+.aged {color:var(--el-text-color-secondary)}
+.gate { display:flex;justify-content:space-between;align-items:center;font-size:12px; color:var(--el-text-color-secondary); background:var(--el-fill-color-light); padding:3px 8px; }
 .ticker { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; color:var(--el-text-color-secondary); margin:4px 0; }
 strong { font-size:15px; color:var(--el-text-color-primary); }
-.desk { display:grid; grid-template-columns:minmax(0,1fr) clamp(275px,21vw,390px); gap:14px; margin-top:10px; }
-.center { min-width:0; }
-aside { background:var(--el-fill-color-light); border-radius:8px; padding:12px; font-size:12px; overflow:auto; max-height:clamp(460px,56vh,840px); }
+.desk { display:grid; grid-template-columns:minmax(0,2fr) minmax(330px,1fr); gap:14px; align-items:start; }
+.center { min-width:0;display:flex;flex-direction:column;min-height:clamp(485px,calc(100vh - 220px),1100px); }
+aside {position:sticky;top:60px;min-width:0;max-height:calc(100vh - 90px);overflow:auto;font-size:12px;border-left:1px solid var(--el-border-color-lighter);padding-left:12px;}
+.technical {margin-top:8px;}
+.quote {font-size:12px;padding-bottom:5px;border-bottom:1px solid var(--el-border-color-lighter);}
+
 p { margin:6px 0; }
 summary { cursor:pointer; padding:4px 0; }
 details,.guard { border-top:1px solid var(--el-border-color-lighter); }
@@ -359,6 +450,9 @@ small,.method { color:var(--el-text-color-secondary); font-size:12px; }
 .ruler { height:5px; position:relative; margin:18px 7px 10px; border-radius:4px; background:linear-gradient(90deg,#0e9c76,#9ba8bd,#e56666); }
 .ruler i { position:absolute; top:-3px; width:2px; height:11px; background:var(--el-text-color-regular); }
 .ruler .price { background:var(--el-color-primary); top:-6px; width:5px; height:17px; }
-@media(max-width:1240px) { .desk { grid-template-columns:minmax(0,1fr); } aside { max-height:none; } }
+@media(max-width:980px) { .desk { grid-template-columns:minmax(0,1fr); } aside { position:static; max-height:none; border:0; padding:0; } .center{height:auto} }
+@media(min-width:981px) and (max-width:1090px), (min-width:1321px) and (max-width:1410px) {
+  .center{min-height:clamp(460px,calc(100vh - 250px),1050px)}
+}
 @media(prefers-reduced-motion:no-preference) { .pulse { animation:light 1.3s ease-in-out 3; } @keyframes light { from { background:var(--el-color-primary-light-7); } } }
 </style>

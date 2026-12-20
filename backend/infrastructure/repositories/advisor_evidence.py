@@ -19,7 +19,8 @@ def reviewed_terms(path, code, clock):
         if not all(isinstance(record.get(k), str) and record[k].strip() for k in ("source", "operator")):
             return {}
         counts = ("call_days", "call_required_days", "reset_days", "weak_days_after_refusal", "days_to_exit", "months_to_maturity")
-        flags = ("terms_verified", "call_announced", "floor_limited")
+        flags = ("terms_verified", "call_announced", "floor_limited", "pending_adjustment",
+                 "conversion_open", "rating_warning", "delist_warning", "ex_date_today")
         for key in counts:
             if key in record and (type(record[key]) is not int or record[key] < 0 or
                                   (key in ("call_days", "reset_days") and record[key] > 30) or
@@ -27,7 +28,13 @@ def reviewed_terms(path, code, clock):
                 return {}
         if any(type(record[k]) is not bool for k in flags if k in record):
             return {}
-        fields = (*counts, *flags, "source", "operator", "reviewed_at", "type")
+        for k in ("effective_conversion","clause_cap","clause_floor","tick_size","coverage"):
+            if k in record and (type(record[k]) not in (int,float) or not 0 < record[k] <= (1 if k=="coverage" else 100000)):
+                return {}
+        if "effective_date" in record:
+            datetime.strptime(record["effective_date"], "%Y-%m-%d")
+        fields = (*counts, *flags, "source", "operator", "reviewed_at", "type","effective_conversion",
+                  "effective_date","clause_cap","clause_floor","tick_size","coverage")
         return {k: record[k] for k in fields if k in record}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}

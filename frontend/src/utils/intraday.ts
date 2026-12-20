@@ -10,9 +10,11 @@ export interface MinuteBar extends VolumeBar {
   k: number | null; d: number | null; j: number | null; rsi: number | null;
 }
 export interface Tick {
+  convert_price?:number;
   ts:string; price:number; status_verified?:boolean; trading_status?:string; market_phase?:string; high?:number; low?:number; stock_chg?:number; best_bid:number|null; best_ask:number|null; premium:number|null; convert_value:number|null;
 }
 export interface MinuteData {
+  context?:import("./resonance").Context|null;
   profile:{name:string; stock_code:string; stock_name:string; convert_price:number; updated_at:string} | null;
   tick:Tick | null; evidence?:Evidence|null;
   asset: "bond" | "stock"; code: string; period: MinutePeriod; bars: MinuteBar[];

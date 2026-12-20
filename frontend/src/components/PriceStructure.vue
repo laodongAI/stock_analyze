@@ -105,7 +105,8 @@ function select(symbol: string, kind: "stock" | "bond" = "bond", scroll = true) 
   if (scroll) root.value?.scrollIntoView({ behavior:"smooth", block:"start" });
   if (symbol) load();
 }
-defineExpose({ select, focus, selectedCode });
+const status=computed(()=>minute.value?.status);
+defineExpose({ select, focus, selectedCode, status });
 watch(() => [props.initial, props.revision], () => select(props.initial, "bond", false), { immediate:true });
 const price = (n?: number) => amount(n,3);
 const range = (z: PriceZone) => price(z.low) + " – " + price(z.high);
@@ -128,33 +129,34 @@ const chart = computed(() => {
 
 <template>
   <section ref="root" class="structure">
+    <div class="market-tools">
     <div class="row">
-      <h2>支撑与阻力</h2>
       <RiskCandidates @select="(symbol,frame)=>focus(symbol,frame,'')" />
       <el-radio-group v-model="asset" size="small" aria-label="资产类别">
         <el-radio-button value="bond">转债</el-radio-button><el-radio-button value="stock">股票</el-radio-button>
       </el-radio-group>
-      <el-input v-model.trim="code" aria-label="分析代码" placeholder="六位代码" maxlength="6" style="width:130px" @keyup.enter="load" />
-      <el-button :loading="busy" @click="load">分析价位</el-button>
+      <el-input v-model.trim="code" size="small" aria-label="分析代码" placeholder="六位代码" maxlength="6" style="width:94px" @keyup.enter="load" />
+      <el-button size="small" :loading="busy" @click="load">分析价位</el-button>
       <el-button v-if="manual && asset === 'bond' && (analysis || minuteCode)" type="primary" plain @click="emit('trial',code)">带入代码试算</el-button>
     </div>
     <div v-if="ordered?.length" class="pills">
       <button v-for="(p,i) in ordered" :key="p.code" :aria-pressed="selectedCode===p.code" @click="select(p.code)">
-        {{ i<9?i+1+' · ':'' }}{{ p.name }} {{ p.code }}　{{ amount(report?.market[p.code]?.tick?.chg_pct) }}%
-        <span v-if="report?.rule_results.some(r=>r.code===p.code && ['EVENT_CONFLICT','REDEMPTION','SELLBACK_WINDOW'].includes(r.rule_id))">⚠</span>
+        {{ i<9?i+1+' · ':'' }}{{ p.name }} {{ p.code }}　<span :class="{old:report?.rule_results.some(r=>r.code===p.code && r.rule_id==='QUOTE_TIME')}">{{ amount(report?.market[p.code]?.tick?.chg_pct) }}%</span>
+        <span class="alarm" v-if="report?.rule_results.some(r=>r.code===p.code && ['EVENT_CONFLICT','REDEMPTION','SELLBACK_WINDOW'].includes(r.rule_id))">⚠</span>
       </button>
     </div>
-    <div v-if="eventRisk" class="warning" :class="{blocked:eventRisk.rule_id==='EVENT_CONFLICT'}">
+    </div>
+    <div v-if="eventRisk && (period==='daily' || eventRisk.rule_id!=='SELLBACK_WINDOW')" class="warning" :class="{blocked:eventRisk.rule_id==='EVENT_CONFLICT'}">
       {{ selectedCode }} · {{ eventRisk.reason }}　{{ eventRisk.actual }} · {{ eventRisk.action }}
     </div>
     <div class="row caption">
-      <el-radio-group v-model="period" aria-label="分析周期">
+      <el-radio-group v-model="period" size="small" aria-label="分析周期">
         <el-radio-button value="1">分时 · 1 分</el-radio-button>
         <el-radio-button v-for="n in ['5','15','30','60']" :key="n" :value="n">{{ n }} 分钟</el-radio-button>
         <el-radio-button value="daily">日线</el-radio-button>
       </el-radio-group>
       <el-switch v-if="period !== 'daily'" v-model="monitor" active-text="盘中监控" />
-      <span v-if="period !== 'daily'">开启后自动同步行情 · 仅已结束 K 线参与确认</span>
+      <span v-if="period !== 'daily'">{{ monitor?'仅已收盘 K 线参与确认':'历史快照 · 非实时' }}</span>
     </div>
     <el-alert v-if="error" :title="error" type="warning" :closable="false" />
     <el-skeleton v-else-if="busy" :rows="3" animated />
@@ -217,7 +219,7 @@ const chart = computed(() => {
           <p>上证指数 {{ analysis.index ? (analysis.index.below ? "跌破" : "未跌破") + "前 20 日低点 " + price(analysis.index.floor) : "缺少同日证据" }}</p>
         </div>
       </div>
-      <AdvisorDraft v-model="draft" :code="code" :name="data.name" :at="data.as_of" :available="position?.available"
+      <AdvisorDraft v-model="draft" preview-only :code="code" :name="data.name" :at="data.as_of" :available="position?.available"
         :warning="'日线复盘，按当前持仓成本推演，非实时。'+(eventRisk?.reason??'')" />
       <div class="zones">
         <div v-for="g in groups" :key="g.key">
@@ -249,14 +251,19 @@ const chart = computed(() => {
 </template>
 
 <style scoped>
-.pills { display:flex; overflow:auto; gap:6px; padding-top:7px; }
+.market-tools { display:flex; align-items:center; gap:16px; }
+.market-tools .row { flex-shrink:0; }
+.market-tools :deep(.el-button+.el-button) {margin-left:0}
+.pills { display:flex; overflow:auto; gap:6px; }
+@media(max-width:980px){.market-tools{display:grid;gap:5px}}
 .daily-hints { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:5px; font-size:12px; background:var(--el-fill-color-light); color:var(--el-text-color-secondary); }
 .daily-hints button { color:inherit; background:transparent; font:inherit; border:1px dashed; border-radius:4px; cursor:pointer; }
 .daily-line { color:var(--el-text-color-secondary); cursor:pointer; }
 .daily-line text { paint-order:stroke; stroke:var(--el-bg-color); stroke-width:3px; }
-.pills button { flex:none; font:inherit; border-radius:16px; padding:4px 11px; color:inherit; background:var(--el-fill-color-light); border:1px solid var(--el-border-color-lighter); cursor:pointer; }
+.pills button { flex:none; font:inherit; border-radius:4px; padding:3px 9px; color:inherit; background:transparent; border:1px solid transparent; cursor:pointer; }
 .pills button[aria-pressed=true] { color:var(--el-color-primary); border-color:currentColor; }
-.pills span,.warning { color:var(--el-color-warning); }
+.pills .alarm,.warning { color:var(--el-color-warning); }
+.pills .old {color:var(--el-text-color-secondary)}
 .warning { margin-top:6px; padding:4px 9px; border-left:3px solid; background:var(--el-color-warning-light-9); }
 .blocked {color:var(--el-color-danger);background:var(--el-color-danger-light-9);}
 .structure { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--el-border-color-lighter); border-radius:9px; background:var(--el-bg-color); }

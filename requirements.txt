@@ -29,6 +29,7 @@ pywin32==311
 
 # 交易面板截图文字识别（面板为自绘控件，只能 OCR；PP-OCR 的 ONNX 移植）
 rapidocr-onnxruntime==1.4.4
+pdfplumber==0.11.5
 
 # 测试（开发环境）
 pytest==8.4.1

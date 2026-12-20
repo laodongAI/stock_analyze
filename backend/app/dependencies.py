@@ -1189,6 +1189,25 @@ def get_intraday_query():
     return partial(intraday_inputs, get_risk_advisor().reader)
 
 
+def get_advisor_sources():
+    from functools import partial
+    from infrastructure.market_data.providers.advisor_sources import depth, disclosures
+    from infrastructure.repositories.advisor_context import profile_links
+    from stock_analysis.bonds import fetch_sector_minute
+
+    reader = get_risk_advisor().reader
+
+    def refresh_sector(code, period):
+        sector = profile_links(reader, code)["industry"]
+        if not sector:
+            raise ValueError("缺少板块映射")
+        bars = fetch_sector_minute(sector, period)
+        return {"sector": sector, "updated": not bars.empty}
+
+    return {"depth": partial(depth, reader), "disclosures": partial(disclosures, reader),
+            "sector": refresh_sector}
+
+
 def get_structure_query():
     from functools import partial
     from infrastructure.repositories.structure_reader import structure_inputs

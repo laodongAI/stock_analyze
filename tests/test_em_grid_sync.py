@@ -115,6 +115,32 @@ def test_orders_merge_updates_and_keep_offscreen(monkeypatch):
     assert {row["order_no"] for row in rows} == {"O1", "O2"}
 
 
+def test_advisor_reconciles_current_batch_without_assuming_complete_coverage(monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from infrastructure.repositories.advisor_context import broker_snapshot
+    from stock_analysis import store
+
+    _clear_em_tables()
+    reader = SimpleNamespace(store=store.DB_PATH)
+    table = {"fields":["code","name"], "rows":[dict(_order(num=40), filled_num=20, status="部成"), _order("O2")],
+             "items":[],"table_complete":False}
+    _mock_grid_sync(monkeypatch, table)
+    em_sync.sync_orders(force=True)
+    table["rows"] = [dict(_order(), deal_no=n, raw={"order_no":"O1","deal_no":n}) for n in ("D1","D2")]
+    for _ in range(2):
+        em_sync.sync_deals(force=True)
+    assert em_sync._conn().execute("SELECT count(*) FROM em_deal").fetchone()[0] == 2
+    now = datetime.now()
+    result = broker_snapshot(reader, "123456", now)
+    assert not result["complete"]
+    assert sorted(o["remaining"] for o in result["orders"]) == [10,20]
+    assert not any(o["matched"] for o in broker_snapshot(reader, "123456", now+timedelta(seconds=16))["orders"])
+    table["rows"] = [_order("O2")]
+    em_sync.sync_orders(force=True)
+    assert not next(o for o in broker_snapshot(reader,"123456",datetime.now())["orders"] if o["num"]==40)["matched"]
+
+
 def test_orders_without_identifier_update_partial_fill(monkeypatch):
     _clear_em_tables()
     first = _order(order_no="", num=10)

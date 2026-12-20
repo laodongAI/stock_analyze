@@ -76,6 +76,32 @@ def test_forming_bar_cannot_change_signals_and_incremental_corrections(repo):
     assert delta["as_of"].endswith("13:30:00")
 
 
+def test_context_excludes_future_prices_and_uses_bond_profile(repo):
+    path, query = repo
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            ALTER TABLE daily_bar ADD COLUMN close REAL;
+            UPDATE daily_bar SET close=100;
+            CREATE TABLE bond_profile(code,stock_code,industry);
+            INSERT INTO bond_profile VALUES('118064','688300','行业');
+            CREATE TABLE market_tick(code,ts,premium,convert_price);
+            INSERT INTO market_tick VALUES('118064','2026-12-17 15:00:01',12,50);
+            INSERT INTO market_tick VALUES('118064','2026-12-18 15:00:01',45,50);
+        """)
+        for asset, code in (("index","000001"),("index","399001"),("index","399006"),
+                            ("index","000688"),("sector","行业")):
+            db.execute("""INSERT INTO minute_bar SELECT ?,?,period,dt,open,close,low,high,volume,
+                volume_source,volume_unit,volume_mode,volume_period FROM minute_bar WHERE asset='stock'""",
+                (asset,code))
+        db.execute("DELETE FROM minute_bar WHERE asset='bond' AND dt>'2026-12-18 13:15:00'")
+    context = query(15, now=at(14,0))["context"]
+    assert [i["code"] for i in context["indices"]] == ["000001","399001","399006"]
+    assert context["sector"]["name"] == "行业"
+    assert context["history"] == [dict(day="2026-12-17", premium=12, conversion=50)]
+    assert {x["time"] for x in [*context["indices"],context["sector"],context["stock"],context["stock_bars"][-1]]} == {
+        "2026-12-18 13:15:00"}
+
+
 def test_gap_discards_earlier_bars_and_never_bridges_sessions(repo):
     path,query=repo
     with sqlite3.connect(path) as db:

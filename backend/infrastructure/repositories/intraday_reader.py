@@ -7,6 +7,7 @@ from application.services.risk_advisor import SHANGHAI
 from backend.strategy_v2.infrastructure.v1_execution_constraints import V1ExecutionConstraintProvider, continuous_status
 from domains.market.indicator_math import kdj_values, macd_values, rsi_values
 from infrastructure.repositories.advisor_evidence import chart_evidence
+from infrastructure.repositories.advisor_context import BENCHMARKS, describe, premium_history, profile_links
 from infrastructure.repositories.risk_reader import snapshot
 from infrastructure.repositories.structure_reader import _ends, _valid
 from stock_analysis.store import is_trading_day
@@ -171,15 +172,37 @@ def intraday_inputs(reader, asset, code, period, now=None, since=None):
     clock = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
     profile = _profile(reader, asset, code)
     related = {}
+    context = None
+    if profile:
+        try:
+            profile["industry"] = profile_links(reader, code)["industry"]
+        except (sqlite3.Error, ValueError):
+            profile["industry"] = None
     with snapshot(reader.market) as db:
         bars, gap, pending = _closed_bars(db, asset, code, period, clock)
         forming = _forming(db, asset, code, period, clock) if period > 1 else None
         if profile and profile["stock_code"]:
-            try:
-                stock, _, _ = _closed_bars(db, "stock", profile["stock_code"], period, clock)
-                related = {b["time"]: b["ohlc"][1] for b in stock[-180:]}
-            except ValueError:
-                pass
+            at = bars[-1]["time"]
+            cutoff = datetime.fromisoformat(at).replace(tzinfo=SHANGHAI)
+
+            def series(kind, symbol, name):
+                items = []
+                if symbol and symbol != "未知":
+                    try:
+                        items, _, _ = _closed_bars(db, kind, symbol, period, cutoff)
+                        _enrich(items, period)
+                    except (ValueError, sqlite3.Error):
+                        items = []
+                return describe(db, kind, symbol, name, items, at), items
+
+            info, stock = series("stock", profile["stock_code"], profile["stock_name"])
+            related = {b["time"]: b["ohlc"][1] for b in stock[-180:]}
+            industry = profile["industry"]
+            context = dict(indices=[series("index", k, v)[0] for k, v in BENCHMARKS.items()],
+                           sector=series("sector", industry, industry or "行业未映射")[0],
+                           stock=info, stock_bars=[dict(time=b["time"], ohlc=b["ohlc"], ratio=b["ratio"])
+                                                  for b in stock[-128:]],
+                           history=premium_history(db, code, at[:10]))
     _enrich(bars, period)
     # Include the previous tail on every poll to pick up provider corrections.
     window = bars[-180:]
@@ -193,7 +216,7 @@ def intraday_inputs(reader, asset, code, period, now=None, since=None):
         tick = latest_tick(reader, code, clock.strftime("%Y-%m-%d %H:%M:%S")) if asset == "bond" else None
     except sqlite3.Error:
         tick = None
-    return dict(asset=asset, code=code, period=str(period), bars=tail, profile=profile, tick=tick,
+    return dict(asset=asset, code=code, period=str(period), bars=tail, profile=profile, tick=tick, context=context,
                 evidence=chart_evidence(reader, code, clock, tick) if asset == "bond" else None,
                 incremental=offset > 2, forming=forming, active=active,
                 checked=clock.strftime("%Y-%m-%d %H:%M:%S"), as_of=bars[-1]["time"],

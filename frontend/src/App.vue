@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 应用外壳：左侧导航栏（查询→资金持仓动线）+ 顶部状态条（交易时段/GUI占用/数据新鲜度）+ 全局快捷键。 */
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePrefsStore } from "@/stores/prefs";
 import GuiMask from "@/components/GuiMask.vue";
@@ -9,6 +9,8 @@ import { useStatusStore } from "@/stores/status";
 import { usePolling } from "@/composables/usePolling";
 
 const route = useRoute();
+const navOpen=ref(false);
+watch(()=>route.path,()=>{navOpen.value=false;});
 const router = useRouter();
 const prefs = usePrefsStore();
 const client = useClientStore();
@@ -112,7 +114,11 @@ onUnmounted(() => {
 
 <template>
   <!-- 固定高频交易入口 + 按策略生命周期分组；兼容页面保留但降级为次级入口。 -->
-  <aside class="app-sidebar">
+  <template v-if="route.path==='/risk'">
+    <button class="risk-nav" aria-label="工作台导航" :aria-expanded="navOpen" @click="navOpen=!navOpen">☰</button>
+    <button v-if="navOpen" class="risk-backdrop" aria-label="关闭导航" @click="navOpen=false"/>
+  </template>
+  <aside class="app-sidebar" :class="{'risk-sidebar':route.path==='/risk',expanded:navOpen}" @keydown.esc="navOpen=false">
     <div class="brand">可转债交易工作台</div>
     <div class="sidebar-caption">交易</div>
     <el-menu :default-active="activePath" :default-openeds="openMenus" class="app-menu" @select="switchTab">
@@ -154,7 +160,7 @@ onUnmounted(() => {
     </div>
   </aside>
   <div class="app-body">
-    <header class="app-header">
+    <header v-if="route.path!=='/risk' || status.busy" class="app-header">
       <!-- 全局状态条（UX 清单第 2 项）：交易时段徽章 / 客户端状态机 / GUI 占用 / 数据新鲜度 -->
       <el-tag :type="status.trading ? 'success' : 'info'" size="small" effect="dark">
         {{ status.trading ? "交易时段" : "非交易时段" }}
@@ -177,3 +183,12 @@ onUnmounted(() => {
   </div>
   <GuiMask />
 </template>
+<style scoped>
+.risk-nav,.risk-backdrop{display:none}
+@media(max-width:1320px){
+  .risk-nav{display:block;position:fixed;top:18px;left:13px;z-index:8;border:0;color:var(--el-text-color-primary);background:var(--el-bg-color);cursor:pointer;font-size:18px}
+  .risk-backdrop{display:block;position:fixed;inset:0;z-index:10;background:#0006;border:0;}
+  .risk-sidebar{display:none}
+  .risk-sidebar.expanded{display:flex;position:fixed;inset:0 auto 0 0;z-index:11;}
+}
+</style>

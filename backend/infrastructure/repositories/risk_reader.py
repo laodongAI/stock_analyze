@@ -123,6 +123,8 @@ class RiskReader:
                     if section == "tick" and any(r[1] == "chg_pct" for r in db.execute(
                             "PRAGMA table_info(market_tick)")):
                         sql = sql.replace("ts,price", "ts,chg_pct,price")
+                    if section == "profile" and any(r[1] == "industry" for r in db.execute("PRAGMA table_info(bond_profile)")):
+                        sql = sql.replace("name,expire_date", "name,industry,expire_date")
                     if section == "events" and any(r[1] == "raw_json" for r in db.execute(
                             "PRAGMA table_info(bond_profile_event_history)")):
                         sql = sql.replace("observed_at,source", "observed_at,source,raw_json")

@@ -4,15 +4,16 @@ from decimal import Decimal
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Path, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
 from api.auth.auth import _auth_token
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.responses import err
+from infrastructure.repositories.advisor_policies import Policy, history
 from application.services.risk_advisor import RiskAccountNotFound
-from app.dependencies import get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query
+from app.dependencies import get_advisor_sources, get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query
 
 Ledger = Literal["manual_paper", "v2_paper", "live_account"]
 
@@ -22,6 +23,30 @@ def no_cache(response: Response):
 
 
 bp = APIRouter(prefix="/api/v1/risk", dependencies=[Depends(no_cache)])
+
+
+@bp.get("/policies")
+def advisor_policies(service=Depends(get_risk_advisor)):
+    return {"versions":history(service.reader.store)}
+
+
+@bp.post("/policies")
+def schedule_policy(body: Policy, request: Request, service=Depends(get_risk_advisor)):
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
+        return err("必须从本站提交配置",403)
+    try:
+        return {"versions":history(service.reader.store,body)}
+    except (sqlite3.IntegrityError, ValueError):
+        return err("版本重复或生效日未晚于今日及末版",409)
+
+
+@bp.get("/evidence/{section}/{code}")
+def advisor_source(section: Literal["depth", "disclosures", "sector"], code: str = Path(pattern=r"^[0-9]{6}$"),
+                   period: Literal["1","5"]="5", sources=Depends(get_advisor_sources)):
+    try:
+        return sources[section](code, period) if section=="sector" else sources[section](code)
+    except Exception:
+        return err("外部证据暂不可用，请复核原始数据源", 503)
 
 
 @bp.get("/structure/{asset}/{code}")
