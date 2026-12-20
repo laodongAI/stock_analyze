@@ -9,7 +9,7 @@ export interface Finding {
   actual: unknown; threshold: unknown; source: string; as_of: string | null;
 }
 interface Evidence {
-  tick?: { ts: string; price: number; best_bid?: number; best_ask?: number; trading_status?: string; market_phase?: string };
+  tick?: { ts: string; price: number; chg_pct?: number; best_bid?: number; best_ask?: number; trading_status?: string; market_phase?: string };
   profile?: { name: string; expire_date?: string; updated_at: string };
   events?: { event_type: string; event_status: string; announced_date?: string; effective_date?: string;
     redemption_date?: string; last_trade_date?: string; observed_at: string; source: string }[];

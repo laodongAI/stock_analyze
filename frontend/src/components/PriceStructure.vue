@@ -1,34 +1,90 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import RiskCandidates from "@/components/RiskCandidates.vue";
+import MinuteStructure from "@/components/MinuteStructure.vue";
+import AdvisorDraft from "./AdvisorDraft.vue";
+import { useAdvisorDisplay } from "@/composables/useAdvisorDisplay";
+import type { Badge } from "@/utils/advisorGate";
+import { advanceProtection, protection } from "@/utils/structureStrategy";
+import TurnPanel from "@/components/TurnPanel.vue";
+import { turningPoints } from "@/utils/intraday";
 import StructureReview from "@/components/StructureReview.vue";
 import { apiGet } from "@/api/http";
-import { amount } from "@/api/risk";
-import { analyseStructure, type PriceZone, type StructureInput } from "@/utils/swing";
+import { amount, type RiskReport } from "@/api/risk";
+import { analyseStructure, type MinutePeriod, type PriceZone, type StructureInput } from "@/utils/swing";
 
-const props = defineProps<{ initial: string; revision?: string; manual: boolean }>();
-const emit = defineEmits<{ trial: [code: string] }>();
+const props = defineProps<{ initial: string; revision?: string; manual: boolean; report?:RiskReport; ordered?:RiskReport["positions"] }>();
+const emit = defineEmits<{ trial: [code: string]; signal:[code:string,period:MinutePeriod,message:string,time:string] }>();
 const code = ref("");
 const asset = ref<"stock" | "bond">("bond");
+const period = ref<"daily" | MinutePeriod>("15");
+const minuteCode = ref("");
+const runId = ref(0);
+const monitor = ref(false);
+const selectedCode=computed(()=>asset.value==="bond"?code.value:"");
+const eventRisk=computed(()=>props.report?.rule_results.find(r=>r.code===selectedCode.value &&
+  ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION"].includes(r.rule_id)));
+const minute = ref<InstanceType<typeof MinuteStructure>>();
+const position = computed(()=>asset.value==="bond" ? props.report?.positions.find(p=>p.code===code.value) : undefined);
+function focus(symbol:string, frame:MinutePeriod, time:string) {
+  if (symbol===code.value && frame===period.value && asset.value==="bond") {
+    minute.value?.focus(time);
+    root.value?.scrollIntoView({block:"start"});
+  } else {
+    period.value=frame;
+    select(symbol);
+  }
+}
 const data = ref<StructureInput>();
+const dailyTurns = computed(() => turningPoints((data.value?.daily ?? []).map(b => ({
+  ...b, ratio:data.value?.volume_windows?.[b.time]?.ratio ?? null,
+}))));
 const analysis = computed(() => data.value && analyseStructure(data.value));
+const {showHints}=useAdvisorDisplay();
+const draft=ref<Badge>();
+const dailyBadges=computed<Badge[]>(()=>{
+  const a=analysis.value, cost=position.value?.cost;
+  if (!a || !cost || !showHints.value) return [];
+  const result:Badge[]=[{key:"成本",price:cost,detail:"当前账本成本"}];
+  const floor=a.supports[0]?.low;
+  const initial=protection(cost,a.atr,floor!=null && floor<cost?floor:undefined,a.resistances[0]?.low);
+  if (!initial) return result;
+  const {plan}=advanceProtection(initial,a.price,a.atr,floor);
+  result.push({key:"SL",price:plan.stop,detail:a.price<=plan.stop?"收盘触及保护":"保护"});
+  if (!eventRisk.value || eventRisk.value.rule_id==="SELLBACK_WINDOW")
+    result.push({key:"TP",price:plan.target,detail:a.price>=plan.target?"收盘触及止盈":"止盈"});
+  return result;
+});
+watch([dailyBadges,()=>position.value?.available],()=>{draft.value=undefined;});
 const busy = ref(false);
 const error = ref("");
 const root = ref<HTMLElement>();
 let sequence = 0;
 
-watch([asset, code], () => {
+watch([asset, code, period], () => {
+  minuteCode.value = "";
   sequence++;
   data.value = undefined;
   busy.value = false;
   error.value = "";
 }, { flush:"sync" });
 
+watch(period, () => {
+  if (period.value === "daily") monitor.value = false;
+  if (code.value) load();
+});
 async function load() {
   if (!/^[0-9]{6}$/.test(code.value)) {
     error.value = "请输入六位证券代码";
     return;
   }
   const id = ++sequence;
+  if (period.value !== "daily") {
+    error.value = "";
+    minuteCode.value = code.value;
+    runId.value++;
+    return;
+  }
   busy.value = true;
   error.value = "";
   data.value = undefined;
@@ -49,7 +105,7 @@ function select(symbol: string, kind: "stock" | "bond" = "bond", scroll = true) 
   if (scroll) root.value?.scrollIntoView({ behavior:"smooth", block:"start" });
   if (symbol) load();
 }
-defineExpose({ select });
+defineExpose({ select, focus, selectedCode });
 watch(() => [props.initial, props.revision], () => select(props.initial, "bond", false), { immediate:true });
 const price = (n?: number) => amount(n,3);
 const range = (z: PriceZone) => price(z.low) + " – " + price(z.high);
@@ -62,8 +118,9 @@ const chart = computed(() => {
   const bars = data.value!.daily.slice(-50);
   const bands = groups.value.flatMap(g => g.levels.slice(0,1).map(z => ({...z,label:g.key + "1"})));
   if (a.reference) bands.push({...a.reference,label:a.reference.kind === "peak" ? "原阻力" : "原支撑"});
-  const min = Math.min(...bars.map(b => b.ohlc[2]), ...bands.map(z => z.low));
-  const max = Math.max(...bars.map(b => b.ohlc[3]), ...bands.map(z => z.high));
+  const hints=dailyBadges.value.map(b=>b.price);
+  const min = Math.min(...bars.map(b => b.ohlc[2]), ...bands.map(z => z.low),...hints);
+  const max = Math.max(...bars.map(b => b.ohlc[3]), ...bands.map(z => z.high),...hints);
   const y = (p: number) => 196 - (p - min) * 176 / (max - min || 1);
   return { bars, bands, y, ticks:[min, (max+min)/2, max], step:600 / bars.length };
 });
@@ -73,24 +130,53 @@ const chart = computed(() => {
   <section ref="root" class="structure">
     <div class="row">
       <h2>支撑与阻力</h2>
+      <RiskCandidates @select="(symbol,frame)=>focus(symbol,frame,'')" />
       <el-radio-group v-model="asset" size="small" aria-label="资产类别">
         <el-radio-button value="bond">转债</el-radio-button><el-radio-button value="stock">股票</el-radio-button>
       </el-radio-group>
       <el-input v-model.trim="code" aria-label="分析代码" placeholder="六位代码" maxlength="6" style="width:130px" @keyup.enter="load" />
       <el-button :loading="busy" @click="load">分析价位</el-button>
-      <el-button v-if="manual && asset === 'bond' && analysis" type="primary" plain @click="emit('trial',code)">带入代码试算</el-button>
+      <el-button v-if="manual && asset === 'bond' && (analysis || minuteCode)" type="primary" plain @click="emit('trial',code)">带入代码试算</el-button>
+    </div>
+    <div v-if="ordered?.length" class="pills">
+      <button v-for="(p,i) in ordered" :key="p.code" :aria-pressed="selectedCode===p.code" @click="select(p.code)">
+        {{ i<9?i+1+' · ':'' }}{{ p.name }} {{ p.code }}　{{ amount(report?.market[p.code]?.tick?.chg_pct) }}%
+        <span v-if="report?.rule_results.some(r=>r.code===p.code && ['EVENT_CONFLICT','REDEMPTION','SELLBACK_WINDOW'].includes(r.rule_id))">⚠</span>
+      </button>
+    </div>
+    <div v-if="eventRisk" class="warning" :class="{blocked:eventRisk.rule_id==='EVENT_CONFLICT'}">
+      {{ selectedCode }} · {{ eventRisk.reason }}　{{ eventRisk.actual }} · {{ eventRisk.action }}
+    </div>
+    <div class="row caption">
+      <el-radio-group v-model="period" aria-label="分析周期">
+        <el-radio-button value="1">分时 · 1 分</el-radio-button>
+        <el-radio-button v-for="n in ['5','15','30','60']" :key="n" :value="n">{{ n }} 分钟</el-radio-button>
+        <el-radio-button value="daily">日线</el-radio-button>
+      </el-radio-group>
+      <el-switch v-if="period !== 'daily'" v-model="monitor" active-text="盘中监控" />
+      <span v-if="period !== 'daily'">开启后自动同步行情 · 仅已结束 K 线参与确认</span>
     </div>
     <el-alert v-if="error" :title="error" type="warning" :closable="false" />
     <el-skeleton v-else-if="busy" :rows="3" animated />
+    <MinuteStructure v-else-if="period !== 'daily' && minuteCode" :key="asset + minuteCode + period + runId"
+      ref="minute" :asset="asset" :code="minuteCode" :period="period" :monitor="monitor" :position="position" :report="report"
+      @fallback="period='5'" @stock="select($event,'stock')" @signal="(message,time)=>{if(period!=='daily' && asset==='bond') emit('signal',minuteCode,period,message,time)}" />
     <template v-else-if="analysis && data">
       <div class="row caption">
         <b>{{ data.name }} {{ code }} · 收盘 {{ price(analysis.price) }}</b>
         <span>{{ data.as_of }} 收盘复盘 · {{ data.daily.length }} 根日线 · 非实时</span>
         <span>量比 {{ amount(data.volume_ratio) }} · {{ analysis.volume }}</span>
         <span>上行空间 / 下行风险 {{ amount(analysis.room) }}</span>
+        <el-checkbox v-if="position" v-model="showHints" size="small">建议层 · 未挂单</el-checkbox>
       </div>
       <div class="layout">
         <div>
+          <div v-if="dailyBadges.length" class="daily-hints">
+            <span>收盘推演 · 待核验</span>
+            <button v-for="b in dailyBadges" :key="b.key" :disabled="b.key==='成本'" @click="draft=b">
+              {{ b.key==='SL'?'◇':b.key==='TP'?'⚐':'┄' }} 推演 {{ b.key }} {{ price(b.price) }} · {{ b.detail }}
+            </button>
+          </div>
           <svg viewBox="0 0 682 228" role="img" aria-label="最近日线与最近一档支撑和阻力区">
             <g v-for="tick in chart.ticks" :key="tick">
               <line x1="1" x2="604" :y1="chart.y(tick)" :y2="chart.y(tick)" stroke="var(--el-border-color-light)" />
@@ -107,6 +193,11 @@ const chart = computed(() => {
               <rect x="-3.5" width="7" :y="chart.y(Math.max(...b.ohlc.slice(0,2)))" fill="currentColor"
                 :height="Math.max(1,Math.abs(chart.y(b.ohlc[0])-chart.y(b.ohlc[1])))" />
               <title>{{ b.time }} 开 {{ b.ohlc[0] }} 收 {{ b.ohlc[1] }} 低 {{ b.ohlc[2] }} 高 {{ b.ohlc[3] }}</title>
+            </g>
+            <g v-for="(b,i) in dailyBadges" :key="b.key" class="daily-line" @click="b.key!=='成本' && (draft=b)">
+              <line x1="1" x2="604" :y1="chart.y(b.price)" :y2="chart.y(b.price)" stroke="currentColor" stroke-dasharray="4 4"/>
+              <text :x="6+i*126" :y="chart.y(b.price)-3">推演 {{ b.key }} {{ price(b.price) }}</text>
+              <title>{{ b.detail }} · 收盘推演，未挂单</title>
             </g>
             <text x="1" y="220">{{ chart.bars[0].time }}</text><text x="604" text-anchor="end" y="220">{{ data.as_of }}</text>
           </svg>
@@ -126,6 +217,8 @@ const chart = computed(() => {
           <p>上证指数 {{ analysis.index ? (analysis.index.below ? "跌破" : "未跌破") + "前 20 日低点 " + price(analysis.index.floor) : "缺少同日证据" }}</p>
         </div>
       </div>
+      <AdvisorDraft v-model="draft" :code="code" :name="data.name" :at="data.as_of" :available="position?.available"
+        :warning="'日线复盘，按当前持仓成本推演，非实时。'+(eventRisk?.reason??'')" />
       <div class="zones">
         <div v-for="g in groups" :key="g.key">
           <details v-for="(z,i) in g.levels" :key="i + z.center">
@@ -142,6 +235,7 @@ const chart = computed(() => {
         </div>
       </div>
       <p class="caption">分钟位置参考　支撑 {{ price(analysis.intraday.supports[0]?.price) }} · 阻力 {{ price(analysis.intraday.resistances[0]?.price) }}。分钟峰谷不单独触发交易。</p>
+      <details><summary>日线拐点与口径说明</summary><TurnPanel :turns="dailyTurns" daily /></details>
       <StructureReview :key="data.asset + code + data.as_of" :data="data" />
       <details class="method">
         <summary>查看计算依据与局限 · 仅供历史复核，不授权交易</summary>
@@ -150,18 +244,28 @@ const chart = computed(() => {
         <p>放量突破观察阈值为 1.5 倍，支撑反弹观察阈值为 1.2 倍。转债需正股收盘不低于前收及 5 日均价，上证指数与正股均未跌破前 20 日低点。空间比为到 R1 下沿的价差除以到 S1 下沿的价差，不含费用、滑点或跳空。阈值未经收益验证，事件和交易状态仍需核实。</p>
       </details>
     </template>
-    <p v-else class="caption">选择股票或转债并输入代码，可独立查看收盘价区及应对条件。</p>
+    <p v-else class="caption">选择股票或转债并输入代码，可独立查看所选周期价区及应对条件。</p>
   </section>
 </template>
 
 <style scoped>
-.structure { margin:14px 0; padding:16px 18px; border:1px solid var(--el-border-color-lighter); border-radius:9px; background:var(--el-bg-color); }
+.pills { display:flex; overflow:auto; gap:6px; padding-top:7px; }
+.daily-hints { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:5px; font-size:12px; background:var(--el-fill-color-light); color:var(--el-text-color-secondary); }
+.daily-hints button { color:inherit; background:transparent; font:inherit; border:1px dashed; border-radius:4px; cursor:pointer; }
+.daily-line { color:var(--el-text-color-secondary); cursor:pointer; }
+.daily-line text { paint-order:stroke; stroke:var(--el-bg-color); stroke-width:3px; }
+.pills button { flex:none; font:inherit; border-radius:16px; padding:4px 11px; color:inherit; background:var(--el-fill-color-light); border:1px solid var(--el-border-color-lighter); cursor:pointer; }
+.pills button[aria-pressed=true] { color:var(--el-color-primary); border-color:currentColor; }
+.pills span,.warning { color:var(--el-color-warning); }
+.warning { margin-top:6px; padding:4px 9px; border-left:3px solid; background:var(--el-color-warning-light-9); }
+.blocked {color:var(--el-color-danger);background:var(--el-color-danger-light-9);}
+.structure { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--el-border-color-lighter); border-radius:9px; background:var(--el-bg-color); }
 .row,.legend { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
-h2 { margin:0 auto 0 0; font-size:16px; color:var(--el-text-color-primary); }
-.caption { font-size:13px; color:var(--el-text-color-secondary); margin:12px 0; gap:16px; }
+h2 { margin:0 12px 0 0; font-size:16px; color:var(--el-text-color-primary); }
+.caption { font-size:13px; color:var(--el-text-color-secondary); margin:6px 0; gap:16px; }
 .caption b { color:var(--el-text-color-primary); }
 .layout,.zones { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr); gap:20px; }
-svg { width:100%; display:block; max-height:280px; }
+svg { width:100%; display:block; max-height:420px; }
 text { font-size:12px; fill:var(--el-text-color-secondary); }
 .legend { justify-content:center; font-size:12px; }
 .S { color:var(--el-color-success-dark-2); }

@@ -1168,6 +1168,27 @@ def get_postgres_unit_of_work_dependency(request):
     return get_postgres_unit_of_work(request)
 
 
+def get_candidate_query():
+    from functools import partial
+    from infrastructure.repositories.risk_candidates import candidates
+
+    return partial(candidates, get_risk_advisor().reader)
+
+
+def get_tick_query():
+    from functools import partial
+    from infrastructure.repositories.intraday_reader import latest_tick
+
+    return partial(latest_tick, get_risk_advisor().reader)
+
+
+def get_intraday_query():
+    from functools import partial
+    from infrastructure.repositories.intraday_reader import intraday_inputs
+
+    return partial(intraday_inputs, get_risk_advisor().reader)
+
+
 def get_structure_query():
     from functools import partial
     from infrastructure.repositories.structure_reader import structure_inputs

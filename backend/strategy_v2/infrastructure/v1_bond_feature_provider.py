@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from infrastructure.persistence.sqlite import connect_sqlite
+from domains.market.bond_event_dates import split_historical_events
 
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -85,7 +86,7 @@ class V1BondFeatureProvider:
             raise ValueError("bar_timestamp cannot exceed as_of")
         profile: dict[str, Any] = {}
         profile_revision = ""
-        event_rows: list[sqlite3.Row] = []
+        event_rows: list[dict] = []
         tick = None
         with closing(self._connect()) as db:
             def parse_local(value: str) -> datetime:
@@ -116,8 +117,9 @@ class V1BondFeatureProvider:
                      OR event_type LIKE '%回售%' OR LOWER(event_type) LIKE '%resale%' OR LOWER(event_type) LIKE '%sellback%')
                 ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                 (str(code), as_of_local.date().isoformat())).fetchall()
-            event_rows = [item for item in all_events
-                          if parse_local(item["observed_at"]) <= as_of_local]
+            event_rows = split_historical_events([
+                dict(item) for item in all_events if parse_local(item["observed_at"]) <= as_of_local
+            ])
             event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
 
             tick_rows = db.execute("""SELECT ts,price,amount,premium,convert_value,stock_code,stock_price,
@@ -207,6 +209,13 @@ class V1BondFeatureProvider:
         )
         feature_units["is_resale_active"] = "boolean"
         feature_units["resale_event_stage"] = "event_stage"
+        if (latest_resale_event is not None and resale_status == "sellback_window"
+                and latest_resale_event.get("effective_date") and latest_resale_event.get("sellback_end")):
+            day = as_of_local.date().isoformat()
+            first = latest_resale_event["effective_date"]
+            last = latest_resale_event["sellback_end"]
+            if first <= day <= last:
+                resale_status = "sellback_active"
         if latest_resale_event is not None and resale_status in {
             "sellback_active", "resale_active", "回售中", "实施回售"
         }:
@@ -261,6 +270,10 @@ class V1BondFeatureProvider:
             feature_units["bond_amount"] = "CNY"
             features["bond_price"] = bond_price
             features["premium_rate"] = premium
+            features["conversion_value"] = conversion_value
+            feature_units["conversion_value"] = "CNY_per_100_face"
+            for key in ("bond_price", "premium_rate", "conversion_value"):
+                feature_validity[key] = features[key] is not None
             # EastMoney and fallback calculation both store premium in percentage points.
             feature_units["bond_price"] = "CNY_per_100_face"
             feature_units["premium_rate"] = "percentage_point"
@@ -271,8 +284,10 @@ class V1BondFeatureProvider:
             features["stock_code"] = tick["stock_code"]
             features["stock_price"] = stock_price
             features["stock_chg"] = stock_chg
+            feature_validity["stock_price"] = stock_price is not None
+            feature_validity["stock_chg"] = stock_chg is not None
         else:
-            for key in ("is_suspended", "bond_amount"):
+            for key in ("is_suspended", "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg"):
                 features[key] = None
                 feature_validity[key] = False
             features.update({"bond_price": None, "premium_rate": None, "double_low": None,

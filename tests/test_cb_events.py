@@ -27,8 +27,8 @@ CREATE TABLE IF NOT EXISTS bond_profile_event_history(
 _ROW_REDEEM = {
     "SECURITY_CODE": "113050", "SECURITY_NAME_ABBR": "南银转债",
     "REDEEM_TYPE": "强制赎回", "IS_REDEEM": "1", "IS_SELLBACK": "0",
-    "NOTICE_DATE_HS": "2026-12-01 00:00:00", "NOTICE_DATE_SH": None,
-    "EXECUTE_PRICE_HS": "100.5678", "EXECUTE_PRICE_SH": None,
+    "NOTICE_DATE_SH": "2026-12-01 00:00:00", "NOTICE_DATE_HS": None,
+    "EXECUTE_PRICE_SH": "100.5678", "EXECUTE_PRICE_HS": None,
     "RECORD_DATE_SH": "2026-12-20 00:00:00",
     "EXECUTE_START_DATESH": "2026-12-21 00:00:00", "EXECUTE_START_DATEHS": None,
     "EXECUTE_END_DATE": "2026-12-31 00:00:00",
@@ -160,9 +160,9 @@ def test_redeem_risk_map_stale_announcement_without_end_date(mem_store, monkeypa
     old = (datetime.now() - timedelta(days=cb_events.REDEEM_ANNOUNCED_WINDOW_DAYS + 10)).strftime("%Y-%m-%d 00:00:00")
     recent = (datetime.now() - timedelta(days=10)).strftime("%Y-%m-%d 00:00:00")
     stale = {**_ROW_REDEEM, "SECURITY_CODE": "113055", "EXECUTE_END_DATE": None,
-             "NOTICE_DATE_HS": old}
+             "NOTICE_DATE_SH": old}
     fresh = {**_ROW_REDEEM, "SECURITY_CODE": "113056", "EXECUTE_END_DATE": None,
-             "NOTICE_DATE_HS": recent}
+             "NOTICE_DATE_SH": recent}
     cb_events.sync_events([stale, fresh])
     risk = cb_events.redeem_risk_map()
     assert "113055" not in risk
@@ -192,7 +192,7 @@ def test_provider_consumes_synced_events(tmp_path, monkeypatch):
       fingerprint TEXT NOT NULL);
     CREATE TABLE market_tick(
       ts TEXT NOT NULL, code TEXT NOT NULL, price REAL, amount REAL,
-      premium REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
+      premium REAL, convert_value REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
       trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL,
       PRIMARY KEY(ts, code));
     """)
@@ -213,9 +213,10 @@ def test_provider_consumes_synced_events(tmp_path, monkeypatch):
     # 先落事件，再让 provider 按文件路径只读打开同一库
     cb_events.sync_events([_ROW_REDEEM])
     provider = V1BondFeatureProvider(db_path)
+    as_of = datetime.now(timezone.utc)
     features = provider.build(
-        code="113050", as_of=datetime.now(timezone.utc),
-        bar_timestamp=datetime.now(timezone.utc), timeframe="5m",
+        code="113050", as_of=as_of,
+        bar_timestamp=as_of, timeframe="5m",
         indicator_features={}, indicator_metadata={
             "feature_validity": {}, "feature_units": {}, "validity": "valid",
             "warmup_complete": True, "fresh": True, "price_basis": "raw",
@@ -223,3 +224,28 @@ def test_provider_consumes_synced_events(tmp_path, monkeypatch):
     assert features["is_redeem_risk"] is True
     assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is True
     file_conn.close()
+
+
+def test_sellback_dates_not_interpreted_as_call_or_last_trade():
+    import json
+    from domains.market.bond_event_dates import split_historical_events
+
+    row = dict(SECURITY_CODE="118064", NOTICE_DATE_SH="2026-11-25",
+               NOTICE_DATE_HS="2026-12-17", EXECUTE_PRICE_HS="100.1",
+               EXECUTE_START_DATEHS="2026-12-24", EXECUTE_END_DATE="2026-12-30",
+               CEASE_DATE="2032-01-07")
+    redeem, resale = cb_events.extract_events(row)
+    assert redeem["announced_date"] == "2026-11-25" and redeem["redemption_date"] is None
+    assert resale["event_type"] == "resale" and resale["effective_date"] == "2026-12-24"
+    legacy = dict(event_type="redeem", source="eastmoney_cb_list_sync", raw_json=json.dumps(row),
+                  last_trade_date="2032-01-07", redemption_date="2026-12-30")
+    fixed, window = split_historical_events([legacy.copy()])
+    assert fixed["last_trade_date"] is None and fixed["redemption_date"] is None
+    assert window["sellback_end"] == "2026-12-30"
+    ambiguous = dict(legacy, raw_json=json.dumps(dict(row, EXECUTE_START_DATESH="2026-12-21")))
+    assert split_historical_events([ambiguous])[0]["redemption_date"] == "2026-12-30"
+    assert cb_events.extract_events(dict(_ROW_PLAIN, NOTICE_DATE_HS="2026-12-17")) == []
+    for end in (42, {}, "2026-02-30", "2026-12-20", None):
+        invalid = dict(legacy, raw_json=json.dumps(dict(row, EXECUTE_END_DATE=end)))
+        assert split_historical_events([invalid])[0]["redemption_date"] == "2026-12-30"
+        assert "raw_json" in invalid

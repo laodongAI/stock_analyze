@@ -53,7 +53,7 @@ class RiskAdvisor:
             code = p["code"]
             info = data["market"][code]
             tick = info.get("tick") or {}
-            p["name"] = p.get("name") or (info.get("profile") or {}).get("name") or tick.get("name")
+            p["name"] = (info.get("profile") or {}).get("name") or tick.get("name") or p.get("name")
             if ledger == "v2_paper":
                 p.update(mark=tick.get("price"), as_of=tick.get("ts"))
             if type(p["quantity"]) is not int or p["quantity"] <= 0:
@@ -156,6 +156,11 @@ class RiskAdvisor:
                 issue("LIQUIDITY", "买卖报价不完整，无法判断退出流动性", "核对盘口与可成交数量",
                       "market_tick", [tick.get("best_bid"), tick.get("best_ask")],
                       "买一 / 卖一", code, as_of=ts)
+            resale = next((row for row in events if row.get("sellback_end")), None)
+            if resale and resale["sellback_end"] >= now.date().isoformat():
+                issue("SELLBACK_WINDOW", "回售申报窗口，不能当作强赎截止日", "复核回售、暂停转股及后续公告",
+                      resale["source"], f'{resale["effective_date"]} 至 {resale["sellback_end"]}',
+                      "按发行人公告核实", code, decision="WARN", as_of=resale["observed_at"])
             event = next((row for row in events if row["event_type"] == "redeem"), None)
             if event and event["redemption_date"]:
                 redemption = event["redemption_date"]

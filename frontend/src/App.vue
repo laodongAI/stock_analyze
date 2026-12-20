@@ -77,7 +77,7 @@ function toggleDark() {
 // ---- 全局快捷键（UX 清单第 4 项）：数字 1-7 切换视图 ----
 /** keydown 处理：输入控件聚焦时完全不劫持；带修饰键的组合让位给浏览器。 */
 function onKeydown(e: KeyboardEvent) {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (route.path === "/risk" || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement | null;
   // 正在输入（input/textarea/select/可编辑区）或 Element Plus 弹层打开时不劫持按键
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"
@@ -146,8 +146,8 @@ onUnmounted(() => {
       </el-sub-menu>
     </el-menu>
     <div class="sidebar-foot">
-      <el-tooltip content="快捷键 1–7：预警、行情、交易、持仓、策略组合、模拟运行、回测">
-        <span class="shortcut-hint">快捷导航 1–7</span>
+      <el-tooltip :content="route.path === '/risk' ? '数字对应持仓标签序号' : '快捷键 1–7：预警、行情、交易、持仓、策略组合、模拟运行、回测'">
+        <span class="shortcut-hint">{{ route.path === "/risk" ? "切换持仓 ↑ ↓ / 1–9" : "快捷导航 1–7" }}</span>
       </el-tooltip>
       <el-switch v-model="prefs.dark" inline-prompt active-text="深" inactive-text="浅"
                  @change="toggleDark" />

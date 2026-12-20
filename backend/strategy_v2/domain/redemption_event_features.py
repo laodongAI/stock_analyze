@@ -82,10 +82,10 @@ def build_redemption_event_features(
     elif status in {item.casefold() for item in _ACTIVE}:
         if redemption is not None and as_of_date > redemption:
             stage = "completed"
-        elif last_trade is not None and as_of_date > last_trade:
-            stage = "last_trade_passed"
         elif effective is not None and as_of_date >= effective:
             stage = "execution_window"
+        elif last_trade is not None and as_of_date > last_trade:
+            stage = "last_trade_passed"
         elif announced is not None:
             stage = "announced"
         elif status in {"已触发", "triggered"}:

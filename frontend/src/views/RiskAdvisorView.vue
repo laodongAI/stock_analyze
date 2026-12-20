@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { apiGet } from "@/api/http";
+import type { MinutePeriod } from "@/utils/swing";
 import { useRoute } from "vue-router";
 import PriceStructure from "@/components/PriceStructure.vue";
 import { Refresh, FirstAidKit } from "@element-plus/icons-vue";
@@ -25,8 +27,34 @@ const live = computed(() => report.value?.ledger_type === "live_account");
 const manual = computed(() => report.value?.ledger_type === "manual_paper");
 const rules = computed(() => report.value?.rule_results || []);
 const visibleRules = computed(() => rules.value.filter(r => !filter.value || r.code === filter.value));
-const alerts = computed(() => rules.value.filter(r => ["EVENT_CONFLICT", "REDEMPTION", "STOP_BUDGET", "USED_BUDGET",
-  "BALANCE", "RESERVATIONS", "ACCOUNT_TIME", "INACTIVE", "BROKER_RECONCILIATION"].includes(r.rule_id)));
+const drawer = ref(false);
+const sortBy = ref("风险");
+const system = computed(()=>rules.value.filter(r=>["QUOTE_TIME","ACCOUNT_TIME"].includes(r.rule_id)));
+const alerts = computed(()=>rules.value.filter(r=>r.code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION","STOP_UNKNOWN","STOP_BUDGET"].includes(r.rule_id)));
+function riskTag(code:string) {
+  const event=alerts.value.find(r=>r.code===code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION"].includes(r.rule_id));
+  if (event) return event.rule_id==="SELLBACK_WINDOW"?"回售窗口":event.rule_id==="EVENT_CONFLICT"?"日期冲突":"赎回线索";
+  if (signals.value.some(s=>s.code===code && s.message.includes("跌破"))) return "破位记录";
+  return alerts.value.some(r=>r.code===code)?"保护待核":"待复核";
+}
+function quote(p:Holding) { return report.value?.market[p.code]?.tick; }
+function rank(p:Holding) {
+  if(sortBy.value==="涨跌") return Math.abs(quote(p)?.chg_pct??0);
+  if(sortBy.value==="占比") return p.weight??0;
+  return ["待复核","保护待核","回售窗口","破位记录","赎回线索","日期冲突"].indexOf(riskTag(p.code));
+}
+const ordered=computed(()=>[...(report.value?.positions??[])].sort((a,b)=>rank(b)-rank(a)));
+function switchKey(e:KeyboardEvent) {
+  // Keyboard numbering stays stable while the risk ranking changes.
+  const list=report.value?.positions??[];
+  if (!list.length || drawer.value || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented ||
+    (e.target instanceof HTMLElement && e.target.closest("input,textarea,select,[contenteditable],.el-select,.el-radio-group")) ||
+    Array.from(document.querySelectorAll(".el-overlay")).some(el=>el.getClientRects().length>0)) return;
+  const i=list.findIndex(p=>p.code===structure.value?.selectedCode);
+  const j=/^[1-9]$/.test(e.key)?Number(e.key)-1:e.key==="ArrowUp"?(Math.max(0,i)+list.length-1)%list.length:
+    e.key==="ArrowDown"?(i+1)%list.length:-1;
+  if(list[j]) { e.preventDefault(); structure.value?.select(list[j].code,"bond",false); }
+}
 const tiles = computed(() => {
   const m = report.value!.metrics;
   return [
@@ -36,12 +64,52 @@ const tiles = computed(() => {
     ["含在途敞口", m.exposure],
   ];
 });
+const signals = ref<{code:string;period:MinutePeriod;message:string;time:string}[]>([]);
+function signal(code:string,period:MinutePeriod,message:string,time:string) {
+  signals.value=[{code,period,message,time},...signals.value.filter(s=>s.code!==code || s.period!==period)].slice(0,6);
+}
+const broker = ref("未检查");
+const time = ref(new Date());
+const local = computed(()=>time.value.toLocaleString("sv-SE",{timeZone:"Asia/Shanghai"}));
+const phase = computed(()=>{
+  const day = new Date(local.value.slice(0,10)+"T00:00:00Z").getUTCDay();
+  const hm = local.value.slice(11,16);
+  if (!day || day===6 || hm<"09:15" || hm>="15:00") return "非交易时段";
+  if (hm<"09:25" || hm>="14:57") return "竞价时段";
+  if (hm<"09:30") return "开盘前";
+  return hm>="11:30" && hm<"13:00" ? "午休" : "盘中时段";
+});
+const stale = ref("");
+let updating=false;
+async function heartbeat() {
+  if (updating || document.hidden || busy.value) return;
+  updating=true;
+  const id=sequence;
+  try {
+    const a=account.value;
+    if (a?.ledger_type==="live_account") {
+      const em=await apiGet<{running:boolean;state:string}>("/api/em/status");
+      broker.value=em.running ? (em.state==="trade"?"交易界面已开":"客户端已开") : "客户端未运行";
+      if (sequence!==id) return;
+      const fresh=await assessAccount(a);
+      if (sequence===id) { report.value=fresh; stale.value=""; }
+    }
+  } catch { if (id===sequence) { broker.value="状态未知"; stale.value="读取失败，账户仍显示上次快照"; } }
+  finally { updating=false; }
+}
+type Holding=RiskReport["positions"][number];
+function stopDistance(p:Holding) {
+  if (!p.mark || !p.stops?.length) return null;
+  return (p.mark-Math.max(...p.stops))/p.mark*100;
+}
 const decisionNames: Record<string, string> = { WARN: "需关注", BLOCK: "阻断", DATA_UNAVAILABLE: "证据不足" };
 const valueOf = (v: unknown) => Array.isArray(v) ? v.map(i => i ?? "缺失").join(" / ") : v ?? "缺失";
 let sequence = 0;
 
 async function load(refresh: boolean) {
   const request = ++sequence;
+  signals.value=[];
+  stale.value="";
   busy.value = true;
   error.value = "";
   report.value = undefined;
@@ -63,7 +131,7 @@ async function load(refresh: boolean) {
   } catch (e) {
     if (request === sequence) error.value = e instanceof Error ? e.message : "无法获取风险评估";
   } finally {
-    if (request === sequence) busy.value = false;
+    if (request === sequence) { busy.value = false; void heartbeat(); }
   }
 }
 function switchAccount() {
@@ -81,13 +149,22 @@ async function startTrial(code: string) {
   await nextTick();
   document.querySelector(".advisor .el-tabs")?.scrollIntoView({behavior:"smooth"});
 }
-onMounted(() => load(true));
+let clock=0, poll=0;
+onMounted(() => {
+  window.addEventListener("keydown",switchKey);
+  void load(true);
+  clock=window.setInterval(()=>time.value=new Date(),1000);
+  poll=window.setInterval(heartbeat,30000);
+});
+onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; window.clearInterval(clock); window.clearInterval(poll); });
 </script>
 
 <template>
   <section class="advisor">
     <header>
       <div class="title"><el-icon :size="25"><FirstAidKit /></el-icon><h1>风控师</h1><el-tag type="info" effect="plain">只读评估</el-tag></div>
+      <div>{{ local.slice(11) }} 北京时间 · {{ phase }}（时钟估计）<span v-if="live">　东财 {{ broker }}</span></div>
+      <span v-if="system.length" class="yellow">● {{ system.some(r=>r.rule_id==='ACCOUNT_TIME')?'资金过期 · ':'' }}行情待核 {{ system.filter(r=>r.rule_id==='QUOTE_TIME').length }}</span>
       <div class="tools">
         <el-select v-model="selected" aria-label="评估账户" placeholder="选择账户" style="width:280px" @change="switchAccount">
           <el-option v-for="a in accounts" :key="keyOf(a)" :value="keyOf(a)"
@@ -102,15 +179,7 @@ onMounted(() => load(true));
     <el-empty v-else-if="!error && !report" description="暂无可评估账户，请先同步券商持仓或创建模拟账户" />
     <PriceStructure v-if="!busy && !report" ref="structure" :initial="initialCode" :manual="false" />
     <template v-if="report">
-      <div class="notice" role="status">
-        <div>
-          <strong>{{ report.decision === "DATA_UNAVAILABLE" ? "证据不足，无法确认交易条件" : "仅完成账本检查" }}</strong>
-          <div v-for="r in alerts" :key="r.rule_id + r.code">{{ r.code }} {{ r.reason }} · {{ r.actual ?? r.action }}</div>
-          <div v-if="!alerts.length">{{ rules[0]?.reason }} · {{ rules[0]?.action }}</div>
-        </div>
-        <el-button v-if="live" plain @click="$router.push('/em')">前往东方财富同步</el-button>
-        <el-button v-else-if="manual" plain @click="tab = 'trial'">买入风险试算</el-button>
-      </div>
+      <el-alert v-if="stale" type="warning" :title="stale" :closable="false" />
       <div class="meta">
         <span>{{ live ? "资金快照" : manual ? "账本更新" : "账本读取" }} {{ displayTime(report.as_of) }}</span>
         <span>评估时间 {{ displayTime(report.assessed_at) }} · 北京时间 · 金额单位为元</span>
@@ -120,19 +189,52 @@ onMounted(() => load(true));
           {{ label }}<b>{{ amount(value) }}</b>
         </div>
       </div>
-      <p class="meta">敞口含持仓市值和在途买单预留。横线表示未核实。自动执行状态尚未接入，本页不授权交易、不触发停机或自动止损。</p>
-
-      <PriceStructure ref="structure" :initial="initialCode" :revision="report.assessment_id" :manual="manual" @trial="startTrial" />
+      <div class="cockpit">
+        <aside class="radar">
+          <h2>持仓 · {{ ordered.length }}　<small style="display:inline">↑ ↓ / 1–9</small></h2>
+          <el-radio-group v-model="sortBy" size="small" aria-label="持仓排序">
+            <el-radio-button v-for="k in ['风险','涨跌','占比']" :value="k" :key="k">{{ k }}</el-radio-button>
+          </el-radio-group>
+          <div class="holdings">
+            <button v-for="p in ordered" :key="p.code" :class="{picked:structure?.selectedCode===p.code}"
+              @click="structure?.select(p.code,'bond',false)" :title="'行情快照 '+displayTime(quote(p)?.ts)">
+              <b>{{ p.name || p.code }}</b>　{{ amount(quote(p)?.chg_pct) }}%
+              <small>{{ p.quantity }} 张 · 快照 {{ amount(quote(p)?.price,3) }} · 浮盈亏 {{ amount(p.cost>0 && quote(p)?.price ? (quote(p)!.price/p.cost-1)*100:null) }}%</small>
+              <small><span class="yellow">{{ riskTag(p.code) }}</span> · {{ stopDistance(p)==null ? "保护未核" : "距保护 "+amount(stopDistance(p))+"%" }}</small>
+            </button>
+          </div>
+          <button @click="drawer=true"><strong>证据待核 · 不授权交易</strong><br>个券风险 {{ alerts.length }} · 查看全部 {{ rules.length }} 项 ›</button>
+          <el-drawer v-model="drawer" title="风险核验 · 含账户与个券" append-to-body size="min(510px,95vw)">
+            <article v-for="r in rules" :key="r.rule_id+(r.code||'')">
+              <el-button v-if="r.code" link type="primary" @click="structure?.select(r.code); drawer=false">{{ r.code }}</el-button>
+              <b>{{ r.reason }}</b><p>{{ valueOf(r.actual) }} · {{ r.action }}</p>
+              <small>{{ r.rule_id }} · {{ r.source }} · {{ displayTime(r.as_of) }}</small>
+            </article>
+          </el-drawer>
+          <el-button v-if="live" link type="primary" @click="$router.push('/em')">前往东方财富同步</el-button>
+          <el-button v-else-if="manual" link type="primary" @click="tab = 'trial'">买入风险试算</el-button>
+          <h2>已查看的行情</h2>
+          <button v-for="s in signals" :key="s.code+s.period" @click="structure?.focus(s.code,s.period,s.time)">
+            <b class="yellow">{{ s.code }} · {{ s.period }} 分</b> {{ s.message }}<small>{{ s.time }}</small>
+          </button>
+        </aside>
+        <PriceStructure ref="structure" :initial="initialCode" :report="report" :ordered="report.positions" :manual="manual" @signal="signal" @trial="startTrial" />
+      </div>
+      <p class="meta">敞口含持仓市值和在途买单预留。盈亏按账本估值、未计费用。横线表示未核实。行情、账户独立更新，提示仅针对选中图表，不执行交易或自动止损。</p>
       <section class="panel">
         <div class="section-head"><h2>持仓健康</h2><span>{{ report.positions.length }} 只持仓 · 按市值排序</span></div>
         <div v-if="report.positions.length" class="scroll">
           <table><thead><tr>
-            <th>证券</th><th>持有数量</th><th>成本 / 估值</th><th>市值</th><th>占账户权益</th><th>保护止损</th><th>估值记录时间</th><th>核验</th>
+            <th>证券</th><th>持有数量</th><th>成本 / 估值</th><th>估值浮盈亏 / 比例</th><th>距最近保护线</th><th>市值</th><th>占账户权益</th><th>保护止损</th><th>估值记录时间</th><th>核验</th>
           </tr></thead>
           <tbody><tr v-for="p in report.positions" :key="p.code">
             <td><el-button link type="primary" @click="structure?.select(p.code)">{{ p.name || p.code }}</el-button><small>{{ p.code }} · 支撑阻力</small></td>
             <td>{{ p.quantity }}<small v-if="p.available != null">可用 {{ p.available }}</small></td>
             <td>{{ amount(p.cost,3) }} / {{ amount(p.mark,3) }}</td>
+            <td><template v-if="p.cost>0 && p.mark!=null">{{ amount((p.mark-p.cost)*p.quantity) }} / {{ amount((p.mark/p.cost-1)*100) }}%</template><template v-else>—</template></td>
+            <td><template v-if="stopDistance(p)!=null">{{ amount(stopDistance(p)) }}%
+              <div class="bar"><i :style="{width:Math.max(3,Math.min(100,(stopDistance(p)??0)*10))+'%',background:(stopDistance(p)??0)<2?'var(--el-color-danger)':'var(--el-color-primary)'}"/></div>
+            </template><template v-else>未核实</template></td>
             <td>{{ amount(p.value) }}</td>
             <td><template v-if="p.weight != null">{{ amount(p.weight) }}%
               <div class="bar"><i :style="{ width: Math.min(p.weight,100) + '%' }" /></div></template><template v-else>—</template></td>
@@ -194,9 +296,20 @@ onMounted(() => load(true));
 </template>
 
 <style scoped>
-.advisor { max-width:1500px; margin:auto; font-size:13px; color:var(--el-text-color-regular); line-height:1.6; font-variant-numeric:tabular-nums; padding:4px 0 24px; }
+.advisor { width:100%; min-width:0; box-sizing:border-box; font-size:13px; color:var(--el-text-color-regular); line-height:1.6; font-variant-numeric:tabular-nums; padding:4px 0 24px; }
 header,.title,.tools,.notice,.meta,.section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-header { margin-bottom:16px; }
+header { position:sticky; top:-12px; z-index:5; background:var(--el-bg-color); padding:6px 8px; margin-bottom:8px; }
+.cockpit { display:grid; grid-template-columns:clamp(205px,15vw,285px) minmax(0,1fr); gap:10px; align-items:start; }
+.radar { position:sticky; top:48px; border:1px solid var(--el-border-color-lighter); border-radius:8px; padding:10px; max-height:calc(100vh - 155px); overflow:auto; background:var(--el-bg-color); }
+.holdings { max-height:40vh; overflow:auto; }
+.radar .holdings button.picked { border-left:3px solid var(--el-color-primary); background:var(--el-color-primary-light-9); }
+.radar .holdings button, .radar > button { display:block; border:0; color:inherit; text-align:left; padding:7px; font:inherit; width:100%; background:transparent; border-bottom:1px solid var(--el-border-color-lighter); overflow-wrap:anywhere; cursor:pointer; }
+.radar button:hover { background:var(--el-fill-color-light); }
+.radar strong,.red { color:var(--el-color-danger); }
+.yellow { color:var(--el-color-warning); }
+.radar h2 { margin:6px; font-size:14px; }
+@media(max-width:1050px) { .cockpit { grid-template-columns:minmax(0,1fr); } .radar { position:static; max-height:155px; } header { position:static; } }
+
 .title { color:var(--el-color-primary); gap:9px; }
 h1,h2 { font-size:21px; line-height:1.4; color:var(--el-text-color-primary); margin:0; }
 h2 { font-size:16px; }
@@ -206,7 +319,7 @@ h2 { font-size:16px; }
 .meta { margin:10px 0; }
 .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(156px,1fr)); gap:12px; }
 .tile,.panel { background:var(--el-bg-color); border:1px solid var(--el-border-color-lighter); border-radius:9px; padding:14px 18px; }
-.tile b { display:block; margin-top:5px; font-size:clamp(17px,1.55vw,23px); color:var(--el-text-color-primary); }
+.tiles { margin-bottom:10px; } .tile { padding:6px 10px; } .tile b { margin-left:8px; font-size:16px; color:var(--el-text-color-primary); }
 .panel { margin-top:14px; }
 .scroll { overflow:auto; }
 table { width:100%; white-space:nowrap; border-collapse:collapse; margin-top:12px; }

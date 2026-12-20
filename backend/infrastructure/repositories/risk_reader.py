@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 
 from application.services.risk_advisor import RiskAccountNotFound
+from domains.market.bond_event_dates import split_historical_events
 from backend.strategy_v2.application.errors import BuyReservationError
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from stock_analysis import em_sync
@@ -119,9 +120,16 @@ class RiskReader:
         ):
             try:
                 with snapshot(path) as db:
+                    if section == "tick" and any(r[1] == "chg_pct" for r in db.execute(
+                            "PRAGMA table_info(market_tick)")):
+                        sql = sql.replace("ts,price", "ts,chg_pct,price")
+                    if section == "events" and any(r[1] == "raw_json" for r in db.execute(
+                            "PRAGMA table_info(bond_profile_event_history)")):
+                        sql = sql.replace("observed_at,source", "observed_at,source,raw_json")
                     for code in result:
                         records = rows(db, sql, code)
-                        result[code][section] = records if section == "events" else next(iter(records), None)
+                        result[code][section] = (split_historical_events(records) if section == "events"
+                                                else next(iter(records), None))
             except sqlite3.Error:
                 continue
         return result

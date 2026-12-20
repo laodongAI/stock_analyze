@@ -7,6 +7,7 @@ import {
   DataZoomComponent,
   GridComponent,
   LegendComponent,
+  MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
   TitleComponent,
@@ -17,7 +18,7 @@ import { CanvasRenderer } from "echarts/renderers";
 echarts.use([
   BarChart, CandlestickChart, LineChart, ScatterChart,
   AxisPointerComponent, DataZoomComponent, GridComponent, LegendComponent,
-  MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent,
+  MarkAreaComponent, MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent,
   CanvasRenderer,
 ]);
 

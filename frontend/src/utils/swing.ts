@@ -264,7 +264,7 @@ function rateZone(group: Anchor[], history: StructureBar[], atr: number) {
   const anchors = Math.min(3, dates.size) * 15;
   const recency = age < 10 ? 20 : age < 30 ? 12 : age < 60 ? 6 : 0;
   const extreme = group.some(p => p.source.includes("20")) ? 10 : 0;
-  // Use completed two-session reactions only, never the assessment bar.
+  // Use completed two-bar reactions only, never the assessment bar.
   const moves = indices.filter(i => i + 2 < history.length).map(i => {
     const after = history.slice(i+1,i+3).map(closeOf);
     return group[0].kind === "peak" ? highOf(history[i]) - Math.min(...after)
@@ -276,8 +276,8 @@ function rateZone(group: Anchor[], history: StructureBar[], atr: number) {
     anchors, recency, extreme, reaction, age, samples:moves.length };
 }
 
-function dailyZones(history: StructureBar[], price: number, width: number, minute: Anchor[], atr: number) {
-  const anchors = confirmed(history, "daily");
+function priceZones(history: StructureBar[], price: number, width: number, minute: Anchor[], atr: number, period = "daily") {
+  const anchors = confirmed(history, period);
   const recent = history.slice(-20);
   const levels: PriceZone[] = [];
   for (const kind of ["peak", "valley"] as const) {
@@ -286,7 +286,7 @@ function dailyZones(history: StructureBar[], price: number, width: number, minut
     const extreme = recent.reduce((a,b) => (peak ? value(a) > value(b) : value(a) < value(b)) ? a : b);
     const points: Anchor[] = anchors.filter(p => p.kind === kind);
     const duplicate = points.find(p => p.time === extreme.time);
-    if (duplicate) duplicate.source = "daily+20";
+    if (duplicate) duplicate.source = period + "+20";
     else points.push({ price:value(extreme), kind, time:extreme.time, confirmed:lastBar(history).time, source:"20" });
     // Bound the whole group's span. Chained near-neighbours must not fuse distant zones.
     const groups: Anchor[][] = [];
@@ -306,6 +306,30 @@ function dailyZones(history: StructureBar[], price: number, width: number, minut
     }
   }
   return levels;
+}
+
+export type MinutePeriod = "1" | "5" | "15" | "30" | "60";
+
+/** Price evidence is frozen at the previous close, including both ATR and pivots. */
+export function minuteStructure(bars: StructureBar[], period: MinutePeriod) {
+  if (bars.length < 21) return null;
+  const history = bars.slice(-126,-1);
+  const price = closeOf(lastBar(bars)), prior = closeOf(lastBar(history));
+  const atr = mean(history.slice(-14).map((b,i) => {
+    const prev = closeOf(history[history.length - 15 + i]);
+    return Math.max(highOf(b),prev) - Math.min(lowOf(b),prev);
+  }));
+  if (!(atr > 0)) return null;
+  const width = Math.max(prior * 0.0003, Math.min(prior * 0.005, atr * 0.15));
+  const levels = priceZones(history, price, width, [], atr, period);
+  const floors = levels.filter(z => z.kind === "valley").sort((a,b) => b.center - a.center);
+  const caps = levels.filter(z => z.kind === "peak").sort((a,b) => a.center - b.center);
+  return { price, prior, atr, width,
+    supports:floors.filter(z => price >= z.low).slice(0,3),
+    resistances:caps.filter(z => price <= z.high).slice(0,3),
+    broken:floors.filter(z => prior >= z.low && price < z.low).at(-1),
+    crossed:caps.filter(z => prior <= z.high && price > z.high).at(-1),
+  };
 }
 
 function trend(bars: StructureBar[], day: string) {
@@ -336,7 +360,7 @@ export function analyseStructure(input: StructureInput) {
     minuteSwings[period] = points;
   }
   const intraday = pickTopNSupportResistanceWithPeriod(minuteSwings, price, 1);
-  const levels = dailyZones(previous, price, width, minutes, atr);
+  const levels = priceZones(previous, price, width, minutes, atr);
   const supports = levels.filter(z => z.kind === "valley" && z.low <= price)
     .sort((a,b) => b.center - a.center).slice(0,3);
   const resistances = levels.filter(z => z.kind === "peak" && z.high >= price)

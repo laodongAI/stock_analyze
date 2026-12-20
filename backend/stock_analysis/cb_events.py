@@ -21,6 +21,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from domains.market.bond_event_dates import sellback_window
 from . import store
 from .log import get_logger
 
@@ -127,12 +128,12 @@ def extract_events(row: dict) -> list[dict]:
     events: list[dict] = []
     redeem_type = _clean(row.get("REDEEM_TYPE"))
     is_redeem = _clean(row.get("IS_REDEEM"))
-    notice = _clean(row.get("NOTICE_DATE_HS")) or _clean(row.get("NOTICE_DATE_SH"))
+    raw = {k: _clean(row.get(k)) for k in _EVENT_FIELDS}
+    sellback = sellback_window(raw)
+    notice = raw["NOTICE_DATE_SH"]
     # 赎回事件：有赎回类型、或已公告（公告日非空）即认为进入赎回流程
     if redeem_type or notice or is_redeem in ("1", "true", "True"):
-        # 赎回执行起始日存在两种拼写（SH/HS 后缀顺序不同），取先出现者
-        execute_start = (_clean(row.get("EXECUTE_START_DATESH"))
-                         or _clean(row.get("EXECUTE_START_DATEHS")))
+        execute_start = raw["EXECUTE_START_DATESH"]
         # 状态语义优先级：公告 > 触发标志 > 类型非空
         if notice:
             status = _STATUS_ANNOUNCED
@@ -142,22 +143,21 @@ def extract_events(row: dict) -> list[dict]:
             status = _STATUS_IN_PROGRESS
         events.append({
             "event_type": "redeem",
-            "event_status": status,
+            "event_status": "notice_unverified" if sellback and not redeem_type else status,
             "announced_date": (notice[:10] if notice else None),
             "effective_date": (execute_start[:10] if execute_start else None),
-            # 最后交易日：数据中心用 CEASE_DATE（停止交易日）表达
-            "last_trade_date": _clean(row.get("CEASE_DATE"))[:10] if _clean(row.get("CEASE_DATE")) else None,
-            "redemption_date": _clean(row.get("EXECUTE_END_DATE"))[:10] if _clean(row.get("EXECUTE_END_DATE")) else None,
+            "last_trade_date": raw["CEASE_DATE"][:10] if raw["CEASE_DATE"] and not sellback else None,
+            "redemption_date": raw["EXECUTE_END_DATE"][:10] if raw["EXECUTE_END_DATE"] and not sellback else None,
             "raw": {k: _clean(row.get(k)) for k in _EVENT_FIELDS},
         })
     # 回售事件：回售条款触发价存在且 IS_SELLBACK 为真时记录状态行
     is_sellback = _clean(row.get("IS_SELLBACK"))
-    if is_sellback in ("1", "true", "True"):
+    if sellback or is_sellback in ("1", "true", "True"):
         events.append({
             "event_type": "resale",
-            "event_status": "sellback_active",
-            "announced_date": None,
-            "effective_date": None,
+            "event_status": "sellback_window" if sellback else "sellback_active",
+            "announced_date": raw["NOTICE_DATE_HS"][:10] if sellback else None,
+            "effective_date": raw["EXECUTE_START_DATEHS"][:10] if sellback else None,
             "last_trade_date": None,
             "redemption_date": None,
             "raw": {k: _clean(row.get(k)) for k in _EVENT_FIELDS},
@@ -283,7 +283,18 @@ def redeem_risk_map() -> dict[str, dict]:
     for code, r in latest.items():
         if code not in active:
             continue
-        raw = json.loads(r[6] or "{}")
+        try:
+            raw = json.loads(r[6] or "{}")
+        except (TypeError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        if sellback_window(raw):
+            # A sellback expiry must never clear a redemption risk indicator.
+            out[code] = {"announced_date": (raw.get("NOTICE_DATE_SH") or "")[:10] or None,
+                         "effective_date": None, "last_trade_date": None,
+                         "redemption_date": None, "status": "notice_unverified"}
+            continue
         end = _clean(raw.get("EXECUTE_END_DATE")) or r[5]
         # 赎回执行截止日已过 → 不再视为强赎风险（已摘牌或停止交易）
         if end and str(end)[:10] < today_text:

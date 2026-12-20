@@ -112,13 +112,12 @@ def fetch_terms_one(code: str) -> dict | None:
         "transfer_price": _num(row, "TRANSFER_PRICE"),
         "transfer_price_init": _num(row, "INITIAL_TRANSFER_PRICE"),
         "redeem_trig_price": _num(row, "REDEEM_TRIG_PRICE"),
-        "redeem_execute_price": _num(row, "EXECUTE_PRICE_HS") or _num(row, "EXECUTE_PRICE_SH"),
+        "redeem_execute_price": _num(row, "EXECUTE_PRICE_SH"),
         # 实测定论（2026-11-10，全市场 316 只）：IS_REDEEM/IS_SELLBACK 恒为"是"
         # （只表示「有该条款」，无状态价值），二者不再作为状态暴露。
-        # NOTICE_DATE_SH/HS 是赎回相关公告日（含「不强赎承诺」公告，天准转债
+        # NOTICE_DATE_SH 是赎回相关公告日（含「不强赎承诺」公告，天准转债
         # 2026-07 公告后仍存续交易即为证），据此只暴露公告日本身，不猜状态。
-        "redeem_notice_date": ((_f(row, "NOTICE_DATE_SH") or _f(row, "NOTICE_DATE_HS")
-                                or "")[:10]) or None,
+        "redeem_notice_date": (_f(row, "NOTICE_DATE_SH") or "")[:10] or None,
         "redeem_clause": _f(row, "REDEEM_CLAUSE"),
         "resale_trig_price": _num(row, "RESALE_TRIG_PRICE"),
         "resale_clause": _f(row, "RESALE_CLAUSE"),

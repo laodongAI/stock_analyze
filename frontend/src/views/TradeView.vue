@@ -91,6 +91,7 @@ async function sendHotkey(keys: string) {
 }
 
 const route = useRoute();
+const fromAdvisor = computed(()=>route.query.from==="advisor");
 const status = ref<TradeStatus | null>(null);
 const offline = ref(false);
 const positions = ref<TradePosition[]>([]);
@@ -156,6 +157,7 @@ async function toggleMode(checked: boolean) {
 }
 
 async function submit(side: "buy" | "sell", targetCode = code.value, targetName = pickedName.value) {
+  if (fromAdvisor.value) { ElMessage.warning("风控推演草稿只读，请独立核验并重新创建委托"); return; }
   if (!/^\d{6}$/.test(targetCode)) { ElMessage.warning("请选择转债"); return; }
   if (side === "buy") ratioExplicit.value = false;
   // D1：下单前实时取状态——拿不到/被占用绝不发单
@@ -273,6 +275,7 @@ async function saveStoploss() {
 }
 
 onMounted(() => {
+  if (fromAdvisor.value) return;
   // 图表页「下单」直达预填（旧 stopSell 跨页 DOM 直改的 router 化替代）
   if (route.query.code) {
     code.value = String(route.query.code);
@@ -295,6 +298,12 @@ onMounted(() => {
 </script>
 
 <template>
+  <el-alert v-if="fromAdvisor" type="warning" :closable="false" title="风控师推演草稿 · 仅供复核，已禁用此页下单">
+    {{ route.query.name }} {{ route.query.code }} · {{ route.query.intent==='sell'?'减仓参考':'买入观察' }}
+    · 参考价 {{ route.query.reference }} · 数量 {{ route.query.quantity || '待评估' }} 张 · 截至 {{ route.query.at }}
+    <el-button link type="primary" @click="$router.back()">返回风控师</el-button>
+  </el-alert>
+  <template v-if="!fromAdvisor">
   <el-alert v-if="offline" type="error" :closable="false"
             title="服务连接失败：数据可能过期，已暂停下单（恢复后自动可用）" style="margin-bottom:8px" />
   <el-alert v-if="isLive" type="warning" :closable="false
@@ -419,6 +428,7 @@ onMounted(() => {
     <el-table-column prop="status" label="状态" width="110" />
     <el-table-column prop="msg" label="备注" show-overflow-tooltip />
   </el-table>
+  </template>
 </template>
 
 <style scoped>

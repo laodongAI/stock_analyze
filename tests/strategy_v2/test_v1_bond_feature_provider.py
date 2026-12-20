@@ -84,10 +84,17 @@ def test_bond_provider_blocks_stale_tick_and_missing_event_evidence(tmp_path):
     features = provider.build(code="123001", as_of=as_of, bar_timestamp=as_of,
         timeframe="5m", indicator_features={"macd_hist": 0.2},
         indicator_metadata=_indicator_metadata())
-    assert features["__meta__"]["fresh"] is False
+    # The completed bar remains current. Decisions depending on stale tick
+    # fields must be blocked by their individual quality metadata.
+    meta = features["__meta__"]
+    assert meta["fresh"] is True
+    assert meta["feature_fresh"]["macd_hist"] is True
+    for field in ("is_suspended", "bond_amount", "premium_rate", "conversion_value",
+                  "bid_ask_spread_bps", "is_redeem_risk"):
+        assert meta["feature_fresh"][field] is False
     assert features["is_redeem_risk"] is None
     assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is False
-    assert features["__meta__"]["validity"] == "degraded"
+    assert meta["validity"] == "partial"
 
 @pytest.mark.parametrize("mutation", [
     "profile_json", "profile_timestamp", "event_timestamp", "tick_timestamp",
@@ -167,7 +174,8 @@ def test_bond_provider_requires_exact_known_redemption_status(
     assert features["is_redeem_risk"] is expected_risk
     assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is expected_validity
     if not expected_validity:
-        assert features["__meta__"]["validity"] == "degraded"
+        assert features["__meta__"]["feature_fresh"]["is_redeem_risk"] is False
+        assert features["__meta__"]["validity"] == "partial"
 
 
 def test_bond_provider_emits_calendar_maturity_and_quote_spread_with_units(tmp_path):
@@ -179,7 +187,7 @@ def test_bond_provider_emits_calendar_maturity_and_quote_spread_with_units(tmp_p
         indicator_features={"macd_hist": 0.2},
         indicator_metadata=_indicator_metadata(),
     )
-    assert features["days_to_maturity_calendar"] == 730
+    assert features["days_to_maturity_calendar"] == 731  # Includes 2028-02-29.
     assert features["bid_ask_spread_bps"] == pytest.approx(20.0)
     meta = features["__meta__"]
     assert meta["feature_units"]["days_to_maturity_calendar"] == "calendar_day"
@@ -298,6 +306,27 @@ def test_provider_reads_point_in_time_conversion_value_and_resale_event(tmp_path
     assert features["is_resale_active"] is True
     assert features["resale_event_stage"] == "active"
     assert features["__meta__"]["feature_validity"]["is_resale_active"] is True
+
+
+def test_historical_sellback_is_active_only_inside_observed_window(tmp_path):
+    path = tmp_path / "corrected-event.db"
+    _database(path, include_event=False)
+    raw = json.dumps({"NOTICE_DATE_HS": "2026-04-01", "EXECUTE_START_DATEHS": "2026-04-02",
+                      "EXECUTE_END_DATE": "2026-04-04", "NOTICE_DATE_SH": "2026-03-02"})
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO bond_profile_event_history VALUES(1,?,?,?,?,?,?,?,?,?,?)", (
+            "123001", "redeem", "announced", "2026-04-01", None, "2028-04-01", "2026-04-04",
+            "2026-04-01T09:30:00+08:00", "eastmoney_cb_list_sync", raw,
+        ))
+    provider = V1BondFeatureProvider(str(path))
+    for day in (1, 2, 4, 5):
+        at = datetime(2026, 4, day, 10, tzinfo=timezone(timedelta(hours=8)))
+        result = provider.build(code="123001", as_of=at, bar_timestamp=at, timeframe="5m",
+                                indicator_features={}, indicator_metadata=_indicator_metadata())
+        assert result["is_resale_active"] is (True if 2 <= day <= 4 else None)
+        assert result["is_redeem_risk"] is None
+        assert result["redeem_days_to_redemption_calendar"] is None
+        assert result["redeem_days_to_last_trade_calendar"] is None
 
 
 def test_provider_does_not_use_future_observed_resale_event(tmp_path):

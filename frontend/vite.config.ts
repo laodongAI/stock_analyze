@@ -10,7 +10,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: true } },
+    proxy: { "/api/v1/risk/watch": { target: "http://127.0.0.1:8000", ws:true }, "/api": { target: "http://127.0.0.1:8000", changeOrigin: true } },
   },
   build: {
     outDir: "../backend/server/dist", emptyOutDir: true, chunkSizeWarningLimit: 1500,

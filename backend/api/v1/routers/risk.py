@@ -1,14 +1,18 @@
 """Authenticated, read-only risk reports and manual paper sizing."""
+import asyncio
 from decimal import Decimal
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Path, Response
+from fastapi import APIRouter, Depends, Path, Query, Response, WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
+
+from api.auth.auth import _auth_token
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.responses import err
 from application.services.risk_advisor import RiskAccountNotFound
-from app.dependencies import get_risk_advisor, get_structure_query
+from app.dependencies import get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query
 
 Ledger = Literal["manual_paper", "v2_paper", "live_account"]
 
@@ -29,6 +33,38 @@ def structure(asset: Literal["bond", "stock"], code: str = Path(pattern=r"^[0-9]
         return err("无法获取有效的收盘行情，请核对代码、资产类别和本地行情库", 409)
 
 
+@bp.get("/structure/{asset}/{code}/intraday")
+def intraday(asset: Literal["bond", "stock"], period: Literal["1", "5", "15", "30", "60"],
+             code: str = Path(pattern=r"^[0-9]{6}$"),
+             since: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"),
+             query=Depends(get_intraday_query)):
+    try:
+        return query(asset, code, period, since=since)
+    except (sqlite3.Error, ValueError, TypeError):
+        return err("没有可用的已结束分钟线，请核对代码、周期与本地行情库", 409)
+
+
+@bp.websocket("/watch/{code}")
+async def watch_quote(socket: WebSocket, code: str = Path(pattern=r"^[0-9]{6}$"),
+                      query=Depends(get_tick_query)):
+    # HTTP middleware does not run during a WebSocket handshake.
+    scheme = "https" if socket.url.scheme == "wss" else "http"
+    if (socket.cookies.get("sa_auth") != _auth_token or
+            socket.headers.get("origin") != f"{scheme}://{socket.headers.get('host')}"):
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    try:
+        while True:
+            tick = await run_in_threadpool(query, code)
+            await socket.send_json({"code": code, "tick": tick})
+            await asyncio.sleep(2)
+    except (WebSocketDisconnect, OSError):
+        return
+    except (sqlite3.Error, ValueError):
+        await socket.close(code=1011)
+
+
 class ManualBuy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ledger_type: Literal["manual_paper"]
@@ -43,6 +79,14 @@ class ManualBuy(BaseModel):
         if self.stop_price >= self.limit_price:
             raise ValueError("止损价必须低于限价")
         return self
+
+
+@bp.get("/candidates")
+def candidate_list(period: Literal["5","15"], query=Depends(get_candidate_query)):
+    try:
+        return query(period)
+    except (sqlite3.Error, ValueError, TypeError):
+        return err("候选池数据不完整，请核对行情库和在市清单", 409)
 
 
 @bp.get("/accounts")
