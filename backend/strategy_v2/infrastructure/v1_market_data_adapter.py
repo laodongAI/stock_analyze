@@ -205,11 +205,11 @@ class V1SQLiteMarketDataAdapter:
                     code = str(row["code"])
                     if counts.get(code, 0) >= limit:
                         continue
+                    counts[code] = counts.get(code, 0) + 1
                     stamp = datetime.fromisoformat(str(row["date"])[:10]).replace(
                         hour=15, minute=0, second=0, tzinfo=EXCHANGE_TZ)
                     if stamp <= as_of_local and (start_local is None or stamp >= start_local):
                         grouped[code].append((stamp, row))
-                        counts[code] = counts.get(code, 0) + 1
             else:
                 if timeframe not in _PERIODS:
                     raise ValueError(f"unsupported V1 timeframe: {timeframe}")
@@ -231,12 +231,12 @@ class V1SQLiteMarketDataAdapter:
                     code = str(row["code"])
                     if counts.get(code, 0) >= limit:
                         continue
+                    counts[code] = counts.get(code, 0) + 1
                     label = datetime.fromisoformat(str(row["dt"]))
                     label = label.replace(tzinfo=EXCHANGE_TZ) if label.tzinfo is None else label.astimezone(EXCHANGE_TZ)
                     close_time = label if self.minute_label == "close" else label + timedelta(minutes=minutes)
                     if close_time <= as_of_local and (start_local is None or close_time >= start_local):
                         grouped[code].append((close_time, row))
-                        counts[code] = counts.get(code, 0) + 1
 
         result: dict[str, LoadedMarketBars] = {}
         for code, pairs in grouped.items():
