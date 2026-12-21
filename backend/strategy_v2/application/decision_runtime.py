@@ -228,6 +228,42 @@ class StrategyRuntime:
                 "账户风控已触发强制退出；市场特征质量不得阻止风险降低",
                 evidence={"stop_triggered": True, "feature_snapshot_bypassed": True},
             )
+        if context.position_quantity > 0:
+            try:
+                emergency_snapshot = self.suite_repository.get_snapshot(context.snapshot_id)
+                emergency_binding = emergency_snapshot.get("bindings", {}).get("risk", {})
+                emergency_version = self.strategy_repository.get_version(
+                    emergency_binding["asset_id"], emergency_binding["version"],
+                )
+                emergency_metadata = emergency_version.get("metadata", {})
+                emergency_contract = (
+                    emergency_metadata.get("native_contract")
+                    if isinstance(emergency_metadata, Mapping) else None
+                )
+                if (
+                    emergency_version.get("content_hash") == emergency_binding.get("content_hash")
+                    and isinstance(emergency_contract, Mapping)
+                ):
+                    validate_native_contract("risk", emergency_contract)
+                    emergency_limits = emergency_contract.get("limits", {})
+                    loss_limit = emergency_limits.get("max_trade_loss_pct") if isinstance(emergency_limits, Mapping) else None
+                    estimated_loss = context.risk_state.get("estimated_loss_pct")
+                    if (
+                        isinstance(loss_limit, (int, float)) and not isinstance(loss_limit, bool)
+                        and isinstance(estimated_loss, (int, float)) and not isinstance(estimated_loss, bool)
+                        and math.isfinite(float(loss_limit)) and math.isfinite(float(estimated_loss))
+                        and float(estimated_loss) >= float(loss_limit)
+                    ):
+                        return result(
+                            SignalType.SELL, "RISK_POLICY_EMERGENCY_EXIT_FEATURE_BYPASS",
+                            "账本标记亏损达到冻结风险版本的单笔上限；行情特征和策略 parity 门禁不得阻止风险退出",
+                            emergency_snapshot.get("bindings", {}),
+                            {"estimated_loss_pct": float(estimated_loss),
+                             "max_trade_loss_pct": float(loss_limit),
+                             "feature_snapshot_bypassed": True},
+                        )
+            except Exception:
+                pass
         if context.as_of.tzinfo is None or context.bar_timestamp.tzinfo is None:
             return result(SignalType.BLOCKED, "TIMEZONE_MISSING", "决策时间和 Bar 时间必须包含时区")
         if context.bar_timestamp > context.as_of:
@@ -281,43 +317,6 @@ class StrategyRuntime:
         bindings = snapshot.get("bindings", {})
         if set(bindings) != {"selection", "buy", "sell", "risk"}:
             return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
-        # Resolve the frozen risk contract first so a hard-loss exit can run
-        # even when selection/buy/sell parity or market-feature gates are not ready.
-        if context.position_quantity > 0 and "risk" in bindings:
-            try:
-                risk_binding = bindings["risk"]
-                risk_version = self.strategy_repository.get_version(
-                    risk_binding["asset_id"], risk_binding["version"],
-                )
-                risk_metadata = risk_version.get("metadata", {})
-                risk_contract = (
-                    risk_metadata.get("native_contract")
-                    if isinstance(risk_metadata, Mapping) else None
-                )
-                if (
-                    risk_version.get("content_hash") == risk_binding.get("content_hash")
-                    and isinstance(risk_contract, Mapping)
-                ):
-                    validate_native_contract("risk", risk_contract)
-                    risk_limits = risk_contract.get("limits", {})
-                    loss_limit = risk_limits.get("max_trade_loss_pct") if isinstance(risk_limits, Mapping) else None
-                    estimated_loss = context.risk_state.get("estimated_loss_pct")
-                    if (
-                        isinstance(loss_limit, (int, float)) and not isinstance(loss_limit, bool)
-                        and isinstance(estimated_loss, (int, float)) and not isinstance(estimated_loss, bool)
-                        and math.isfinite(float(loss_limit)) and math.isfinite(float(estimated_loss))
-                        and float(estimated_loss) >= float(loss_limit)
-                    ):
-                        return result(
-                            SignalType.SELL, "RISK_POLICY_EMERGENCY_EXIT_FEATURE_BYPASS",
-                            "账本标记亏损超过冻结风险版本的单笔上限；策略 parity/行情特征门禁不得阻止风险退出",
-                            bindings,
-                            {"estimated_loss_pct": float(estimated_loss),
-                             "max_trade_loss_pct": float(loss_limit),
-                             "feature_snapshot_bypassed": True},
-                        )
-            except Exception:
-                pass
         versions: dict[str, Mapping[str, Any]] = {}
         validations: dict[str, Any] = {}
         native_contracts: dict[str, Mapping[str, Any]] = {}
