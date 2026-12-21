@@ -587,3 +587,19 @@ def test_approved_strategy_parity_across_gap_expiry_entry_and_exit(tmp_path):
         return events, [a["realized_pnl"] for a in accounts.list_fill_lot_allocations(aid)]
 
     assert replay("backtest") == replay("paper")
+
+
+
+def test_trusted_emergency_exit_bypasses_missing_or_stale_market_features():
+    runtime = StrategyRuntime(object(), object())
+    now = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
+    context = DecisionContext(
+        run_id="emergency-run", snapshot_id="frozen-suite",
+        symbol="123001", timeframe="5m", as_of=now,
+        bar_timestamp=now, closed_bar=False, features={},
+        position_quantity=100, risk_state={"stop_triggered": True},
+    )
+    result = runtime.evaluate(context)
+    assert result.signal is SignalType.SELL
+    assert result.reason_code == "RISK_EMERGENCY_EXIT_FEATURE_BYPASS"
+    assert result.evidence["feature_snapshot_bypassed"] is True
