@@ -6,6 +6,7 @@ import pytest
 from backend.strategy_v2.application.multi_timeframe_features import (
     AssemblyPolicy,
     FeatureAlias,
+    FeatureAssemblyError,
     FeatureSnapshot,
     assemble_multi_timeframe_features,
     elapsed_market_age,
@@ -83,6 +84,38 @@ def test_60m_is_a_supported_point_in_time_assembly_timeframe():
     )
     assert result["macd_hist_60m"] == 0.25
     assert result["__meta__"]["feature_provenance"]["macd_hist_60m"]["timeframe"] == "60m"
+
+
+def test_assembler_rejects_higher_timeframe_bar_after_primary_decision_bar():
+    decision_bar = AS_OF
+    decision_as_of = AS_OF + timedelta(minutes=5)
+    primary = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="5m",
+        as_of=decision_as_of, bar_timestamp=decision_bar, source="test",
+        source_revision="primary-r1", price_basis="raw", closed_bar=True,
+        values={"macd_hist": 0.1}, feature_validity={"macd_hist": True},
+        feature_fresh={"macd_hist": True}, feature_warmup_complete={"macd_hist": True},
+    )
+    future_higher_tf = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="60m",
+        as_of=decision_as_of, bar_timestamp=decision_bar + timedelta(minutes=1),
+        source="test", source_revision="higher-r1", price_basis="raw", closed_bar=True,
+        values={"macd_hist": 0.2}, feature_validity={"macd_hist": True},
+        feature_fresh={"macd_hist": True}, feature_warmup_complete={"macd_hist": True},
+    )
+    with pytest.raises(FeatureAssemblyError, match="snapshot_after_primary_decision_bar"):
+        assemble_multi_timeframe_features(
+            [primary, future_higher_tf],
+            [
+                FeatureAlias("macd_hist_5m", "bond", "123001", "5m", "macd_hist"),
+                FeatureAlias("macd_hist_60m", "bond", "123001", "60m", "macd_hist"),
+            ],
+            as_of=decision_as_of,
+            policy=AssemblyPolicy(required_timeframes=("5m", "60m")),
+            primary_timeframe="5m",
+            primary_asset_type="bond",
+            primary_symbol="123001",
+        )
 
 
 def test_catalog_maps_timeframe_qualified_features_to_independent_snapshots():
@@ -422,6 +455,17 @@ def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
     )
     assert "future_feature_bar:macd_hist_60m" in future_bar
 
+    after_primary = _explicit_feature_timeframe_issues(
+        validations,
+        {"macd_hist_60m": {
+            "timeframe": "60m",
+            "bar_timestamp": (AS_OF + timedelta(minutes=1)).isoformat(),
+        }},
+        as_of=AS_OF + timedelta(minutes=5),
+        decision_bar_timestamp=AS_OF,
+    )
+    assert "feature_after_primary_decision_bar:macd_hist_60m" in after_primary
+
     valid = _explicit_feature_timeframe_issues(
         validations,
         {"macd_hist_60m": {
@@ -446,4 +490,4 @@ def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
         }},
         as_of=AS_OF,
     )
-    assert "previous_feature_timestamp_not_before_as_of:prev_macd_hist_60m" in previous_bar_at_as_of
+    assert "previous_feature_timestamp_not_before_decision_bar:prev_macd_hist_60m" in previous_bar_at_as_of
