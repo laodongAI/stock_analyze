@@ -29,6 +29,13 @@ def _number(features: Mapping[str, Any], key: str) -> float:
     return float(value)
 
 
+def _optional_number(features: Mapping[str, Any], key: str) -> float | None:
+    try:
+        return _number(features, key)
+    except ReversalInputError:
+        return None
+
+
 def _bar_quality(features: Mapping[str, Any]) -> None:
     meta = features.get("__meta__")
     if not isinstance(meta, Mapping) or meta.get("closed_bar") is not True:
@@ -103,9 +110,13 @@ def evaluate_reversal_entry(
         dea15 = _number(features, "macd_dea_15m")
         volume_ratio = _number(features, "volume_ratio_same_slot_5m")
         support_distance = _number(features, "support_distance_pct_5m")
-        resistance_distance = min(
-            _number(features, "resistance_distance_pct_5m"),
-            _number(features, "volume_profile_resistance_distance_pct_5m"),
+        swing_resistance_distance = _number(features, "resistance_distance_pct_5m")
+        profile_resistance_distance = _optional_number(
+            features, "volume_profile_resistance_distance_pct_5m",
+        )
+        resistance_distance = (
+            min(swing_resistance_distance, profile_resistance_distance)
+            if profile_resistance_distance is not None else swing_resistance_distance
         )
         reward_risk = _number(features, "risk_reward_to_resistance_5m")
         profile_support_distance = _number(features, "volume_profile_support_distance_pct_5m")
@@ -230,10 +241,9 @@ def evaluate_reversal_exit(
             return {"action": "EXIT", "reason_code": "HARD_RISK_EXIT", "exit_ratio": 1.0, "priority": 1}
         _bar_quality(features)
         close5 = _number(features, "close_5m")
-        support = max(
-            _number(features, "support_price_5m"),
-            _number(features, "volume_profile_support_5m"),
-        )
+        swing_support = _number(features, "support_price_5m")
+        profile_support = _optional_number(features, "volume_profile_support_5m")
+        support = max(swing_support, profile_support) if profile_support is not None else swing_support
         hist5 = _number(features, "macd_hist_5m")
         prev_hist5 = _number(features, "prev_macd_hist_5m")
         dif5 = _number(features, "macd_dif_5m")
