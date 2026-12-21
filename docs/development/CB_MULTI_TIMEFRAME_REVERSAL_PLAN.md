@@ -21,7 +21,7 @@
 |---|---|---|---|
 | MTR-007 | 已提交，待本地验收 | 同时段量能特征 | 已增加 `volume_ratio_same_slot_{tf}`；按 Asia/Shanghai 的 HH:MM 槽位，只比较此前最多 10 个交易日的同槽已完成 Bar，至少 3 个样本，使用中位数；要求可信来源、单位=手、per_bar 和周期匹配；不可信或样本不足返回 UNKNOWN，不回退普通滚动均量。代码：`native_market_feature_provider.py`、`feature_specs.py`、`native_feature_catalog.py`、`type_checker.py`。 |
 | MTR-008 | 部分完成，待本地验收 | 支撑/阻力与空间评估 | 已在 `native_market_feature_provider.py` 增加 3 根左侧 + 2 根右侧确认的 swing high/low，输出最近支撑/阻力、距离比例、跨交易日触碰次数和到阻力位的空间/风险比；证据包含 pivot 时间和 `confirmed_at`，未完成右侧确认的拐点不参与计算。仍需补充成交密集区/成交量分布带、参数稳健性和更多边界测试。FeatureSpec/目录/静态类型已登记。 |
-| MTR-009 | 部分完成 | 多周期特征组装进入策略决策上下文 | 已在 `decision_runtime.py` 增加显式周期 FeatureSpec 的运行时来源周期和时间戳门禁；仍需把 5m/15m/30m/60m Provider 输出正式接入回测/模拟盘 DecisionContext 构造入口，并验证完整调用链。5m 为主决策周期；各周期独立快照、相同 as_of、完成 Bar、无未来时间；缺失/陈旧/预热不足 fail-closed。 |
+| MTR-009 | 部分完成 | 多周期特征组装进入策略决策上下文 | 已新增 `build_strategy_suite_feature_view()`：从 selection/buy/sell/risk 四个表达式的 FeatureSpec 自动推导所需周期，按 5m 主周期组装独立快照；`decision_runtime.py` 校验每个特征的来源周期、时间戳，前一根 Bar 必须早于 as_of。仍需把该 builder 接入回测/模拟盘 DecisionContext 构造入口，并验证真实 Provider 完整调用链。缺周期、as_of 不一致、未来/未完成 Bar、陈旧或质量不足均 fail-closed。 |
 | MTR-010 | 待开发 | 5m/15m 反转状态机 | 明确 S0 15m 下跌、S1 5m 底部候选、S2 5m 初步反转、S3 15m 确认、S4 持有、S5 5m 顶部退出；早期试探和确认后加仓必须区分状态与仓位档位，不能只用一个 Boolean 信号伪装成完整状态机。 |
 | MTR-011 | 待开发 | MACD 语义与买入策略 | 分开判断 DIF/DEA 交叉、HIST 正负区间、HIST 连续变化、DIF/DEA 零轴位置；5m 先行反转可早于 15m 转红，但须满足风险批准和更小试探仓位；15m 确认后才能升级仓位；30m/60m 用于趋势评级/逆势限制，不得要求高周期先翻红而造成信号过晚。 |
 | MTR-012 | 待开发 | 卖出与保护利润 | 5m HIST 缩短/顶部结构先预警，确认顶部或死叉时允许提前退出；15m 动能转弱用于持仓保护；支撑失守、硬止损和风险退出优先级高于普通持有信号；支持分批止盈/减仓并保持 FIFO 账本正确。 |
