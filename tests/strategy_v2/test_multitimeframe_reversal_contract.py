@@ -10,7 +10,10 @@ from backend.strategy_v2.application.multi_timeframe_features import (
     assemble_multi_timeframe_features,
 )
 from backend.strategy_v2.application.native_feature_catalog import build_direct_feature_aliases
-from backend.strategy_v2.application.native_market_feature_provider import NativeMarketFeatureProvider
+from backend.strategy_v2.application.native_market_feature_provider import (
+    NativeMarketFeatureProvider,
+    _confirmed_swing_structure,
+)
 from backend.strategy_v2.application.decision_runtime import _explicit_feature_timeframe_issues
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
@@ -68,6 +71,14 @@ def test_catalog_maps_timeframe_qualified_features_to_independent_snapshots():
     )
     assert same_slot[0].timeframe == "5m"
     assert same_slot[0].source_key == "volume_ratio_same_slot"
+    support = build_direct_feature_aliases(
+        symbols={"bond": "123001"},
+        required_keys=["support_price_5m", "risk_reward_to_resistance_60m"],
+    )
+    assert [(item.output_key, item.timeframe, item.source_key) for item in support] == [
+        ("support_price_5m", "5m", "support_price"),
+        ("risk_reward_to_resistance_60m", "60m", "risk_reward_to_resistance"),
+    ]
 
 
 def test_type_checker_records_feature_timeframe_and_contract():
@@ -118,6 +129,8 @@ def test_multitimeframe_feature_specs_are_explicit_and_versioned():
     assert slot_spec.unit == "ratio"
     assert slot_spec.missing_policy == "unknown_if_untrusted"
     assert "unit=手" in slot_spec.required_metadata
+    assert specs["support_price_60m"].input_timeframes == ("60m",)
+    assert specs["support_price_60m"].implementation_version == "v2-mtf-swing-structure-1"
 
 
 class _SixtyMinuteMarketData:
@@ -227,6 +240,29 @@ def test_same_slot_volume_ratio_is_unknown_when_volume_provenance_is_untrusted()
     assert item.values["volume_ratio_same_slot"] is None
     assert item.feature_validity["volume_ratio_same_slot"] is False
     assert item.feature_warmup_complete["volume_ratio_same_slot"] is False
+
+
+def test_swing_support_is_unavailable_until_two_right_confirmation_bars_close():
+    tz = ZoneInfo("Asia/Shanghai")
+    lows = (100.0, 99.0, 98.0, 95.0, 97.0, 98.0)
+    highs = (102.0, 101.0, 100.0, 97.0, 99.0, 102.0)
+    closes = (101.0, 100.0, 99.0, 96.0, 98.0, 100.0)
+    bars = tuple(
+        Bar(
+            timestamp=datetime(2026, 12, 18, 9, 35, tzinfo=tz) + timedelta(minutes=5 * index),
+            open=close, high=high, low=low, close=close, volume=1000.0,
+        )
+        for index, (low, high, close) in enumerate(zip(lows, highs, closes, strict=True))
+    )
+    before_confirmation, before_evidence = _confirmed_swing_structure(bars[:5])
+    assert before_confirmation["support_price"] is None
+    assert before_evidence["warmup_complete"] is False
+
+    confirmed, evidence = _confirmed_swing_structure(bars)
+    assert confirmed["support_price"] == 95.0
+    assert confirmed["support_distance_pct"] == pytest.approx(0.05)
+    assert evidence["support"]["level_timestamp"] == bars[3].timestamp.isoformat()
+    assert evidence["support"]["confirmed_at"] == bars[5].timestamp.isoformat()
 
 
 def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
