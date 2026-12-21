@@ -100,6 +100,20 @@ def test_type_checker_records_feature_timeframe_and_contract():
     assert binding["binding_status"] == "bound"
 
 
+def test_derived_swing_features_do_not_claim_unimplemented_previous_bar_aliases():
+    expression = {
+        "type": "operator",
+        "op": "GT",
+        "args": [
+            {"type": "feature", "key": "prev_support_price_5m"},
+            {"type": "literal", "value": 0.0},
+        ],
+    }
+    report = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression)
+    assert not report.valid
+    assert any(issue.code == "UNKNOWN_FEATURE" for issue in report.issues)
+
+
 def test_previous_bar_feature_binds_to_same_timeframe_series_with_negative_offset():
     expression = {
         "type": "operator",
