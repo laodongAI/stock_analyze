@@ -271,6 +271,7 @@ def candidate_universe_snapshot_builder(metadata_resolver: Any, *, top_n: int = 
         feature_loader=loader,
         metadata_resolver=metadata_resolver,
         top_n=top_n,
+        snapshot_repository=market_snapshot_repository(),
     )
 
 
@@ -291,6 +292,11 @@ def realtime_paper_adapter() -> Any:
         paper_account_repository(),
     )
     return RealtimePaperAdapter(engine)
+
+
+def paper_worker_repository() -> Any:
+    from backend.strategy_v2.infrastructure.paper_worker_repository import PaperWorkerRepository
+    return PaperWorkerRepository(strategy_database_path())
 
 
 def paper_decision_service() -> Any:
