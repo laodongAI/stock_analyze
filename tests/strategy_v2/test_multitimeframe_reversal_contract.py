@@ -10,6 +10,7 @@ from backend.strategy_v2.application.multi_timeframe_features import (
     assemble_multi_timeframe_features,
 )
 from backend.strategy_v2.application.native_feature_catalog import build_direct_feature_aliases
+from backend.strategy_v2.application.native_evaluator_feature_builder import build_strategy_suite_feature_view
 from backend.strategy_v2.application.native_market_feature_provider import (
     NativeMarketFeatureProvider,
     _confirmed_swing_structure,
@@ -131,6 +132,69 @@ def test_multitimeframe_feature_specs_are_explicit_and_versioned():
     assert "volume_unit=手" in slot_spec.required_metadata
     assert specs["support_price_60m"].input_timeframes == ("60m",)
     assert specs["support_price_60m"].implementation_version == "v2-mtf-swing-structure-1"
+
+
+class _SuiteFeatureProvider:
+    def build(self, *, symbols, as_of, timeframes):
+        offsets = {"5m": 0, "15m": 5, "30m": 10, "60m": 20}
+        output = []
+        for timeframe in timeframes:
+            values = {"macd_hist": 0.25, "prev_macd_hist": -0.1}
+            output.append(FeatureSnapshot(
+                asset_type="bond",
+                symbol=symbols["bond"],
+                timeframe=timeframe,
+                as_of=as_of,
+                bar_timestamp=as_of - timedelta(minutes=offsets[timeframe]),
+                source="suite-test-provider",
+                source_revision=f"suite-{timeframe}-r1",
+                price_basis="raw",
+                closed_bar=True,
+                values=values,
+                feature_validity={key: True for key in values},
+                feature_fresh={key: True for key in values},
+                feature_warmup_complete={key: True for key in values},
+            ))
+        return tuple(output)
+
+
+def _feature_comparison(key, operator, value):
+    return {
+        "type": "operator",
+        "op": operator,
+        "args": [
+            {"type": "feature", "key": key},
+            {"type": "literal", "value": value},
+        ],
+    }
+
+
+def test_suite_builder_derives_all_required_timeframes_from_four_expressions():
+    expressions = {
+        "selection": _feature_comparison("macd_hist_15m", "LT", 0.0),
+        "buy": _feature_comparison("macd_hist_5m", "GT", 0.0),
+        "sell": _feature_comparison("prev_macd_hist_5m", "LT", 0.0),
+        "risk": {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+                _feature_comparison("macd_hist_30m", "GT", -10.0),
+                _feature_comparison("macd_hist_60m", "GT", -10.0),
+            ],
+        },
+    }
+    features = build_strategy_suite_feature_view(
+        _SuiteFeatureProvider(),
+        symbols={"bond": "123001"},
+        expressions=expressions,
+        as_of=AS_OF,
+    )
+    assert features["macd_hist_5m"] == 0.25
+    assert features["macd_hist_15m"] == 0.25
+    assert features["macd_hist_30m"] == 0.25
+    assert features["macd_hist_60m"] == 0.25
+    assert features["__meta__"]["timeframe"] == "5m"
+    assert set(features["__meta__"]["timeframes"]) == {"5m", "15m", "30m", "60m"}
 
 
 class _SixtyMinuteMarketData:
