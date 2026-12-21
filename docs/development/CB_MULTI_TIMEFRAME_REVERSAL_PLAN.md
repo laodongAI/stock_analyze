@@ -319,3 +319,55 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - [ ] 6. 本机 dry-run、历史回测、费用滑点、MFE/MAE、FIFO 和 V1/V2 同输入对照，待用户本机执行。
 
 本轮所有提交直接进入 `main`，提交消息带 `[skip ci]`。没有运行 Actions、pytest、build、dry-run、导入或回测。
+
+
+## 2026-12-21 继续执行：全市场批量读取、Paper Worker 执行链与账本 fencing
+
+### 本轮已提交实现
+
+1. **全市场行情批量读取**
+   - V1SQLiteMarketDataAdapter.load_many() 对同一资产类型、周期和 as_of 使用一条 IN SQL 查询加载多个标的，并按标的独立排序、计算 OHLCV 内容 revision。
+   - prefetch_indicator_requests() 将批量结果按 asset/code/timeframe/as_of/history_limit 缓存；缓存只在当前 Adapter 实例内有效，不跨 as_of 复用。
+   - NativeMarketFeatureProvider 通过批量 request 接口消费预取结果。
+   - V1AlignedCandidateFeatureLoader.load_many() 对全 Universe 的债券代码、去重正股代码和指数代码预取四周期数据；相同正股及指数不会因为映射多只债券而重复读取。
+   - CandidateUniverseSnapshotBuilder 优先走全市场批量入口。批量失败或单债特征失败时记录排除，不回退到逐债重复读取。
+   - 新增 Adapter 批量结果与单标的读取 revision/Bar 一致性测试，以及预取缓存复用测试；均未执行。
+
+2. **Paper Worker 接入实际策略执行服务**
+   - 新增 StrategyV2PaperTaskProcessor：读取 Worker task 中的完成 Bar，按 strategy_snapshot_id 加载不可变策略套装快照；只接受已审批快照；从四类策略版本库读取 selection/buy/sell/risk 表达式，并核对每个策略版本的 content_hash 与套装绑定一致。
+   - Processor 调用 PaperDecisionService.process_completed_bar()，传入 account/run/strategy snapshot/market snapshot/candidate snapshot、Bar、费用滑点参数和租约 guard。
+   - Composition Root 增加 paper_worker_processor() 和 paper_worker(worker_id=...) 工厂，形成真实的 Worker → Suite Snapshot → Versioned Expressions → PaperDecisionService → RealtimePaperAdapter → UnifiedExecutionEngine 调用链。
+   - Worker task payload 的 Bar 合同为 bar 对象，包含 ExecutionBar 字段；时间戳必须与 task identity 的 bar_timestamp 完全一致。策略表达式不允许从队列 payload 注入。
+
+3. **账本事务 fencing**
+   - SQLitePaperAccountRepository 增加 _assert_worker_fence()，在账本自己的 BEGIN IMMEDIATE 事务内查询 Worker task 的 status、lease_owner、lease_expires_at 和 fencing_token。
+   - 订单提交、成交记账、撤单、过期和订单 Bar 推进均支持 worker_fence，并在对应账本事务内校验。过期租约、旧 token 或 owner 不匹配会拒绝写入。
+   - PaperDecisionService → RealtimePaperAdapter → UnifiedExecutionEngine 将 task_id/worker_id/fencing_token 传递到订单/成交/撤单/过期/Bar 推进事务；这将“先检查租约、后写账本”的竞态收敛到同一 SQLite 事务边界。
+   - 新增旧 Worker token 在账本成交事务被拒绝、新 token 可完成后续记账的测试；未执行。
+
+4. **Paper 部分成交与重启恢复**
+   - 新增 recover_open_orders(account_id, run_id=...) 只读恢复入口：逐笔汇总已持久化 fills，校验与 order.quantity - remaining_quantity 一致，验证 open/partial 状态与已成交数量相符，并返回可在下一根完成 Bar 继续推进的订单及 last_processed_bar_timestamp/bars_waited。
+   - 现有成交写入已在单一事务中完成：成交幂等校验、现金/冻结资金或持仓变更、订单剩余量/status、fill、FIFO lot/allocations、账本事件。相同 fill idempotency key 重试不重复记账。
+   - 撤单与成交都通过 BEGIN IMMEDIATE 串行化：成交先提交时撤单只释放剩余数量；撤单先提交时后续成交因订单终态被拒绝。部分成交后的剩余冻结资金/持仓由撤单事务释放。
+   - 进程在成交事务提交后、Bar 等待计数推进前崩溃时，已有 _process_order_bar() 会通过同一 Bar 的已持久化 fills 识别并只补推进状态，不再次成交。
+   - 新增部分成交→恢复检查→撤销剩余订单测试；未执行。
+
+### 尚未完成/不可宣称的事项
+
+- 本轮实现的是批量读取和实例级 revision 缓存，不是完整的跨 Bar MTF 增量计算；尚无 rolling state，也没有逐 Bar 与全量计算 parity。
+- 全市场 Top-10 的批量结果持久化仍受历史硬过滤字段完整性、完整 Market Snapshot revision 覆盖和真实元数据采集器限制；本轮没有放开 entry_authorized。
+- Worker 现有 factory 可创建可执行 Worker，但没有擅自把长期 Worker 自动启动到 FastAPI lifespan。部署调度/进程 supervisor、退出排空、运行监控和本机实盘前故障注入验收仍需完成。
+- Worker 任务必须提供完整的 bar 字段和已审批的 strategy_snapshot_id；缺少任何字段、快照非 approved、策略 hash 不一致都会 fail closed。
+- 账本 fencing 通过同一 SQLite 数据库事务校验 Worker queue 行；生产部署必须确保 Worker Repository 与 Paper Account Repository 指向同一个 Strategy V2 数据库文件。若分库部署，当前事务 fencing 不能跨库原子化，必须先统一数据库或采用共享事务数据库设计。
+- 当前新增测试尚未执行；没有运行 Actions、pytest、构建、dry-run、导入或回测。所有变更均直接提交 main，提交消息带 [skip ci]。
+
+### 本轮状态
+
+- [x] 全市场债券/去重正股/指数多周期批量 SQL 预取与 revision 缓存。
+- [x] Candidate Builder 使用批量入口，批量错误 fail-closed。
+- [x] Paper Worker 真实策略套装/版本加载与 PaperDecisionService 调用链。
+- [x] Worker fencing 传递至 Paper 订单、成交、撤单、过期和 Bar 状态事务。
+- [~] Paper 部分成交、撤单/成交并发、重启恢复：事务机制和只读恢复入口已覆盖，仍需并发故障注入、进程重启和 FIFO 账本完整性本机验收。
+- [ ] Worker supervisor/lifespan 长期运行接入与停止/排空恢复。
+- [ ] MTF rolling incremental cache 与逐 Bar parity。
+- [ ] 用户本机定向测试、完整回归和策略历史回测。
