@@ -413,6 +413,18 @@ def reversal_selection_factors(features: Mapping[str, Any]) -> dict[str, float |
             result[factor] = _number(features, key) * direction
         except ReversalInputError:
             result[factor] = None
+    try:
+        result["support_touch_strength_5m"] = min(
+            5.0, max(0.0, _number(features, "support_touch_count_5m")),
+        ) / 5.0
+    except ReversalInputError:
+        result["support_touch_strength_5m"] = None
+    try:
+        result["resistance_touch_penalty_5m"] = -min(
+            5.0, max(0.0, _number(features, "resistance_touch_count_5m")),
+        ) / 5.0
+    except ReversalInputError:
+        result["resistance_touch_penalty_5m"] = None
     return result
 
 
