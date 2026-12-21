@@ -31,6 +31,9 @@ class FakeUniverseRepository:
     def load_universe(self):
         return pd.DataFrame()
 
+    def load_snapshot_as_of(self, as_of):
+        return None
+
 
 def test_universe_sync_maps_industries_and_persists_once(tmp_path):
     (tmp_path / "stock_industry.json").write_text(
@@ -56,7 +59,7 @@ def test_universe_sync_maps_industries_and_persists_once(tmp_path):
     service.save(frame)
     assert repository.snapshot_date == "2026-12-14"
     assert repository.rows == [
-        ("123001", "转债甲", "600001", "正股甲", "电子", 10.5, "2026-12-14T15:01:02"),
+        ("123001", "转债甲", "600001", "正股甲", "电子", 10.5, "2026-12-14T15:01:02+08:00"),
         ("123002", "转债乙", "000001", "正股乙", None, None, "2026-12-14T15:01:02"),
     ]
     assert repository.marked == ["universe"]
