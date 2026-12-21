@@ -76,6 +76,11 @@ _MTF_DERIVED_FEATURE_KEYS = (
 )
 _MTF_FEATURE_TIMEFRAMES: dict[str, str] = {}
 for _timeframe in ("5m", "15m", "30m", "60m"):
+    for _bar_key in ("open", "high", "low", "close", "volume"):
+        _feature_key = f"{_bar_key}_{_timeframe}"
+        DEFAULT_FEATURE_TYPES[_feature_key] = NUMBER
+        _MTF_FEATURE_TIMEFRAMES[_feature_key] = _timeframe
+for _timeframe in ("5m", "15m", "30m", "60m"):
     for _key in _MTF_INDICATOR_KEYS:
         for _feature_key in (f"{_key}_{_timeframe}", f"prev_{_key}_{_timeframe}"):
             DEFAULT_FEATURE_TYPES[_feature_key] = NUMBER
