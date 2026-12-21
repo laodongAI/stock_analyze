@@ -289,6 +289,26 @@ def build_multi_timeframe_indicator_feature_specs(
                 window_semantics=f"{spec.window_semantics} Source bars are independently sampled at {timeframe}.",
                 implementation_version="v2-mtf-indicators-1",
             ))
+        output.append(FeatureSpec(
+            feature_id=f"volume_ratio_same_slot_{timeframe}",
+            semantic_version="1.0.0",
+            asset_scope=("bond",),
+            input_fields=("volume", "bar_timestamp"),
+            input_timeframes=(timeframe,),
+            formula="current_completed_bar.volume / median(previous_session_volumes_at_same_exchange_local_HHMM)",
+            parameters=(("lookback_sessions", 10), ("min_observations", 3)),
+            unit="ratio",
+            warmup_bars=3,
+            window_semantics=(
+                f"Compare the current completed {timeframe} bar only with prior-session "
+                "bars having the same Asia/Shanghai HH:MM end slot; current session "
+                "and future bars are excluded; median of up to 10 prior sessions."
+            ),
+            missing_policy="unknown_if_untrusted",
+            required_metadata=("source", "unit=手", "mode=per_bar", "period"),
+            implementation_version="v2-mtf-volume-slot-1",
+            unit_semantics="dimensionless ratio; 2.0 means twice the historical same-slot median volume.",
+        ))
     return tuple(output)
 
 
