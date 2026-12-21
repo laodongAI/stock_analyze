@@ -1,7 +1,7 @@
 """Deterministic multi-timeframe convertible-bond reversal decision semantics.
 
 All inputs are completed-bar, point-in-time features. This module returns intents;
-it never mutates an account, advances a filled tranche, or submits an order.
+it never mutates an account or advances a tranche without an explicit fill event.
 """
 from __future__ import annotations
 
@@ -313,6 +313,8 @@ def evaluate_reversal_exit(
 def apply_reversal_fill(
     state: Mapping[str, Any], *, side: str, filled_exposure_pct: float,
     requested_stage: int | None = None,
+    stage_targets: tuple[float, float, float] = (10.0, 20.0, 30.0),
+    exit_reason: str | None = None,
 ) -> dict[str, Any]:
     """Advance lifecycle only from confirmed fills; partial fills never jump a stage."""
     if side not in {"BUY", "SELL"}:
@@ -320,6 +322,16 @@ def apply_reversal_fill(
     if (not isinstance(filled_exposure_pct, (int, float)) or isinstance(filled_exposure_pct, bool)
             or not math.isfinite(float(filled_exposure_pct)) or filled_exposure_pct <= 0):
         raise ValueError("filled_exposure_pct must be finite and positive")
+    if (
+        not isinstance(stage_targets, (list, tuple)) or len(stage_targets) != 3
+        or any(
+            not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(float(value)) or float(value) <= 0
+            for value in stage_targets
+        )
+        or tuple(sorted(float(value) for value in stage_targets)) != tuple(float(value) for value in stage_targets)
+    ):
+        raise ValueError("stage_targets must be three positive increasing exposure percentages")
     result = dict(state)
     current = float(result.get("filled_exposure_pct", 0.0))
     if side == "BUY":
@@ -329,13 +341,14 @@ def apply_reversal_fill(
         if requested_stage != expected:
             raise ValueError("BUY fill stage is not the next lifecycle stage")
         result["filled_exposure_pct"] = min(100.0, current + float(filled_exposure_pct))
-        if result["filled_exposure_pct"] + 1e-9 >= (10.0, 20.0, 30.0)[requested_stage - 1]:
+        if result["filled_exposure_pct"] + 1e-9 >= float(stage_targets[requested_stage - 1]):
             result["filled_stage"] = requested_stage
     else:
         if filled_exposure_pct > current + 1e-9:
             raise ValueError("SELL fill exceeds held exposure")
         result["filled_exposure_pct"] = max(0.0, current - float(filled_exposure_pct))
-        result["first_exit_filled"] = True
+        if exit_reason == "5M_TOP_REVERSAL_TRIM":
+            result["first_exit_filled"] = True
         if result["filled_exposure_pct"] <= 1e-9:
             result["filled_stage"] = 0
             result["first_exit_filled"] = False
