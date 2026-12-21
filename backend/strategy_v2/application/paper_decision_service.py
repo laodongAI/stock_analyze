@@ -41,7 +41,10 @@ class PaperDecisionService:
         slippage_bps: float = 5.0,
         fee_rate: float = 0.0005,
         max_wait_bars: int = 3,
+        lease_guard: Any | None = None,
     ) -> PaperDecisionOutcome:
+        if lease_guard is not None:
+            lease_guard()
         if not market_snapshot_id or not strategy_snapshot_id or not account_id:
             raise ValueError("paper decision identity fields are required")
         if getattr(completed_bar, "is_closed", False) is not True:
@@ -86,6 +89,11 @@ class PaperDecisionService:
             candidate_universe_snapshot_id=candidate_snapshot_id,
             features=features,
         )
+        if lease_guard is not None:
+            # The worker fencing token is checked immediately before entering the
+            # adapter. The adapter must still enforce the execution idempotency key
+            # in its ledger transaction to close the lease-expiry race.
+            lease_guard()
         result = self.paper_adapter.process_completed_bar(
             context,
             account_id=account_id,
