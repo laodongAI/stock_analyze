@@ -172,4 +172,5 @@ def build_native_multi_asset_decision_snapshot(
     return assemble_multi_timeframe_features(
         snapshots, aliases, as_of=as_of, policy=policy,
         primary_timeframe="5m",
+        primary_asset_type="bond", primary_symbol=bond_symbol,
     )
