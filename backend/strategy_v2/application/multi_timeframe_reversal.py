@@ -124,7 +124,7 @@ def evaluate_reversal_entry(
         retest = (
             state.get("pullback_retest_held") is True
             and _number(features, "macd_hist_5m") > _number(features, "prev_macd_hist_5m")
-            and _number(features, "close") >= _number(features, "support_price_5m")
+            and _number(features, "close_5m") >= _number(features, "support_price_5m")
         )
 
         if stage == 0:
