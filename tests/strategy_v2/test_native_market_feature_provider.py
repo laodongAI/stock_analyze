@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.native_market_feature_provider import (
-    NativeMarketFeatureProvider,
+    NativeMarketFeatureProvider, _bar_volume_profile,
 )
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
 
@@ -130,3 +130,33 @@ def test_provider_builds_cross_asset_alignment_for_daily_15m_and_5m():
     )
     assert set(aligned.groups) == {"5m", "15m", "1d"}
     assert all(group.alignment_status == "exact" for group in aligned.groups.values())
+
+
+
+def test_volume_profile_uses_only_trusted_completed_bar_volume_proxy():
+    bars = tuple(
+        Bar(
+            timestamp=AS_OF - timedelta(minutes=5 * (39 - index)),
+            open=100 + index * 0.02, high=100.3 + index * 0.02,
+            low=99.8 + index * 0.02, close=100.1 + index * 0.02,
+            volume=1000.0 + (500.0 if 15 <= index <= 24 else 0.0),
+            is_closed=True,
+        )
+        for index in range(40)
+    )
+    metadata = {
+        "source": "eastmoney_push2his", "unit": "手",
+        "mode": "per_bar", "period": "5",
+    }
+    values, evidence = _bar_volume_profile(bars, "5m", metadata)
+    assert evidence["warmup_complete"] is True
+    assert evidence["method"] == "completed_bar_hlc3_volume_proxy"
+    assert values["volume_profile_poc"] is not None
+    assert values["volume_area_high"] >= values["volume_area_low"]
+    assert 0 < values["volume_profile_coverage"] <= 1
+
+    untrusted, untrusted_evidence = _bar_volume_profile(
+        bars, "5m", {"source": "unknown", "unit": "手", "mode": "per_bar", "period": "5"},
+    )
+    assert untrusted_evidence["warmup_complete"] is False
+    assert untrusted["volume_profile_poc"] is None
