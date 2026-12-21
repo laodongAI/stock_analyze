@@ -27,6 +27,11 @@ def _features(**overrides):
         "resistance_distance_pct_5m": 2.5,
         "risk_reward_to_resistance_5m": 2.2,
         "support_price_5m": 100.0,
+        "close_5m": 101.0, "low_5m": 100.2,
+        "volume_profile_support_5m": 100.0,
+        "volume_profile_resistance_5m": 103.0,
+        "volume_profile_support_distance_pct_5m": 0.5,
+        "volume_profile_resistance_distance_pct_5m": 2.0,
         "close": 101.0,
     }
     values.update(overrides)
@@ -84,6 +89,19 @@ def test_15m_confirmation_allows_second_tranche_but_does_not_mark_it_filled():
     assert result["requested_stage"] == 2
 
 
+def test_completed_5m_support_retest_allows_final_add_only_after_second_tranche_fill():
+    result = evaluate_reversal_entry(
+        _buy_contract(),
+        _features(macd_hist_15m=0.03, prev_macd_hist_15m=-0.01,
+                  macd_dif_15m=0.05, macd_dea_15m=0.02),
+        {"filled_stage": 2, "filled_exposure_pct": 50.0},
+    )
+    assert result["action"] == "BUY"
+    assert result["reason_code"] == "PULLBACK_HOLD_ADD"
+    assert result["requested_stage"] == 3
+    assert result["target_exposure_pct"] <= 100.0
+
+
 def test_15m_confirmation_waits_if_histogram_is_still_negative():
     result = evaluate_reversal_entry(
         _buy_contract(), _features(),
@@ -123,7 +141,7 @@ def test_hard_risk_exit_precedes_missing_market_features():
 
 
 def test_support_break_exits_before_discretionary_macd_logic():
-    features = _features(close=99.0)
+    features = _features(close_5m=99.0)
     result = evaluate_reversal_exit(
         {"parameters": {}}, features, {"has_position": True},
         {"unrealized_pnl_pct": -0.2},
