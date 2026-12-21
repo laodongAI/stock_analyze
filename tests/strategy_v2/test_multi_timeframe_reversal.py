@@ -209,3 +209,48 @@ def test_four_strategy_expression_dependencies_include_all_decision_timeframes()
     required = set(buy["validation"]["required_timeframes"])
     assert {"5m", "15m", "30m", "60m"}.issubset(required)
     assert "close_5m" in buy["validation"]["feature_dependencies"]
+
+
+
+def test_native_pipeline_allows_confirmed_addon_after_exit_evaluator_holds():
+    from backend.strategy_v2.application.native_decision_pipeline import evaluate_native_strategy_decision
+
+    buy_features = _features(
+        macd_hist_15m=0.03, prev_macd_hist_15m=-0.01,
+        macd_dif_15m=0.05, macd_dea_15m=0.02,
+    )
+    contracts = {
+        "selection": {
+            "target_count": 1, "min_count": 1, "max_count": 1,
+            "filters": {"min_amount": 1, "min_hist_days": 1},
+            "score_factors": [{"factor": "same_slot_volume_5m", "weight": 1.0}],
+            "required_factor_evidence": ["same_slot_volume_5m"],
+        },
+        "buy": {"multi_timeframe_reversal": _buy_contract()},
+        "sell": {"multi_timeframe_reversal": {"parameters": {
+            "max_trade_loss_pct": 2.0, "first_exit_ratio": 0.5,
+        }}},
+        "risk": {"limits": {
+            "max_trade_loss_pct": 2.0, "max_single_position_pct": 30.0,
+            "max_total_exposure_pct": 80.0, "max_participation": 0.05,
+            "max_daily_loss_pct": 3.0, "order_valid_minutes": 5, "lot_size": 10,
+        }},
+    }
+    candidate = {
+        "symbol": "123001", "amount": 100.0, "history_days": 20,
+        "reversal_features": _features(),
+    }
+    result = evaluate_native_strategy_decision(
+        contracts, [candidate], symbol="123001", snapshot_id="market-snap",
+        features=buy_features,
+        state={"has_position": True, "filled_stage": 1, "filled_exposure_pct": 10.0},
+        risk_state={
+            "estimated_loss_pct": 1.0, "single_bond_position_pct": 10.0,
+            "total_position_pct": 10.0, "participation_rate": 0.05,
+            "daily_loss_pct": 0.0, "available_cash": 1000.0,
+            "unrealized_pnl_pct": 0.0,
+        },
+    )
+    assert result["action"] == "BUY"
+    assert result["entry"]["reason_code"] == "15M_REVERSAL_CONFIRMED_ADD"
+    assert result["entry"]["requested_add_exposure_pct"] == 10.0
