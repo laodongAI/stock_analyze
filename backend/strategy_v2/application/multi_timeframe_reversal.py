@@ -141,10 +141,17 @@ def evaluate_reversal_entry(
             hist15 > 0 and hist15 > prev_hist15 and dif15 > dea15
         )
         confirmed_trend = trend in {"TAILWIND", "SUPPORTIVE", "MIXED"}
+        retest_support = max(
+            _number(features, "support_price_5m"),
+            _number(features, "volume_profile_support_5m"),
+        )
+        retest_close = _number(features, "close_5m")
+        retest_low = _number(features, "low_5m")
         retest = (
-            state.get("pullback_retest_held") is True
+            retest_low <= retest_support * (1.0 + float(params.get("retest_tolerance_pct", 0.3)) / 100.0)
+            and retest_close >= retest_support
             and _number(features, "macd_hist_5m") > _number(features, "prev_macd_hist_5m")
-            and _number(features, "close_5m") >= _number(features, "support_price_5m")
+            and _number(features, "macd_dif_5m") > _number(features, "macd_dea_5m")
         )
 
         if stage == 0:
