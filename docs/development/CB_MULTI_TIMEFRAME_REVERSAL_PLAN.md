@@ -192,3 +192,21 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - Universe 每日成员快照写入、同日不可变、as-of 不使用未来快照、哈希/成员数完整性。
 - Candidate Top-N 对同一输入确定性、市场快照绑定、缺少正股映射/元数据时排除、未来 Universe 快照拒绝。
 - Candidate entry_authorized 需要显式执行门禁审批；当前策略门禁 blocked 时保持 false。
+
+
+## 2026-12-21 后续执行记录：Paper 入口装配
+
+1. 新增 V1AlignedCandidateFeatureLoader：使用只读 V1SQLiteMarketDataAdapter + NativeMarketFeatureProvider，为单只债券、其正股和指定指数分别计算并严格对齐 5m/15m/30m/60m；各周期保留各自 source revision、bar timestamp、validity/freshness/warmup。该 Loader 还不是全市场批量缓存实现。
+2. 新增 PaperDecisionService：统一要求已完成 5m Bar、冻结策略快照和市场快照 ID；先由 V1PaperContextBuilder 构建 MTF Context，再将同一 market_snapshot_id 的、entry_authorized=true 的 Candidate Snapshot 注入 RealtimePaperAdapter。缺少候选池、候选池市场快照不一致、as_of 不一致或 entry_authorized=false 时不附加候选，保持新开仓 fail-closed；已有持仓风险路径仍可评估。
+3. 在 backend/app/strategy_v2_composition.py 增加 candidate_universe_snapshot_builder、v1_paper_context_builder、realtime_paper_adapter、paper_decision_service 工厂，依赖装配集中在 Composition Root。
+4. 新增 PaperDecisionService 测试，覆盖候选快照错配时阻断注入，以及同一快照且明确批准时绑定候选池。测试尚未执行。
+5. 这建立了可调用的 Application/Composition Root 入口，但目前仓库尚无一个实际调度 V2 RealtimePaperAdapter 的 Paper Worker/HTTP 执行入口接入该服务；因此不能声称已完成生产实时 Worker 接入。下一步应新增专用 V2 Paper Worker 或把该服务接入明确的现有 Paper Worker，带租约/心跳/每账户每标的每 Bar 唯一执行锁，并将同 Bar 决策结果持久化。
+
+## 后续工作状态校正
+
+- P0 Universe 成分历史：从新代码部署后的首次 UniverseSync 起，按日记录不可变成分快照；历史更早日期没有成员档案，仍不可回测。
+- P0 Candidate Builder：纯 Application 构建器和 V1 多周期特征 Loader 已有；缺少完整历史元数据 Resolver（尤其剩余规模、5日均额、ST/退市风险、强赎/停牌等字段的 point-in-time 来源），所以真实候选可能被大量 fail-closed 排除；没有资格标记生产可用。
+- P0 Paper Context：Context Builder、PaperDecisionService 和 Composition Root 已提交；实际 Worker 接入和多 Worker 竞争保护仍未完成。
+- P0 Paper 成交状态：first_exit_filled 的成交账本派生恢复已完成代码实现；分批建仓目标/阶段的真实成交推进、并发唯一性、撤单成交竞态和故障注入未完成。
+- P1 历史 MTF 缓存/增量：未开始。先确保 market_snapshot_id 包含可靠数据源 revision，再做缓存，不能以可能陈旧的 as_of 缓存掩盖行情修订。
+- P1 dry-run、历史回测、费用滑点、MFE/MAE、V1/V2 parity：均未执行/未验收。当前策略 execution_gate 仍 blocked。
