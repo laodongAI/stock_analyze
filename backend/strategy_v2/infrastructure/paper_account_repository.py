@@ -924,6 +924,7 @@ class SQLitePaperAccountRepository:
             ).fetchall()
         quantity = 0
         first_exit_filled = False
+        recovery_complete = True
         for row in rows:
             filled = int(row["quantity"])
             if row["side"] == "BUY":
@@ -932,16 +933,25 @@ class SQLitePaperAccountRepository:
                 if filled > quantity:
                     raise AccountError("成交账本卖出数量超过持仓，反转状态不可恢复")
                 quantity -= filled
-                if row["decision_reason_code"] == "5M_TOP_REVERSAL_TRIM" and quantity > 0:
+                reason = str(row["decision_reason_code"] or "")
+                if quantity > 0 and not reason:
+                    # Legacy orders did not persist their signal reason. Do not
+                    # guess whether an old partial sell was the first top trim.
+                    recovery_complete = False
+                if reason == "5M_TOP_REVERSAL_TRIM" and quantity > 0:
                     first_exit_filled = True
                 if quantity == 0:
                     first_exit_filled = False
+                    recovery_complete = True
             else:
                 raise AccountError("成交账本包含未知方向，反转状态不可恢复")
         return {
             "position_quantity_from_fills": quantity,
-            "first_exit_filled": first_exit_filled if quantity > 0 else False,
-            "recovered_from_immutable_fills": True,
+            "first_exit_filled": (
+                first_exit_filled if quantity > 0 and recovery_complete
+                else False if quantity == 0 else None
+            ),
+            "recovered_from_immutable_fills": recovery_complete,
         }
 
     def list_account_fills(
