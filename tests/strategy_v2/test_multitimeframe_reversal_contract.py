@@ -17,7 +17,10 @@ from backend.strategy_v2.application.native_market_feature_provider import (
     NativeMarketFeatureProvider,
     _confirmed_swing_structure,
 )
-from backend.strategy_v2.application.decision_runtime import _explicit_feature_timeframe_issues
+from backend.strategy_v2.application.decision_runtime import (
+    _explicit_feature_timeframe_issues,
+    _timestamp_matches_instant,
+)
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
@@ -28,6 +31,13 @@ from backend.strategy_v2.indicators.feature_specs import (
 
 
 AS_OF = datetime(2026, 12, 21, 14, 0, tzinfo=timezone.utc)
+
+
+def test_runtime_metadata_timestamps_compare_by_instant_not_timezone_spelling():
+    local_stamp = AS_OF.astimezone(ZoneInfo("Asia/Shanghai")).isoformat()
+    assert _timestamp_matches_instant(local_stamp, AS_OF)
+    assert _timestamp_matches_instant(AS_OF.isoformat(), AS_OF)
+    assert not _timestamp_matches_instant("2026-12-21T14:00:00", AS_OF)
 
 
 def test_intraday_freshness_excludes_the_exchange_lunch_break_but_not_overnight():
