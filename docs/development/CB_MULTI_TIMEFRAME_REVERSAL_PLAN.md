@@ -21,13 +21,13 @@
 |---|---|---|---|
 | MTR-007 | 已提交，待本地验收 | 同时段量能特征 | 已增加 `volume_ratio_same_slot_{tf}`；按 Asia/Shanghai 的 HH:MM 槽位，只比较此前最多 10 个交易日的同槽已完成 Bar，至少 3 个样本，使用中位数；要求可信来源、单位=手、per_bar 和周期匹配；不可信或样本不足返回 UNKNOWN，不回退普通滚动均量。代码：`native_market_feature_provider.py`、`feature_specs.py`、`native_feature_catalog.py`、`type_checker.py`。 |
 | MTR-008 | 部分完成，待本地验收 | 支撑/阻力与成交密集区 | 已保留 3 左 + 2 右已完成 Bar 的 swing 高低点确认；新增最多 120 根已完成 OHLCV Bar 的 HLC3 典型价成交量代理分布，输出 POC、70% value area、上下高量节点、量能支撑/阻力及距离。**这是 Bar 级代理，不是逐笔成交量分布**；仅接受可信 per-bar 手数来源，缺失时 UNKNOWN。后续仍需真实逐笔/分价成交数据、参数稳健性与更多边界测试。 |
-| MTR-009 | 部分完成 | 多周期特征组装进入策略决策上下文 | 已新增 `build_strategy_suite_feature_view()`，并建立 5m/15m/30m/60m OHLCV、MACD、量比、摆动结构和成交量代理分布 FeatureSpec；时间门禁按交易时间扣除午休，以债券主 5m Bar 为锚。**尚未接入真实回测/模拟盘 DecisionContext 全链路**，需继续完成 Provider 到执行器的数据组装与来源证明。 |
+| MTR-009 | 部分完成 | 多周期特征组装进入策略决策上下文 | 已新增 `build_strategy_suite_feature_view()`，并接入 `V1BacktestContextBuilder`：BacktestRunService 从冻结套装依赖提取四类表达式，历史 Context Builder 以 5m 主 Bar 组装 5m/15m/30m/60m 特征并合并逐特征质量/来源元数据。时间门禁按交易时间扣除午休，以债券主 5m Bar 为锚。**仍未接入实时 Paper Context Builder，也未完成全市场 candidate_universe 快照**；历史构建目前逐 Bar 计算，尚需性能缓存/增量优化。 |
 | MTR-010 | 部分完成 | 5m/15m 反转状态机 | 新增 `application/multi_timeframe_reversal.py`，阶段包括 15m 下跌背景、5m 候选/早期反转、15m 确认、趋势持有、回踩加仓与顶部退出；已接入 `native_decision_pipeline.py`。仍需把状态快照和成交推进持久化接入 Paper/Backtest 账本，完成恢复与并发验收。 |
 | MTR-011 | 部分完成 | MACD 语义与分级买入 | DIF/DEA 金叉死叉、HIST 正负和变化方向独立处理。5m 先行信号可先开 10% 试探仓；15m HIST 转正且 DIF>DEA 后目标仓位可升至 20%；已完成 5m 支撑回踩且动能恢复后才允许第三档，最高 30%，与单债 30% 风控上限一致。30m/60m 趋势评级控制仓位上限；双周期逆风只允许试探仓，不允许确认加仓。成交阶段只允许由 `apply_reversal_fill()` 在实际成交后推进。 |
 | MTR-012 | 部分完成 | 卖出与保护利润 | 已实现优先级：账户硬风险退出 > 支撑结构失守 > 15m 反转失败 > 5m 死叉分批退出 > 动能缩短预警 > 阻力位盈利减仓。5m 首次死叉默认减半，减仓成交后再次确认退出余仓。仍需将减仓比例、成交数量和 FIFO lot 变更接入真实账本回执；风险硬退出增加缺失行情特征旁路。 |
 | MTR-013 | 部分完成 | 选债评分与 Top-N | 已把 8 个反转因子接入既有百分位评分：15m 超跌、5m 动能、同槽量比、摆动支撑接近度、上方空间、盈亏比、成交量代理支撑接近度、成交量代理阻力空间；Top-10、流动性/债券生命周期硬过滤保留。新增 required_factor_evidence，关键因子缺失直接排除，不得按 0 分排名。仍需把全市场候选行情 Provider 稳定产出 `reversal_features` 并绑定同一 market_snapshot_id。 |
 | MTR-014 | 部分完成 | 风控策略衔接 | 四类策略文件中已定义单笔亏损 2%、单债 30%、总敞口 80%、参与率 5%、日亏损 3% 的初始策略级约束，并复用现有 `risk_policy`。账户风控 `stop_triggered` 可在市场特征缺失时强制退出。阈值仍是研究初始值，须结合账户约束、回测与风险审批校准。 |
-| MTR-015 | 部分完成 | 四类策略数据文件 | 已在 `strategy_data/v2/strategies.json` 写入 selection/buy/sell/risk 四个策略定义，包含 FeatureSpec 依赖、原生契约、阈值、状态机、仓位档位、退出优先级和风险边界。所有版本均显式 `native_evaluator_ready=false`、parity=`not_proven`、execution_gate=`blocked`；不能直接投入执行。 |
+| MTR-015 | 部分完成 | 四类策略数据文件 | 已在 `strategy_data/v2/strategies.json` 写入 selection/buy/sell/risk 四个策略定义，包含 FeatureSpec 依赖、原生契约、阈值、状态机、仓位档位、退出优先级和风险边界。距离类阈值按 FeatureSpec 的小数比例单位配置（0.01=1%），风险收益比和量比保持无量纲。所有版本均显式 `native_evaluator_ready=false`、parity=`not_proven`、execution_gate=`blocked`；不能直接投入执行。 |
 | MTR-016 | 待本地执行 | 导入前审查 | 尚未运行 dry-run。需在用户本机使用真实 `data_cache/strategy_v2.db`，先检查 importer 的只读计划、文件 SHA256、FeatureSpec/Node 合同清单、版本追加和重复导入回执；通过后再单独批准正式导入。 |
 | MTR-017 | 待开发/待数据 | 历史回测与验收 | 还需把多周期 Provider 接入历史 Context Builder，完成同输入回放；对比单周期基线、5m先行、15m确认、30m/60m过滤、量能/成交密集区过滤和提前退出；统计胜率、盈亏比、回撤、MFE/MAE、持有时间、费用滑点及市场环境分组。V1/V2 parity 未证明前 execution_ready 必须为 false。 |
 | MTR-018 | 待用户本地验收 | 本地验收与发布门禁 | 本轮未运行 pytest、构建、GitHub Actions 或数据库导入。需用户本机执行定向测试、完整后端/前端回归和 dry-run；测试结果回传后再修复。策略导入、回测和 parity 全部通过前不接模拟盘/实盘。 |
@@ -43,7 +43,7 @@
 - S4 `TREND_HOLD`：等待 5m 回踩支撑并收回、HIST 再改善且 DIF>DEA；才允许第三档加仓。
 - S5 `TOP_WARNING/EXIT`：5m HIST 缩短先预警；5m 死叉先减半，减仓成交后再次触发则退出余仓。
 
-30m/60m 不要求先翻红。两个周期都呈空头时只允许 10% 试探仓，禁止确认加仓；一个周期逆风时限制加仓评级；任何环境均受单债 30% 硬上限约束。所有仓位均为账户权益敞口比例。BacktestRunner 已支持已有持仓的追加仓位，并按剩余止损预算、单债额度、组合额度、现金和参与率限制最大可买数量；UnifiedExecutionEngine 按 requested_add_exposure_pct 对风险预算数量缩放，并按 REDUCE.exit_ratio 计算部分卖出数量。当前阶段由真实账本敞口推导 filled_stage，完整的持久化 first_exit_filled/订单成交状态仍待接入，不能标记为完全验收。
+30m/60m 不要求先翻红。两个周期都呈空头时只允许 10% 试探仓，禁止确认加仓；一个周期逆风时限制加仓评级；任何环境均受单债 30% 硬上限约束。所有仓位均为账户权益敞口比例。BacktestRunner 已支持已有持仓的追加仓位，并按剩余止损预算、单债额度、组合额度、现金和参与率限制最大可买数量；UnifiedExecutionEngine 按 requested_add_exposure_pct 对风险预算数量缩放，并按 REDUCE.exit_ratio 计算部分卖出数量。单债敞口上限为 30%，三档目标统一调整为 10%/20%/30%，避免与风控上限冲突。当前阶段由真实账本敞口推导 filled_stage，完整的持久化 first_exit_filled/订单成交状态仍待接入，不能标记为完全验收。
 
 ### 选债因子与成交密集区
 
@@ -54,6 +54,14 @@
 ### 卖出与安全
 
 退出优先级固定为：账户硬风险退出、支撑结构失守、15m 反转失败、5m 顶部死叉、动能缩短预警、阻力位盈利减仓。策略缺失数据阻断新增仓位；账户风控明确触发 `stop_triggered` 时，运行时允许在行情特征缺失时执行风险退出。任何部分退出都必须以真实成交数量更新持仓和 FIFO 成本，不得在发出减仓信号时直接改写仓位状态。
+
+### 历史回测接入进度与限制
+
+- `BacktestRunService` 从冻结的 suite snapshot `dependencies[kind].expression` 提取四类表达式；只有策略声明需要 60m 时才启用多周期构建，旧策略回测路径不变。
+- `V1BacktestContextBuilder` 以 `V1SQLiteMarketDataAdapter` 作为只读行情源，通过 `NativeMarketFeatureProvider` 计算四个周期的 OHLCV、指标、同槽量比、摆动结构和 Bar 级成交量代理，再合并到同一个 DecisionContext。
+- 当前尚未为 native selection 构建同一 `market_snapshot_id` 的全市场候选池；没有 candidate_universe 时，DecisionRuntime 会阻断新开仓/加仓，这是正确的 fail-closed 行为。
+- 当前 MTF Provider 在每个历史 Bar 上重复读取/计算多个周期，尚未完成高周期快照缓存、批量读取和性能压测；在优化前不应直接对超长历史窗口宣称可用。
+- 实时 Paper Context Builder 还没有使用同一套表达式驱动的 MTF feature builder，因此目前不能接 Paper 自动执行。
 
 ### 导入和执行门禁
 
