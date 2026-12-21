@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 import math
 from zoneinfo import ZoneInfo
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from backend.domains.trading.account_risk import v2_exposure
 from backend.strategy_v2.application.decision_runtime import (
