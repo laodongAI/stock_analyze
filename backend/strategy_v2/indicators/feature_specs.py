@@ -336,6 +336,8 @@ def build_multi_timeframe_indicator_feature_specs(
                     "source asset price" if unit == "price" else
                     "count of distinct exchange-local sessions" if unit == "count" else
                     "dimensionless reward-to-risk multiple" if feature_id == "risk_reward_to_resistance" else
+                    "dimensionless volume multiple; 1.0 equals the reference-volume baseline"
+                    if feature_id in {"volume_ratio", "volume_ratio_same_slot"} else
                     "dimensionless decimal fraction; 0.01 represents 1%"
                 ),
             ))
