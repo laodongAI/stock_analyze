@@ -153,3 +153,70 @@ def test_paper_ledger_rejects_stale_worker_fence_and_recovers_partial_order(tmp_
     )
     assert cancelled["status"] == "cancelled"
     assert accounts.get_account(account_id)["positions"][0]["quantity"] == 10
+
+
+
+def test_strategy_v2_worker_processor_resolves_approved_suite_and_calls_decision_service():
+    from types import SimpleNamespace
+
+    from backend.strategy_v2.application.paper_worker import StrategyV2PaperTaskProcessor
+
+    bindings = {
+        kind: {"asset_id": kind + "-asset", "version": 2, "content_hash": kind + "-hash"}
+        for kind in ("selection", "buy", "sell", "risk")
+    }
+
+    class SuiteRepository:
+        def get_snapshot(self, snapshot_id):
+            assert snapshot_id == "approved-suite-snapshot"
+            return {"snapshot_type": "approved", "approval_id": "approval-1", "bindings": bindings}
+
+    class StrategyRepository:
+        def get_version(self, asset_id, version):
+            kind = asset_id.removesuffix("-asset")
+            return {
+                "content_hash": kind + "-hash",
+                "expression": {"type": "constant", "value": True},
+            }
+
+    class DecisionService:
+        def __init__(self):
+            self.arguments = None
+
+        def process_completed_bar(self, **kwargs):
+            self.arguments = kwargs
+            return SimpleNamespace(
+                execution_result=SimpleNamespace(decision=None, order=None, execution=None),
+                candidate_snapshot_attached=False,
+                context_provenance={"test": True},
+            )
+
+    service = DecisionService()
+    processor = StrategyV2PaperTaskProcessor(
+        decision_service=service,
+        suite_repository=SuiteRepository(),
+        strategy_repository=StrategyRepository(),
+    )
+    guarded = []
+    task = {
+        "task_id": "task-1", "lease_owner": "worker-1", "fencing_token": 7,
+        "account_id": "acct-1", "symbol": "123001", "bar_timestamp": "2026-12-21T10:05:00+08:00",
+        "run_id": "run-1", "market_snapshot_id": "market-1",
+        "strategy_snapshot_id": "approved-suite-snapshot",
+        "payload": {
+            "bar": {
+                "timestamp": "2026-12-21T10:05:00+08:00",
+                "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1000,
+                "is_closed": True,
+            },
+            "candidate_snapshot_id": "candidate-1",
+        },
+    }
+    result = processor(task, lease_guard=lambda: guarded.append(True))
+    assert result["status"] == "succeeded"
+    assert set(service.arguments["strategy_expressions"]) == {"selection", "buy", "sell", "risk"}
+    assert service.arguments["worker_fence"] == {
+        "task_id": "task-1", "worker_id": "worker-1", "fencing_token": 7,
+    }
+    assert service.arguments["candidate_snapshot_id"] == "candidate-1"
+    assert guarded == [True]
