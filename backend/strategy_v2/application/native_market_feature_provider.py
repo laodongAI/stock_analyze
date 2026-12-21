@@ -55,6 +55,7 @@ DEFAULT_MAX_AGE = {
     "5m": timedelta(minutes=8),
     "15m": timedelta(minutes=20),
     "30m": timedelta(minutes=40),
+    "60m": timedelta(minutes=75),
     "1d": timedelta(days=4),
 }
 
