@@ -156,3 +156,38 @@ def test_selection_factor_extraction_keeps_missing_evidence_as_none():
     features = _features()
     features["__meta__"]["feature_fresh"]["volume_ratio_same_slot_5m"] = False
     assert reversal_selection_factors(features)["same_slot_volume_5m"] is None
+
+
+
+def test_four_strategy_json_assets_pass_static_expression_and_native_contract_validation():
+    from pathlib import Path
+
+    from backend.strategy_v2.application.strategy_file_import import load_strategy_document
+    from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
+
+    root = Path(__file__).resolve().parents[2]
+    document, digest = load_strategy_document(root / "strategy_data" / "v2" / "strategies.json")
+    assert len(digest) == 64
+    assert {item["strategy_type"] for item in document["strategies"]} == {
+        "selection", "buy", "sell", "risk",
+    }
+    for item in document["strategies"]:
+        report = item["validation"]
+        assert report["valid"] is True
+        contract = item["metadata"]["native_contract"]
+        assert validate_native_contract(item["strategy_type"], contract)["valid"] is True
+        assert item["metadata"]["native_evaluator_ready"] is False
+        assert contract["parity"]["status"] == "not_proven"
+
+
+def test_four_strategy_expression_dependencies_include_all_decision_timeframes():
+    from pathlib import Path
+
+    from backend.strategy_v2.application.strategy_file_import import load_strategy_document
+
+    root = Path(__file__).resolve().parents[2]
+    document, _ = load_strategy_document(root / "strategy_data" / "v2" / "strategies.json")
+    buy = next(item for item in document["strategies"] if item["strategy_type"] == "buy")
+    required = set(buy["validation"]["required_timeframes"])
+    assert {"5m", "15m", "30m", "60m"}.issubset(required)
+    assert "close_5m" in buy["validation"]["feature_dependencies"]
