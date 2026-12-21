@@ -651,20 +651,6 @@
                 "key": "support_price_5m"
               }
             ]
-          },
-          {
-            "type": "operator",
-            "op": "LT",
-            "args": [
-              {
-                "type": "feature",
-                "key": "close_5m"
-              },
-              {
-                "type": "feature",
-                "key": "volume_profile_support_5m"
-              }
-            ]
           }
         ]
       },
@@ -706,11 +692,7 @@
             "prev_macd_dea_15m",
             "support_price_5m",
             "close_5m",
-            "resistance_distance_pct_5m",
-            "volume_profile_support_5m",
-            "volume_profile_resistance_5m",
-            "volume_profile_support_distance_pct_5m",
-            "volume_profile_resistance_distance_pct_5m"
+            "resistance_distance_pct_5m"
           ],
           "required_timeframes": [
             "5m",
