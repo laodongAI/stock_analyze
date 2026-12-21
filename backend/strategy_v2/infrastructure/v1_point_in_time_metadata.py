@@ -17,6 +17,9 @@ from typing import Any, Mapping
 from zoneinfo import ZoneInfo
 
 from infrastructure.persistence.sqlite import connect_sqlite
+from backend.strategy_v2.infrastructure.v1_hard_filter_observations import (
+    V1HardFilterObservationRepository,
+)
 
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -42,6 +45,10 @@ class V1PointInTimeBondMetadataResolver:
 
     def __init__(self, database_path: str) -> None:
         self.database_path = str(Path(database_path).expanduser().resolve())
+        self.hard_filter_observations = V1HardFilterObservationRepository(
+            self.database_path
+        )
+        self.hard_filter_observations.initialize()
 
     def _connect(self) -> sqlite3.Connection:
         if not Path(self.database_path).is_file():
@@ -249,6 +256,25 @@ class V1PointInTimeBondMetadataResolver:
         }
         for field, reason in UNSUPPORTED_FIELDS.items():
             evidence(field, None, "", None, reason)
+        # Normalized source adapters append observations into the immutable
+        # history table. Only observations both seen and effective by as_of
+        # override the explicit UNKNOWN values above.
+        observed_hard_filters = self.hard_filter_observations.latest_as_of(
+            code, as_of,
+        )
+        for field, observation in observed_hard_filters.items():
+            result[field] = observation["value"]
+            result["metadata_provenance"][field] = {
+                "status": "observed",
+                "source": observation["source"],
+                "source_revision": observation["source_revision"],
+                "unit": observation["unit"],
+                "effective_at": observation["effective_at"],
+                "observed_at": observation["observed_at"],
+                "as_of": local.isoformat(),
+                "point_in_time": True,
+            }
+            result["metadata_unavailable_reasons"].pop(field, None)
         return result
 
 
