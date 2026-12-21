@@ -220,3 +220,48 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - Candidate snapshot 输出保留完整 ranked_candidates 和 Top-N candidates，使用冻结 rank_candidates 百分位规则；entry_authorized 额外要求 native evaluator、V1/V2 parity 和 execution gate 显式批准。策略当前仍 blocked。
 - PaperDecisionService 已在 Composition Root 装配为可调用服务，但尚未接入长期运行的 V2 Paper Worker；此项仍列为 P0 未完成。
 - 最新提交（本轮检查时 main HEAD）：4cc6ee332160f4d2a709e9caafdec878576a13da。所有本轮提交均带 [skip ci]；没有运行 Actions、pytest、构建、dry-run 或导入。
+
+
+## 2026-12-21 续作：Point-in-time 元数据来源审计与 fail-closed 接入
+
+### 本轮代码提交
+
+- 新增 `backend/strategy_v2/infrastructure/v1_point_in_time_metadata.py`，通过 V1 SQLite 只读连接读取 `bond_profile_history`、`bond_profile_event_history` 和 `market_tick`，所有查询限定在决策时点 `as_of` 之前。
+- 档案评级、上市/到期/退市日期仅来自当时已观测的 `bond_profile_history` 版本；强赎/赎回公告仅来自当时已观测的事件记录；当前成交额与五个交易日成交额均从 `market_tick.amount` 的逐日最后观测计算，不用 OHLCV 推算金额。
+- 新增 Composition Root 工厂 `point_in_time_bond_metadata_resolver()`，可传入 `candidate_universe_snapshot_builder(...)`。
+- Candidate Builder 现在在构建入选列表前始终执行 `evaluate_hard_filters`；即使策略合同没有启用可配置 hard-filter 节点，默认硬过滤仍 fail-closed。缺少字段会被排除，并保留逐字段 metadata provenance 与不可用原因。
+- 未将发行规模冒充剩余规模；未将没有公告记录解释为“没有强赎”；未将未知 ST、退市风险、停牌或转股溢价标记为 False。
+
+### 硬过滤字段来源/时间有效性矩阵
+
+| 字段 | 当前来源 | 时间规则 | 当前状态 |
+|---|---|---|---|
+| `is_redeem_announced` | `bond_profile_event_history` 的 call/redemption 公告日期 | 事件 observed_at 不晚于 as_of，公告日不晚于交易日 | 有对应事件观测时可判断；没有 call/redemption 覆盖时 UNKNOWN |
+| `redeem_days_remaining` | 同一事件表的 last_trade/effective/redemption date | 只使用 as_of 前已观测且日期不早于决策日的公告 | 有明确日期才可用；否则 UNKNOWN |
+| `avg_amount_5d` | `market_tick.amount`，每交易日最后一条观测 | 必须恰好有五个不同交易日，所有记录 ts 不晚于 as_of | 可计算；不足五日即缺失 |
+| `remaining_size` | 当前 V1 没有可信历史剩余规模来源 | 不允许使用当前规模或 issue_scale 回填 | UNKNOWN，阻断 |
+| `price` | 已完成 5m Bond Feature Snapshot 的 close | 受 market snapshot 与 Bar 完成时间约束 | 沿用 MTF feature provenance |
+| `premium_pct` | 当前 market_tick.premium 单位/语义尚未形成稳定数据契约 | 必须先确认是百分比、比值还是其他口径，并记录 source revision | UNKNOWN，阻断 |
+| `is_stock_st` | 当前没有可验证的历史 ST 状态版本表 | 必须使用公告/状态历史的 observed_at 与生效日期 | UNKNOWN，阻断 |
+| `credit_rating` | `bond_profile_history.rating` | 取 observed_at 不晚于 as_of 的最近版本 | 有历史档案版本时可用；否则 UNKNOWN |
+| `delisting_risk` | 当前没有正股退市风险历史证据 | 不能用当前股票状态反推历史 | UNKNOWN，阻断 |
+| `is_suspended` | 当前 tick 的 trading_status 尚无完整、稳定的历史状态枚举合同 | 需先标准化停牌状态和市场阶段 | UNKNOWN，阻断 |
+| `months_to_maturity` | `bond_profile_history.expire_date` | 仅用 as_of 前已观测的档案版本计算 | 有有效到期日时可用 |
+| `failed_repricing_consecutive_limit_down` | 当前没有可验证的历史重定价失败事件序列 | 需建立带公告/生效时间的重定价事件源 | UNKNOWN，阻断 |
+
+**重要结果：** 解析器已经建立并接入 Composition Root，但目前数据源只能证明部分字段。由于剩余规模、转股溢价、正股 ST/退市/停牌和连续重定价失败等证据尚缺，默认硬过滤会将这些债券排除；因此不能宣称全市场 Top-10 已达到可交易质量，也不能打开 entry_authorized。下一步不是用估算值填洞，而是补齐对应历史数据采集和版本化存储。
+
+### 后续执行状态
+
+- [x] 新增 V1 point-in-time 元数据解析器及只读查询。
+- [x] 暴露 Composition Root 工厂。
+- [x] Candidate Builder 强制执行 fail-closed 硬过滤并保留字段来源证据。
+- [ ] 为剩余规模、premium 单位、ST/退市/停牌、重定价失败建立真实历史采集、observed_at/effective_at、source revision 和完整性状态。
+- [ ] 建立统一 market snapshot/candidate snapshot 持久化与回放。
+- [ ] 批量加载全市场 MTF 和元数据，完成可复现 Top-10。
+- [ ] 新增 V2 Paper Worker、账户/标的/Bar 唯一执行键、租约、心跳、fencing token 和故障恢复。
+- [ ] 完成 Paper 部分成交阶段推进、撤单/成交竞态与重启恢复对照。
+- [ ] 完成 MTF 批量/缓存/增量计算及逐 Bar parity。
+- [ ] 用户本机 dry-run、历史回测和 V1/V2 同输入对照；助手不代跑本机命令。
+
+本轮提交均直接进入 `main` 并带 `[skip ci]`。未运行 GitHub Actions、pytest、构建、dry-run、正式导入或回测。
