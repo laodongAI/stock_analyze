@@ -274,3 +274,48 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - 同一 snapshot ID + 同一内容哈希为幂等重放；同一 ID 不同内容抛出冲突；表级触发器禁止更新/删除；读取时重新校验内容哈希。
 - Composition Root 已暴露 `market_snapshot_repository()`。
 - 尚未完成：从真实 V1行情/档案/映射/Universe 统一组装 market snapshot、Candidate Builder 端到端持久化调用、批量候选计算与回放执行入口。不能把 Repository 存在等同于全流程已接通。
+
+
+## 2026-12-21 继续推进：快照端到端接入与 Paper Worker 基础
+
+### 本轮已提交到 main
+
+- 新增 `backend/strategy_v2/infrastructure/v1_hard_filter_observations.py`：
+  - 对剩余规模、转股溢价率、正股 ST、退市风险、停牌、连续重定价失败建立统一 append-only 观测表。
+  - 每条记录必须包含 bond_code、字段、值、单位、effective_at、observed_at、source、source_revision 和 raw source evidence。
+  - 仅允许字段对应的标准单位；拒绝无时区时间、非法单位、非有限值和不合法布尔值。
+  - 同一内容指纹幂等，记录不可更新/删除；as-of 查询同时要求 observed_at 和 effective_at 均不晚于决策时间。
+- `V1PointInTimeBondMetadataResolver` 已接入上述历史观测仓库；真实来源适配器写入后才会覆盖 UNKNOWN。没有数据时仍然 fail-closed。
+- `CandidateUniverseSnapshotBuilder` 支持注入 MarketSnapshotRepository；构建后汇总 Universe 内容哈希、MTF source revisions、元数据观测版本，先持久化 Market Snapshot，再持久化 Candidate Snapshot。
+- Composition Root 默认给 Candidate Builder 注入持久化 Repository。
+- `PaperDecisionService` 支持按 candidate snapshot ID 从持久化仓库加载候选快照，并继续校验 market_snapshot_id、as_of 和 entry_authorized。
+- 新增 `backend/strategy_v2/infrastructure/paper_worker_repository.py`：
+  - 每账户＋标的＋Bar 唯一任务；
+  - BEGIN IMMEDIATE 领取；
+  - 有期限租约、心跳、递增 fencing token；
+  - 旧 fencing token 不能续租或完成任务；
+  - 任务事件 append-only。
+- 新增 `backend/strategy_v2/application/paper_worker.py`，提供带心跳和 lease_guard 的 worker runner；PaperDecisionService 可接收 lease_guard，在决策执行前检查租约。
+- Composition Root 增加 Paper Worker Repository 工厂。
+- 新增测试文件 `tests/strategy_v2/test_paper_worker_and_hard_filter_observations.py`，覆盖唯一键、幂等、fencing、字段单位和 as-of 观测行为；未执行。
+
+### 必须保留的工程限制
+
+1. **历史元数据采集尚未完成。** 本轮建立了规范化、可审计、不可变的历史观测落库接口，但尚未完成各字段真实上游采集器和定时同步。不能把接口建好误报为数据已采齐。剩余规模、premium、ST、停牌、退市风险、重定价失败仍然可能 UNKNOWN。
+2. **Market Snapshot 端到端持久化已有接入，但来源覆盖仍需加强。** 当前持久化的 revision 汇总以 Universe 内容哈希、有效候选的 MTF source revision、元数据观测版本为主；必须进一步确保被排除标的、原始行情修订、股票映射修订、指数版本、供应商批次/分页状态也进入统一 source revision index。市场快照组装器尚未完全独立化。
+3. **全市场批量计算尚未完成。** 当前 Candidate Builder 仍按成员调用 feature_loader，V1 loader 仍逐标的/周期读取。当前代码可持久化一次候选结果，但还不是高效批量行情加载器，也未证明完整市场覆盖或 Top-10 稳定性。
+4. **Paper Worker 执行器尚未完全绑定真实任务解析。** 已建立持久化队列、租约/fencing 和 runner，但业务 processor 仍是注入接口，尚未由长期运行的 V2 Paper Worker 完成策略快照/Bar/行情快照/候选快照的加载与执行编排。
+5. **fencing 的最后一道边界仍需下沉账本事务。** runner 会在调用 processor 前后及 PaperDecisionService 进入执行适配器前检查 lease_guard；但这不是与账户账本写入处于同一个 SQLite 事务。真正防止租约过期后旧 Worker 写账，必须把 task idempotency/fencing token 在 paper order/fill 账本事务内校验。当前不能宣称该竞态已彻底关闭。
+6. **分批成交和恢复仍需补齐。** 现有 PaperAccountRepository 已有订单、成交、FIFO lot、取消/过期和账本重建能力，但本轮没有完成订单阶段状态的独立持久化、部分成交/撤单并发竞态的全路径审计，以及 Worker 重启后未终态任务与账户账本的自动协调。
+7. **MTF 增量计算未开始。** 尚未引入按 source revision 与 Feature Contract 版本绑定的滚动状态缓存，也未完成逐 Bar 对照原始全量计算的 parity 证明；不能先上可能掩盖数据修订的缓存。
+
+### 六项任务状态（本轮结束）
+
+- [~] 1. 建立硬过滤历史观测 schema、严格单位/时间校验、as-of 解析。真实数据采集器仍待完成。
+- [~] 2. Candidate Builder 已调用 Market Snapshot Repository 并持久化 Candidate Snapshot。统一 assembler、完整 revision 覆盖和回放执行仍待完成。
+- [~] 3. Paper Worker queue/runner 已建立，具备 lease、heartbeat、fencing token 和账户/标的/Bar 唯一任务。真实 processor、账本事务 fencing 和长期运行入口待完成。
+- [ ] 4. 完成 Paper 分批成交阶段、撤单/成交竞态和重启自动恢复。
+- [ ] 5. 完成全市场批量加载、MTF 增量计算与逐 Bar parity。
+- [ ] 6. 本机 dry-run、历史回测、费用滑点、MFE/MAE、FIFO 和 V1/V2 同输入对照，待用户本机执行。
+
+本轮所有提交直接进入 `main`，提交消息带 `[skip ci]`。没有运行 Actions、pytest、build、dry-run、导入或回测。
