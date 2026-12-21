@@ -7,12 +7,36 @@ alignment, provenance, quality and explicit aliases without look-ahead leakage.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 
 SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "60m", "1d")
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def elapsed_market_age(as_of: datetime, observed_at: datetime, timeframe: str) -> timedelta:
+    """Measure intraday freshness in trading time, excluding the lunch break.
+
+    Cross-date ages remain wall-clock ages so a previous-session snapshot cannot
+    be treated as fresh merely because the exchange was closed overnight.
+    """
+    age = as_of - observed_at
+    if timeframe not in {"1m", "5m", "15m", "30m", "60m"}:
+        return age
+    end_local = as_of.astimezone(EXCHANGE_TZ)
+    start_local = observed_at.astimezone(EXCHANGE_TZ)
+    if start_local.date() != end_local.date():
+        return age
+    lunch_start = datetime.combine(start_local.date(), time(11, 30), tzinfo=EXCHANGE_TZ)
+    lunch_end = datetime.combine(start_local.date(), time(13, 0), tzinfo=EXCHANGE_TZ)
+    overlap_start = max(start_local, lunch_start)
+    overlap_end = min(end_local, lunch_end)
+    if overlap_end > overlap_start:
+        age -= overlap_end - overlap_start
+    return age
 
 
 class FeatureAssemblyError(ValueError):
@@ -170,7 +194,7 @@ def assemble_multi_timeframe_features(
             if policy.require_closed_bars and not snapshot.closed_bar:
                 raise FeatureAssemblyError(f"bar_not_closed:{snapshot.asset_type}:{snapshot.timeframe}")
             duplicate_max_age = (policy.max_age or {}).get(snapshot.timeframe)
-            if duplicate_max_age is not None and as_of - snapshot.bar_timestamp > duplicate_max_age:
+            if duplicate_max_age is not None and elapsed_market_age(as_of, snapshot.bar_timestamp, snapshot.timeframe) > duplicate_max_age:
                 raise FeatureAssemblyError(f"snapshot_stale:{snapshot.asset_type}:{snapshot.timeframe}")
             by_key[key] = FeatureSnapshot(
                 asset_type=snapshot.asset_type, symbol=snapshot.symbol,
@@ -194,7 +218,7 @@ def assemble_multi_timeframe_features(
         if policy.require_closed_bars and not snapshot.closed_bar:
             raise FeatureAssemblyError(f"bar_not_closed:{snapshot.asset_type}:{snapshot.timeframe}")
         max_age = (policy.max_age or {}).get(snapshot.timeframe)
-        if max_age is not None and as_of - snapshot.bar_timestamp > max_age:
+        if max_age is not None and elapsed_market_age(as_of, snapshot.bar_timestamp, snapshot.timeframe) > max_age:
             raise FeatureAssemblyError(f"snapshot_stale:{snapshot.asset_type}:{snapshot.timeframe}")
         by_key[key] = snapshot
         by_timeframe.setdefault(snapshot.timeframe, []).append(snapshot)
@@ -232,7 +256,7 @@ def assemble_multi_timeframe_features(
         if feature_stamp.tzinfo is None or feature_stamp > as_of:
             raise FeatureAssemblyError(f"feature_point_in_time_invalid:{alias.output_key}")
         max_age = (policy.max_age or {}).get(alias.timeframe)
-        if max_age is not None and as_of - feature_stamp > max_age:
+        if max_age is not None and elapsed_market_age(as_of, feature_stamp, alias.timeframe) > max_age:
             raise FeatureAssemblyError(f"feature_stale:{alias.output_key}:{alias.timeframe}")
         output[alias.output_key] = snapshot.values[alias.source_key]
         validity[alias.output_key] = snapshot.feature_validity.get(alias.source_key) is True
