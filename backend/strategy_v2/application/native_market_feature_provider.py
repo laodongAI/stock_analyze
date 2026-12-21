@@ -54,6 +54,92 @@ def _v1_session_filtered_request(request):
 
 
 
+def _confirmed_swing_structure(
+    bars,
+    *,
+    left_bars: int = 3,
+    right_bars: int = 2,
+    touch_tolerance_pct: float = 0.003,
+):
+    """Find nearest confirmed pivot support/resistance without right-side look-ahead."""
+    empty = {
+        "support_price": None, "resistance_price": None,
+        "support_distance_pct": None, "resistance_distance_pct": None,
+        "support_touch_count": None, "resistance_touch_count": None,
+        "risk_reward_to_resistance": None,
+    }
+    rows = tuple(bars)
+    if len(rows) < left_bars + right_bars + 1:
+        return empty, {"warmup_complete": False, "support": None, "resistance": None}
+    latest_index = len(rows) - 1
+    current_close = float(rows[-1].close)
+    support_pivots = []
+    resistance_pivots = []
+    for index in range(left_bars, latest_index - right_bars + 1):
+        confirmation_index = index + right_bars
+        window = rows[index - left_bars:index + right_bars + 1]
+        pivot = rows[index]
+        left = rows[index - left_bars:index]
+        right = rows[index + 1:index + right_bars + 1]
+        if pivot.low < min(bar.low for bar in left) and pivot.low <= min(bar.low for bar in right):
+            support_pivots.append((float(pivot.low), pivot.timestamp, rows[confirmation_index].timestamp))
+        if pivot.high > max(bar.high for bar in left) and pivot.high >= max(bar.high for bar in right):
+            resistance_pivots.append((float(pivot.high), pivot.timestamp, rows[confirmation_index].timestamp))
+
+    supports = [item for item in support_pivots if item[0] <= current_close]
+    resistances = [item for item in resistance_pivots if item[0] > current_close]
+    support = max(supports, key=lambda item: (item[0], item[2])) if supports else None
+    resistance = min(resistances, key=lambda item: (item[0], -item[2].timestamp())) if resistances else None
+
+    def touches(level, *, is_support):
+        if level is None:
+            return None
+        price = level[0]
+        touched_days = set()
+        for bar in rows:
+            local = bar.timestamp.astimezone(EXCHANGE_TZ)
+            intersects = (
+                bar.low <= price * (1 + touch_tolerance_pct)
+                and bar.high >= price * (1 - touch_tolerance_pct)
+            )
+            if intersects:
+                touched_days.add(local.date())
+        return len(touched_days)
+
+    support_distance = (
+        (current_close - support[0]) / current_close if support else None
+    )
+    resistance_distance = (
+        (resistance[0] - current_close) / current_close if resistance else None
+    )
+    risk_reward = (
+        resistance_distance / support_distance
+        if resistance_distance is not None and support_distance is not None and support_distance > 0
+        else None
+    )
+    values = {
+        "support_price": support[0] if support else None,
+        "resistance_price": resistance[0] if resistance else None,
+        "support_distance_pct": support_distance,
+        "resistance_distance_pct": resistance_distance,
+        "support_touch_count": touches(support, is_support=True),
+        "resistance_touch_count": touches(resistance, is_support=False),
+        "risk_reward_to_resistance": risk_reward,
+    }
+    evidence = {
+        "warmup_complete": True,
+        "support": None if support is None else {
+            "level_timestamp": support[1].isoformat(),
+            "confirmed_at": support[2].isoformat(),
+        },
+        "resistance": None if resistance is None else {
+            "level_timestamp": resistance[1].isoformat(),
+            "confirmed_at": resistance[2].isoformat(),
+        },
+    }
+    return values, evidence
+
+
 def _same_slot_volume_ratio(bars, timeframe: str, volume_metadata: Mapping[str, str]):
     """Return (ratio, baseline, samples, trusted) for prior-session same-slot volume."""
     if timeframe not in {"5m", "15m", "30m", "60m"} or not bars:
@@ -178,6 +264,7 @@ class NativeMarketFeatureProvider:
                 validity = dict(meta.get("feature_validity") or {})
                 freshness = dict(meta.get("feature_fresh") or {})
                 warmup = dict(meta.get("feature_warmup_complete") or {})
+                structure_evidence = None
                 if timeframe in {"5m", "15m", "30m", "60m"}:
                     same_slot_ratio, same_slot_baseline, same_slot_samples, volume_trusted = (
                         _same_slot_volume_ratio(completed_bars, timeframe, request.volume_metadata)
@@ -186,6 +273,12 @@ class NativeMarketFeatureProvider:
                     validity["volume_ratio_same_slot"] = same_slot_ratio is not None
                     freshness["volume_ratio_same_slot"] = fresh
                     warmup["volume_ratio_same_slot"] = volume_trusted and same_slot_samples >= 3
+                    structure_values, structure_evidence = _confirmed_swing_structure(completed_bars)
+                    values.update(structure_values)
+                    for structure_key, structure_value in structure_values.items():
+                        validity[structure_key] = structure_value is not None
+                        freshness[structure_key] = fresh
+                        warmup[structure_key] = structure_evidence["warmup_complete"]
                 for raw_key in ("open", "high", "low", "close", "volume"):
                     validity[raw_key] = True
                     freshness[raw_key] = fresh
@@ -214,6 +307,21 @@ class NativeMarketFeatureProvider:
                             "volume_unit": request.volume_metadata.get("unit"),
                             "volume_mode": request.volume_metadata.get("mode"),
                             "volume_period": request.volume_metadata.get("period"),
+                        })
+                    if feature_key in {
+                        "support_price", "resistance_price", "support_distance_pct",
+                        "resistance_distance_pct", "support_touch_count",
+                        "resistance_touch_count", "risk_reward_to_resistance",
+                    } and structure_evidence is not None:
+                        feature_provenance[feature_key].update({
+                            "unit": "price" if feature_key.endswith("_price") else
+                                    "count" if feature_key.endswith("_touch_count") else "ratio",
+                            "pivot": structure_evidence[
+                                "support" if feature_key.startswith("support_") else "resistance"
+                            ],
+                            "lookback_left_bars": 3,
+                            "confirmation_right_bars": 2,
+                            "touch_tolerance_pct": 0.003,
                         })
                 snapshots.append(FeatureSnapshot(
                     asset_type=asset,
