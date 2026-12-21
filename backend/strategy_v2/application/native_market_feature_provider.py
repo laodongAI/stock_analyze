@@ -129,7 +129,11 @@ class NativeMarketFeatureProvider:
                     key: value for key, value in feature_payload.items()
                     if key not in {"__meta__", "bar_timestamp", "timeframe"}
                 }
-                latest = request.bars[-1]
+                completed_bars = tuple(bar for bar in request.bars if bar.is_closed)
+                if not completed_bars:
+                    raise ValueError(f"native_feature_completed_bars_missing:{asset}:{code}:{timeframe}")
+                latest = completed_bars[-1]
+                previous = completed_bars[-2] if len(completed_bars) >= 2 else None
                 values.update({
                     "open": float(latest.open),
                     "high": float(latest.high),
@@ -144,6 +148,20 @@ class NativeMarketFeatureProvider:
                     validity[raw_key] = True
                     freshness[raw_key] = fresh
                     warmup[raw_key] = True
+                feature_provenance = {}
+                for feature_key in values:
+                    observed_bar = previous if feature_key.startswith("prev_") else latest
+                    if observed_bar is None:
+                        continue
+                    feature_provenance[feature_key] = {
+                        "asset_type": asset,
+                        "symbol": str(code),
+                        "timeframe": timeframe,
+                        "bar_timestamp": observed_bar.timestamp.isoformat(),
+                        "source": indicator.source,
+                        "source_revision": indicator.source_revision,
+                        "price_basis": indicator.price_basis,
+                    }
                 snapshots.append(FeatureSnapshot(
                     asset_type=asset,
                     symbol=str(code),
@@ -158,6 +176,7 @@ class NativeMarketFeatureProvider:
                     feature_validity=validity,
                     feature_fresh=freshness,
                     feature_warmup_complete=warmup,
+                    feature_provenance=feature_provenance,
                 ))
         return tuple(snapshots)
 
