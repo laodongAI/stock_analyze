@@ -146,6 +146,27 @@ def get_connection(database_path: str) -> sqlite3.Connection:
             CREATE INDEX IF NOT EXISTS idx_bond_event_history_asof
               ON bond_profile_event_history(code, observed_at, event_type);
             CREATE TABLE IF NOT EXISTS universe_snapshot(date TEXT PRIMARY KEY, count INTEGER);
+            -- Daily membership snapshots begin at deployment; no mutable-current backfill.
+            CREATE TABLE IF NOT EXISTS universe_snapshot_history(
+              snapshot_date TEXT PRIMARY KEY,
+              snapshot_id TEXT NOT NULL UNIQUE,
+              captured_at TEXT NOT NULL,
+              member_count INTEGER NOT NULL,
+              content_sha256 TEXT NOT NULL,
+              schema_version INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS universe_member_snapshot(
+              snapshot_date TEXT NOT NULL,
+              code TEXT NOT NULL,
+              name TEXT NOT NULL,
+              stock_code TEXT NOT NULL,
+              stock_name TEXT NOT NULL,
+              industry TEXT,
+              convert_price REAL,
+              observed_at TEXT NOT NULL,
+              PRIMARY KEY(snapshot_date, code),
+              FOREIGN KEY(snapshot_date) REFERENCES universe_snapshot_history(snapshot_date));
+            CREATE INDEX IF NOT EXISTS idx_universe_member_snapshot_code_date
+              ON universe_member_snapshot(code, snapshot_date);
             CREATE TABLE IF NOT EXISTS backtest_universe_pool(
               id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
               pool_type TEXT NOT NULL DEFAULT 'static',
