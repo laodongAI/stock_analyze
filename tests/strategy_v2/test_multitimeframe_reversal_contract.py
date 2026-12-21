@@ -8,6 +8,7 @@ from backend.strategy_v2.application.multi_timeframe_features import (
     FeatureAlias,
     FeatureSnapshot,
     assemble_multi_timeframe_features,
+    elapsed_market_age,
 )
 from backend.strategy_v2.application.native_feature_catalog import build_direct_feature_aliases
 from backend.strategy_v2.application.native_evaluator_feature_builder import build_strategy_suite_feature_view
@@ -26,6 +27,35 @@ from backend.strategy_v2.indicators.feature_specs import (
 
 
 AS_OF = datetime(2026, 12, 21, 14, 0, tzinfo=timezone.utc)
+
+
+def test_intraday_freshness_excludes_the_exchange_lunch_break_but_not_overnight():
+    tz = ZoneInfo("Asia/Shanghai")
+    observed = datetime(2026, 12, 18, 11, 30, tzinfo=tz)
+    decision = datetime(2026, 12, 18, 13, 5, tzinfo=tz)
+    assert elapsed_market_age(decision, observed, "60m") == timedelta(minutes=5)
+
+    next_session = datetime(2026, 12, 21, 9, 35, tzinfo=tz)
+    assert elapsed_market_age(next_session, observed, "60m") > timedelta(minutes=125)
+
+    snapshot = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="15m",
+        as_of=decision, bar_timestamp=observed, source="test",
+        source_revision="lunch-r1", price_basis="raw", closed_bar=True,
+        values={"macd_hist": 0.2}, feature_validity={"macd_hist": True},
+        feature_fresh={"macd_hist": True}, feature_warmup_complete={"macd_hist": True},
+    )
+    result = assemble_multi_timeframe_features(
+        [snapshot],
+        [FeatureAlias("hist15", "bond", "123001", "15m", "macd_hist")],
+        as_of=decision,
+        policy=AssemblyPolicy(
+            required_timeframes=("15m",),
+            max_age={"15m": timedelta(minutes=20)},
+        ),
+        primary_timeframe="15m",
+    )
+    assert result["hist15"] == 0.2
 
 
 def test_60m_is_a_supported_point_in_time_assembly_timeframe():
