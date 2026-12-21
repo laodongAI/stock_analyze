@@ -99,13 +99,13 @@ def test_completed_5m_support_retest_allows_final_add_only_after_second_tranche_
     assert result["action"] == "BUY"
     assert result["reason_code"] == "PULLBACK_HOLD_ADD"
     assert result["requested_stage"] == 3
-    assert result["target_exposure_pct"] <= 100.0
+    assert result["target_exposure_pct"] <= 30.0
 
 
 def test_15m_confirmation_waits_if_histogram_is_still_negative():
     result = evaluate_reversal_entry(
         _buy_contract(), _features(),
-        {"filled_stage": 1, "filled_exposure_pct": 20.0},
+        {"filled_stage": 1, "filled_exposure_pct": 10.0},
     )
     assert result["action"] == "HOLD"
     assert result["reason_code"] == "WAIT_15M_CONFIRMATION"
