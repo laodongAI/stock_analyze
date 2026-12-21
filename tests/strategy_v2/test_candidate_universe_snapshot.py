@@ -142,6 +142,6 @@ def test_candidate_builder_rejects_future_universe_snapshot():
             selection_contract=_selection_contract(),
         )
     except ValueError as exc:
-        assert "future_or_missing" in str(exc)
+        assert "not_exact_decision_date" in str(exc)
     else:
         raise AssertionError("future universe snapshot must be rejected")
