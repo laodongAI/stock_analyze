@@ -1,4 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from backend.strategy_v2.application.multi_timeframe_features import (
     AssemblyPolicy,
@@ -59,6 +62,12 @@ def test_catalog_maps_timeframe_qualified_features_to_independent_snapshots():
         ("volume_ratio_30m", "30m", "volume_ratio"),
         ("macd_dif_60m", "60m", "macd_dif"),
     ]
+    same_slot = build_direct_feature_aliases(
+        symbols={"bond": "123001"},
+        required_keys=["volume_ratio_same_slot_5m"],
+    )
+    assert same_slot[0].timeframe == "5m"
+    assert same_slot[0].source_key == "volume_ratio_same_slot"
 
 
 def test_type_checker_records_feature_timeframe_and_contract():
@@ -104,6 +113,11 @@ def test_multitimeframe_feature_specs_are_explicit_and_versioned():
     assert specs["macd_hist_60m"].input_timeframes == ("60m",)
     assert specs["macd_hist_60m"].implementation_version == "v2-mtf-indicators-1"
     assert "macd_hist_60m" in {item.feature_id for item in build_all_feature_specs()}
+    slot_spec = specs["volume_ratio_same_slot_60m"]
+    assert slot_spec.input_timeframes == ("60m",)
+    assert slot_spec.unit == "ratio"
+    assert slot_spec.missing_policy == "unknown_if_untrusted"
+    assert "unit=手" in slot_spec.required_metadata
 
 
 class _SixtyMinuteMarketData:
@@ -152,6 +166,67 @@ def test_market_provider_calculates_a_separate_60m_snapshot():
         AS_OF - timedelta(hours=1)
     ).isoformat()
     assert item.feature_provenance["macd_hist"]["bar_timestamp"] == AS_OF.isoformat()
+
+
+class _SameSlotVolumeMarketData:
+    def __init__(self, *, trusted=True):
+        self.trusted = trusted
+
+    def indicator_request(self, *, asset, code, timeframe, as_of, limit):
+        assert timeframe == "5m"
+        tz = ZoneInfo("Asia/Shanghai")
+        sessions = (
+            date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 16),
+            date(2026, 12, 17), date(2026, 12, 18),
+        )
+        slot_volumes = (1000, 1100, 900, 1000, 2000)
+        bars = []
+        for session_index, session in enumerate(sessions):
+            for slot_index in range(10):
+                stamp = datetime.combine(session, time(9, 35 + slot_index * 5), tz)
+                close = 100 + len(bars)
+                volume = slot_volumes[session_index] if slot_index == 9 else 1000 + slot_index
+                bars.append(Bar(
+                    timestamp=stamp, open=close - 0.2, high=close + 0.5,
+                    low=close - 0.5, close=close, volume=volume, is_closed=True,
+                ))
+        metadata = ({
+            "source": "eastmoney_push2his",
+            "unit": "手",
+            "mode": "per_bar",
+            "period": "5",
+        } if self.trusted else {})
+        return IndicatorRequest(
+            symbol=code, market="CB", timeframe=timeframe, bars=tuple(bars),
+            as_of=as_of, source="test-read-only", source_revision="same-slot-r1",
+            price_basis="raw", volume_metadata=metadata,
+        )
+
+
+def test_same_slot_volume_ratio_uses_only_prior_sessions_at_the_same_clock_slot():
+    as_of = datetime(2026, 12, 18, 10, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
+    provider = NativeMarketFeatureProvider(_SameSlotVolumeMarketData())
+    snapshots = provider.build(
+        symbols={"bond": "123001"}, as_of=as_of, timeframes=("5m",),
+    )
+    item = snapshots[0]
+    assert item.values["volume_ratio_same_slot"] == pytest.approx(2.0)
+    assert item.feature_validity["volume_ratio_same_slot"] is True
+    evidence = item.feature_provenance["volume_ratio_same_slot"]
+    assert evidence["baseline_observations"] == 4
+    assert evidence["baseline_method"] == "median_prior_sessions_same_hhmm"
+    assert evidence["volume_baseline"] == pytest.approx(1000.0)
+
+
+def test_same_slot_volume_ratio_is_unknown_when_volume_provenance_is_untrusted():
+    as_of = datetime(2026, 12, 18, 10, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
+    provider = NativeMarketFeatureProvider(_SameSlotVolumeMarketData(trusted=False))
+    item = provider.build(
+        symbols={"bond": "123001"}, as_of=as_of, timeframes=("5m",),
+    )[0]
+    assert item.values["volume_ratio_same_slot"] is None
+    assert item.feature_validity["volume_ratio_same_slot"] is False
+    assert item.feature_warmup_complete["volume_ratio_same_slot"] is False
 
 
 def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
