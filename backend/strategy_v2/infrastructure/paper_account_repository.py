@@ -330,12 +330,34 @@ class SQLitePaperAccountRepository:
             raise BuyReservationError("DATA_UNAVAILABLE", "冻结资金与在途买单不符")
         return totals
 
+    @staticmethod
+    def _assert_worker_fence(db: sqlite3.Connection, worker_fence: Mapping[str, Any] | None) -> None:
+        """Validate a worker lease in the same SQLite transaction as a ledger write."""
+        if worker_fence is None:
+            return
+        task_id = str(worker_fence.get("task_id") or "")
+        worker_id = str(worker_fence.get("worker_id") or "")
+        token = worker_fence.get("fencing_token")
+        if not task_id or not worker_id or isinstance(token, bool) or not isinstance(token, int):
+            raise AccountError("Paper ledger worker fencing context is invalid")
+        row = db.execute(
+            """SELECT status,lease_owner,lease_expires_at,fencing_token
+               FROM strategy_paper_worker_tasks WHERE task_id=?""", (task_id,),
+        ).fetchone()
+        if (row is None or row["status"] != "running" or row["lease_owner"] != worker_id
+                or int(row["fencing_token"]) != token or not row["lease_expires_at"]):
+            raise AccountError("Paper ledger rejected stale worker fencing token")
+        expiry = datetime.fromisoformat(row["lease_expires_at"])
+        if expiry.tzinfo is None or expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            raise AccountError("Paper ledger rejected expired worker lease")
+
     def submit_order(self, *, account_id: str, run_id: str, snapshot_id: str,
                      symbol: str, side: str, quantity: int, limit_price: float,
                      fee_rate: float, idempotency_key: str, signal_timestamp: datetime,
                      strategy_version: str, participation_rate: float = 0.05,
                      slippage_bps: float = 5.0, max_wait_bars: int = 3,
-                     decision_reason_code: str = '') -> dict[str, Any]:
+                     decision_reason_code: str = '',
+                     worker_fence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         numeric = (limit_price, fee_rate, participation_rate, slippage_bps)
         if (side not in {"BUY", "SELL"} or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
@@ -350,6 +372,7 @@ class SQLitePaperAccountRepository:
             raise ValueError("signal_timestamp 必须包含时区")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            self._assert_worker_fence(db, worker_fence)
             existing = db.execute("SELECT * FROM paper_orders WHERE idempotency_key=?",
                                    (idempotency_key,)).fetchone()
             if existing:
@@ -409,7 +432,8 @@ class SQLitePaperAccountRepository:
         return self.get_order(order_id)
 
     def record_fill(self, *, order_id: str, timestamp: datetime, quantity: int,
-                    price: float, fee: float, idempotency_key: str) -> dict[str, Any]:
+                    price: float, fee: float, idempotency_key: str,
+                    worker_fence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         numeric = (price, fee)
         if (
             not isinstance(timestamp, datetime) or timestamp.tzinfo is None
@@ -422,6 +446,7 @@ class SQLitePaperAccountRepository:
             raise ValueError("成交参数无效")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            self._assert_worker_fence(db, worker_fence)
             existing = db.execute("SELECT * FROM paper_fills WHERE idempotency_key=?",
                                   (idempotency_key,)).fetchone()
             if existing:
@@ -511,11 +536,13 @@ class SQLitePaperAccountRepository:
             row = db.execute("SELECT * FROM paper_fills WHERE fill_id=?", (fill_id,)).fetchone()
         return dict(row)
 
-    def cancel_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+    def cancel_order(self, order_id: str, *, idempotency_key: str,
+                     worker_fence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not idempotency_key:
             raise ValueError("cancel idempotency_key 必填")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            self._assert_worker_fence(db, worker_fence)
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
             if order is None:
                 raise AccountError("订单不存在")
@@ -543,11 +570,13 @@ class SQLitePaperAccountRepository:
             db.execute("COMMIT")
         return self.get_order(order_id)
 
-    def expire_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+    def expire_order(self, order_id: str, *, idempotency_key: str,
+                     worker_fence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not idempotency_key:
             raise ValueError("expire idempotency_key 必填")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            self._assert_worker_fence(db, worker_fence)
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
             if order is None:
                 raise AccountError("订单不存在")
