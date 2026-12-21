@@ -47,6 +47,7 @@ class PaperDecisionService:
         fee_rate: float = 0.0005,
         max_wait_bars: int = 3,
         lease_guard: Any | None = None,
+        worker_fence: Mapping[str, Any] | None = None,
     ) -> PaperDecisionOutcome:
         if lease_guard is not None:
             lease_guard()
@@ -111,6 +112,7 @@ class PaperDecisionService:
             slippage_bps=slippage_bps,
             fee_rate=fee_rate,
             max_wait_bars=max_wait_bars,
+            worker_fence=worker_fence,
         )
         return PaperDecisionOutcome(
             execution_result=result,
