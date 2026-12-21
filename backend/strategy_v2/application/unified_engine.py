@@ -127,6 +127,14 @@ class UnifiedExecutionEngine:
         except (TypeError, ValueError):
             account_snapshot = None
         risk_state = dict(context.risk_state)
+        try:
+            reversal_state = self.accounts.get_reversal_fill_state(account_id, context.symbol)
+            risk_state["first_exit_filled"] = reversal_state["first_exit_filled"]
+            risk_state["reversal_fill_state_recovered"] = True
+        except Exception:
+            # A corrupt or unavailable fill history must not invent lifecycle state.
+            risk_state["first_exit_filled"] = None
+            risk_state["reversal_fill_state_recovered"] = False
         risk_state["portfolio_drawdown_pct"] = drawdown
         risk_state["daily_loss_pct"] = None
         if curve is not None and curve.get("equity") is not None and float(curve["equity"]) > 0:
@@ -395,6 +403,7 @@ class UnifiedExecutionEngine:
                 signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 max_wait_bars=max_wait_bars,
+                decision_reason_code=decision.reason_code,
             )
         except BuyReservationError as exc:
             blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
