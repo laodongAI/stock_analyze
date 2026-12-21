@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 import math
 from typing import Any, Callable, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.multi_timeframe_reversal import (
     reversal_selection_factors,
@@ -19,6 +20,7 @@ from backend.strategy_v2.application.selection_scoring import rank_candidates
 
 REQUIRED_TIMEFRAMES = ("5m", "15m", "30m", "60m")
 REQUIRED_ASSETS = ("bond", "stock", "index")
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
 
 class CandidateUniverseContractError(ValueError):
@@ -158,8 +160,21 @@ class CandidateUniverseSnapshotBuilder:
         if not isinstance(universe_snapshot, Mapping):
             raise CandidateUniverseContractError("universe_snapshot_invalid")
         snapshot_date = str(universe_snapshot.get("snapshot_date") or "")
-        if not snapshot_date or snapshot_date > as_of.date().isoformat():
-            raise CandidateUniverseContractError("universe_snapshot_is_future_or_missing")
+        exchange_date = as_of.astimezone(EXCHANGE_TZ).date().isoformat()
+        if not snapshot_date or snapshot_date != exchange_date:
+            raise CandidateUniverseContractError("universe_snapshot_not_exact_decision_date")
+        captured_at = universe_snapshot.get("captured_at")
+        if captured_at:
+            try:
+                captured_stamp = datetime.fromisoformat(
+                    str(captured_at).replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise CandidateUniverseContractError("universe_snapshot_capture_time_invalid") from exc
+            if captured_stamp.tzinfo is None or captured_stamp.utcoffset() is None:
+                raise CandidateUniverseContractError("universe_snapshot_capture_timezone_missing")
+            if captured_stamp > as_of:
+                raise CandidateUniverseContractError("universe_snapshot_captured_after_decision")
         universe_id = str(universe_snapshot.get("snapshot_id") or "")
         members = universe_snapshot.get("members")
         if not isinstance(selection_contract, Mapping):
