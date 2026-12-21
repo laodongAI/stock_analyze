@@ -25,7 +25,7 @@
 | MTR-010 | 部分完成 | 5m/15m 反转状态机 | 新增 `application/multi_timeframe_reversal.py`，阶段包括 15m 下跌背景、5m 候选/早期反转、15m 确认、趋势持有、回踩加仓与顶部退出；已接入 `native_decision_pipeline.py`。仍需把状态快照和成交推进持久化接入 Paper/Backtest 账本，完成恢复与并发验收。 |
 | MTR-011 | 部分完成 | MACD 语义与分级买入 | DIF/DEA 金叉死叉、HIST 正负和变化方向独立处理。5m 先行信号可先开 10% 试探仓；15m HIST 转正且 DIF>DEA 后目标仓位可升至 20%；已完成 5m 支撑回踩且动能恢复后才允许第三档，最高 30%，与单债 30% 风控上限一致。30m/60m 趋势评级控制仓位上限；双周期逆风只允许试探仓，不允许确认加仓。成交阶段只允许由 `apply_reversal_fill()` 在实际成交后推进。 |
 | MTR-012 | 部分完成 | 卖出与保护利润 | 已实现优先级：账户硬风险退出 > 支撑结构失守 > 15m 反转失败 > 5m 死叉分批退出 > 动能缩短预警 > 阻力位盈利减仓。5m 首次死叉默认减半，执行层按 REDUCE.exit_ratio 计算 10 张整数倍数量；first_exit_filled 持久化和部分成交恢复仍待完成。仍需将减仓比例、成交数量和 FIFO lot 变更接入真实账本回执；风险硬退出增加缺失行情特征旁路。 |
-| MTR-013 | 部分完成 | 选债评分与 Top-N | 已把 10 个反转因子接入既有百分位评分：15m 超跌、5m 动能、同槽量比、摆动支撑接近度、上方空间、盈亏比、成交量代理支撑接近度、成交量代理阻力空间、支撑反复测试强度、上方阻力拥挤惩罚；Top-10、流动性/债券生命周期硬过滤保留。新增 required_factor_evidence，关键因子缺失直接排除，不得按 0 分排名。仍需把全市场候选行情 Provider 稳定产出 `reversal_features` 并绑定同一 market_snapshot_id。 |
+| MTR-013 | 部分完成 | 选债评分与 Top-N | 已把 10 个反转因子接入既有百分位评分：15m 超跌、5m 动能、同槽量比、摆动支撑接近度、上方空间、盈亏比、成交量代理支撑接近度、成交量代理阻力空间、支撑反复测试强度、上方阻力拥挤惩罚；Top-10、流动性/债券生命周期硬过滤保留。新增 required_factor_evidence，关键因子缺失直接排除，不得按 0 分排名。仍需把全市场候选行情 Provider 稳定产出 `reversal_features` 并绑定同一 market_snapshot_id；当前正股联动只作为必需硬过滤，尚未纳入正股趋势/相对强弱评分因子。 |
 | MTR-014 | 部分完成 | 风控策略衔接 | 四类策略文件中已定义单笔亏损 2%、单债 30%、总敞口 80%、参与率 5%、日亏损 3% 的初始策略级约束，并复用现有 `risk_policy`。账户风控 `stop_triggered` 可在市场特征缺失时强制退出；Paper/Backtest 已补齐单笔浮亏、日内亏损、单债/组合敞口和参与率证据，硬亏损达到冻结风险合同上限时可绕过策略 parity/行情特征门禁执行退出。阈值仍是研究初始值，须结合账户约束、回测与风险审批校准。 |
 | MTR-015 | 部分完成 | 四类策略数据文件 | 已在 `strategy_data/v2/strategies.json` 写入 selection/buy/sell/risk 四个策略定义，包含 FeatureSpec 依赖、原生契约、阈值、状态机、仓位档位、退出优先级和风险边界。距离类阈值按 FeatureSpec 的小数比例单位配置（0.01=1%），风险收益比和量比保持无量纲。所有版本均显式 `native_evaluator_ready=false`、parity=`not_proven`、execution_gate=`blocked`；不能直接投入执行。 |
 | MTR-016 | 待本地执行 | 导入前审查 | 尚未运行 dry-run。需在用户本机使用真实 `data_cache/strategy_v2.db`，先检查 importer 的只读计划、文件 SHA256、FeatureSpec/Node 合同清单、版本追加和重复导入回执；通过后再单独批准正式导入。 |
@@ -59,7 +59,7 @@
 
 - `BacktestRunService` 从冻结的 suite snapshot `dependencies[kind].expression` 提取四类表达式；只有策略声明需要 60m 时才启用多周期构建，旧策略回测路径不变。
 - `V1BacktestContextBuilder` 以 `V1SQLiteMarketDataAdapter` 作为只读行情源，通过 `NativeMarketFeatureProvider` 计算四个周期的 OHLCV、指标、同槽量比、摆动结构和 Bar 级成交量代理，再合并到同一个 DecisionContext。
-- 当前尚未为 native selection 构建同一 `market_snapshot_id` 的全市场候选池；没有 candidate_universe 时，DecisionRuntime 会阻断新开仓/加仓，这是正确的 fail-closed 行为。
+- 当前尚未为 native selection 构建同一 `market_snapshot_id` 的全市场候选池；正股联动只有 hard filter，没有正股趋势/相对强弱因子。没有 candidate_universe 时，DecisionRuntime 会阻断新开仓/加仓，这是正确的 fail-closed 行为。
 - 当前 MTF Provider 在每个历史 Bar 上重复读取/计算多个周期，尚未完成高周期快照缓存、批量读取和性能压测；在优化前不应直接对超长历史窗口宣称可用。
 - 实时 Paper Context Builder 还没有使用同一套表达式驱动的 MTF feature builder，因此目前不能接 Paper 自动执行。
 
