@@ -750,7 +750,7 @@
             "parameters": {
               "max_trade_loss_pct": 2,
               "first_exit_ratio": 0.5,
-              "resistance_trim_distance_pct": 0.3,
+              "resistance_trim_distance_pct": 0.003,
               "resistance_trim_ratio": 0.3
             }
           }
