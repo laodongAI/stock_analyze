@@ -54,9 +54,9 @@ def _buy_contract():
         "max_support_distance_pct": 1.5,
         "min_resistance_space_pct": 1.0,
         "min_reward_risk": 1.5,
-        "trial_exposure_pct": 20.0,
-        "confirmed_exposure_pct": 50.0,
-        "full_exposure_pct": 100.0,
+        "trial_exposure_pct": 10.0,
+        "confirmed_exposure_pct": 20.0,
+        "full_exposure_pct": 30.0,
     }}
 
 
@@ -68,7 +68,7 @@ def test_5m_early_reversal_opens_only_small_trial_even_when_30m_is_headwind():
     result = evaluate_reversal_entry(_buy_contract(), features, {"filled_stage": 0})
     assert result["action"] == "BUY"
     assert result["phase"] == "EARLY_REVERSAL"
-    assert result["target_exposure_pct"] == 20.0
+    assert result["target_exposure_pct"] == 10.0
     assert result["requested_stage"] == 1
     assert result["trend_grade"] == "HEADWIND"
 
@@ -80,12 +80,12 @@ def test_15m_confirmation_allows_second_tranche_but_does_not_mark_it_filled():
     )
     result = evaluate_reversal_entry(
         _buy_contract(), features,
-        {"filled_stage": 1, "filled_exposure_pct": 20.0},
+        {"filled_stage": 1, "filled_exposure_pct": 10.0},
     )
     assert result["action"] == "BUY"
     assert result["phase"] == "CONFIRMED_15M"
-    assert result["target_exposure_pct"] == 50.0
-    assert result["requested_add_exposure_pct"] == 30.0
+    assert result["target_exposure_pct"] == 20.0
+    assert result["requested_add_exposure_pct"] == 10.0
     assert result["requested_stage"] == 2
 
 
@@ -94,7 +94,7 @@ def test_completed_5m_support_retest_allows_final_add_only_after_second_tranche_
         _buy_contract(),
         _features(macd_hist_15m=0.03, prev_macd_hist_15m=-0.01,
                   macd_dif_15m=0.05, macd_dea_15m=0.02),
-        {"filled_stage": 2, "filled_exposure_pct": 50.0},
+        {"filled_stage": 2, "filled_exposure_pct": 20.0},
     )
     assert result["action"] == "BUY"
     assert result["reason_code"] == "PULLBACK_HOLD_ADD"
@@ -121,12 +121,12 @@ def test_missing_volume_evidence_blocks_new_entry_instead_of_becoming_zero():
 
 def test_reversal_lifecycle_advances_only_after_confirmed_fill():
     state = {"filled_stage": 0, "filled_exposure_pct": 0.0}
-    partial = apply_reversal_fill(state, side="BUY", filled_exposure_pct=10.0, requested_stage=1)
+    partial = apply_reversal_fill(state, side="BUY", filled_exposure_pct=5.0, requested_stage=1)
     assert partial["filled_stage"] == 0
-    assert partial["filled_exposure_pct"] == 10.0
-    complete = apply_reversal_fill(partial, side="BUY", filled_exposure_pct=10.0, requested_stage=1)
+    assert partial["filled_exposure_pct"] == 5.0
+    complete = apply_reversal_fill(partial, side="BUY", filled_exposure_pct=5.0, requested_stage=1)
     assert complete["filled_stage"] == 1
-    assert complete["filled_exposure_pct"] == 20.0
+    assert complete["filled_exposure_pct"] == 10.0
     with pytest.raises(ValueError, match="next lifecycle stage"):
         apply_reversal_fill(complete, side="BUY", filled_exposure_pct=30.0, requested_stage=3)
 
