@@ -267,12 +267,50 @@ def build_point_in_time_bond_feature_specs() -> tuple[FeatureSpec, ...]:
     )
 
 
+def build_multi_timeframe_indicator_feature_specs(
+    timeframes: tuple[str, ...] = ("5m", "15m", "30m", "60m"),
+) -> tuple[FeatureSpec, ...]:
+    """Return explicit, independently calculated indicator contracts per timeframe.
+
+    Suffixed feature IDs bind to exactly one source timeframe. The runtime
+    assembler must populate each alias from that timeframe's own snapshot.
+    """
+    supported = {"5m", "15m", "30m", "60m"}
+    if not timeframes or len(set(timeframes)) != len(timeframes) or set(timeframes) - supported:
+        raise ValueError("unsupported_multi_timeframe_feature_timeframes")
+    output: list[FeatureSpec] = []
+    for timeframe in timeframes:
+        for spec in build_indicator_feature_specs():
+            output.append(replace(
+                spec,
+                feature_id=f"{spec.feature_id}_{timeframe}",
+                input_timeframes=(timeframe,),
+                formula=f"{spec.formula} [source_timeframe={timeframe}]",
+                window_semantics=f"{spec.window_semantics} Source bars are independently sampled at {timeframe}.",
+                implementation_version="v2-mtf-indicators-1",
+            ))
+            output.append(replace(
+                spec,
+                feature_id=f"prev_{spec.feature_id}_{timeframe}",
+                input_timeframes=(timeframe,),
+                formula=f"previous completed-bar value of {spec.formula} [source_timeframe={timeframe}]",
+                window_semantics=f"Previous completed {timeframe} bar; {spec.window_semantics}",
+                implementation_version="v2-mtf-indicators-1",
+            ))
+    return tuple(output)
+
+
 def build_all_feature_specs() -> tuple[FeatureSpec, ...]:
-    """Return indicator and point-in-time bond specs used by node manifests."""
-    return (*build_indicator_feature_specs(), *build_point_in_time_bond_feature_specs())
+    """Return generic, multi-timeframe and point-in-time bond specs."""
+    return (
+        *build_indicator_feature_specs(),
+        *build_multi_timeframe_indicator_feature_specs(),
+        *build_point_in_time_bond_feature_specs(),
+    )
 
 
 __all__ = [
     "FeatureSpec", "build_indicator_feature_specs",
+    "build_multi_timeframe_indicator_feature_specs",
     "build_point_in_time_bond_feature_specs", "build_all_feature_specs",
 ]
