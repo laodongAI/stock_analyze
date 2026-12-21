@@ -267,17 +267,13 @@ class V1SQLiteMarketDataAdapter:
                            as_of: datetime, start: datetime | None = None,
                            limit: int = 5000) -> dict[str, IndicatorRequest]:
         """Build per-symbol indicator requests from a shared batch database read."""
-        loaded = self.load_many(asset=asset, codes=codes, timeframe=timeframe,
-                                as_of=as_of, start=start, limit=limit)
-        market = "CB" if asset == "bond" else "CN"
-        return {
-            code: IndicatorRequest(
-                symbol=code, market=market, timeframe=timeframe, bars=item.bars,
-                as_of=as_of, source=item.source, source_revision=item.source_revision,
-                price_basis=item.price_basis, volume_metadata=item.volume_metadata,
+        result = {}
+        for raw_code in sorted({str(code) for code in codes}):
+            result[raw_code] = self.indicator_request(
+                asset=asset, code=raw_code, timeframe=timeframe,
+                as_of=as_of, start=start, limit=limit,
             )
-            for code, item in loaded.items()
-        }
+        return result
 
     def prefetch_indicator_requests(self, *, asset: str, codes: Sequence[str],
                                     timeframes: Sequence[str], as_of: datetime,
