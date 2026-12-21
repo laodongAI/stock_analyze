@@ -6,7 +6,9 @@ from typing import Any, Mapping, Sequence
 from .entry_exit_evaluators import evaluate_entry_state, evaluate_exit_state
 from .risk_policy import evaluate_risk_policy
 from .selection_scoring import rank_candidates
-from .multi_timeframe_reversal import evaluate_reversal_entry, evaluate_reversal_exit
+from .multi_timeframe_reversal import (
+    evaluate_reversal_entry, evaluate_reversal_exit, reversal_selection_factors,
+)
 
 
 def evaluate_native_strategy_decision(
@@ -52,7 +54,18 @@ def evaluate_native_strategy_decision(
             "risk_warnings": risk["blockers"],
         }
 
-    selection = rank_candidates(contracts["selection"], candidates, snapshot_id=snapshot_id).as_dict()
+    selection_candidates = []
+    for candidate in candidates:
+        row = dict(candidate)
+        reversal_features = row.get("reversal_features")
+        if isinstance(reversal_features, Mapping):
+            factor_values = dict(row.get("factor_values") or {})
+            factor_values.update(reversal_selection_factors(reversal_features))
+            row["factor_values"] = factor_values
+        selection_candidates.append(row)
+    selection = rank_candidates(
+        contracts["selection"], selection_candidates, snapshot_id=snapshot_id,
+    ).as_dict()
     risk = evaluate_risk_policy(contracts["risk"], risk_state, has_position=False).as_dict()
     if selection["status"] != "ready":
         return {
