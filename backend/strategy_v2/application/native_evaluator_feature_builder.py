@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Mapping, Sequence
 
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from .multi_timeframe_features import AssemblyPolicy, assemble_multi_timeframe_features
 from .native_feature_catalog import build_direct_feature_aliases
 from .native_market_feature_provider import NativeMarketFeatureProvider
@@ -47,4 +49,57 @@ def build_direct_evaluator_feature_view(
             require_same_as_of=True,
         ),
         primary_timeframe="5m",
+    )
+
+
+
+def build_strategy_suite_feature_view(
+    provider: NativeMarketFeatureProvider,
+    *,
+    symbols: Mapping[str, str],
+    expressions: Mapping[str, Mapping],
+    as_of: datetime,
+    max_age: Mapping[str, timedelta] | None = None,
+) -> dict:
+    """Build one fail-closed feature view for a four-strategy expression suite.
+
+    Required periods are derived from the static FeatureSpec contracts, not
+    guessed from a caller's primary timeframe. Only direct, catalogued feature
+    aliases are accepted here; derived/context features need their dedicated
+    builders and must not be silently fabricated.
+    """
+    required_types = {"selection", "buy", "sell", "risk"}
+    if set(expressions) != required_types:
+        raise ValueError("strategy_suite_expressions_must_include_selection_buy_sell_risk")
+    checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+    feature_keys: set[str] = set()
+    timeframes: set[str] = set()
+    for strategy_type in ("selection", "buy", "sell", "risk"):
+        validation = checker.validate(expressions[strategy_type])
+        if not validation.valid:
+            codes = ",".join(issue.code for issue in validation.issues)
+            raise ValueError(f"strategy_expression_invalid:{strategy_type}:{codes}")
+        if validation.node_dependencies:
+            raise ValueError(
+                f"strategy_expression_requires_node_derived_features:{strategy_type}"
+            )
+        feature_keys.update(validation.feature_dependencies)
+        timeframes.update(validation.required_timeframes)
+
+    if "5m" not in timeframes:
+        raise ValueError("strategy_suite_primary_5m_feature_required")
+    order = ("5m", "15m", "30m", "60m", "1d")
+    unsupported = sorted(timeframes - set(order))
+    if unsupported:
+        raise ValueError("strategy_suite_timeframes_unsupported:" + ",".join(unsupported))
+    ordered_timeframes = tuple(item for item in order if item in timeframes)
+    if not feature_keys:
+        raise ValueError("strategy_suite_feature_dependencies_empty")
+    return build_direct_evaluator_feature_view(
+        provider,
+        symbols=symbols,
+        required_keys=tuple(sorted(feature_keys)),
+        as_of=as_of,
+        required_timeframes=ordered_timeframes,
+        max_age=max_age,
     )
