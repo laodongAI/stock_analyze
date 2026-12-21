@@ -162,6 +162,8 @@ def assemble_multi_timeframe_features(
     as_of: datetime,
     policy: AssemblyPolicy | None = None,
     primary_timeframe: str = "5m",
+    primary_asset_type: str | None = None,
+    primary_symbol: str | None = None,
 ) -> dict[str, Any]:
     """Assemble one immutable-in-meaning feature view for a single decision time.
 
@@ -229,6 +231,24 @@ def assemble_multi_timeframe_features(
     missing = [tf for tf in policy.required_timeframes if tf not in by_timeframe]
     if missing:
         raise FeatureAssemblyError("required_timeframes_missing:" + ",".join(missing))
+    if (primary_asset_type is None) != (primary_symbol is None):
+        raise FeatureAssemblyError("primary_asset_identity_incomplete")
+    primary = by_timeframe.get(primary_timeframe, [])
+    if not primary:
+        raise FeatureAssemblyError(f"primary_timeframe_missing:{primary_timeframe}")
+    if primary_asset_type is not None and primary_symbol is not None:
+        primary_latest = by_key.get((primary_asset_type, primary_symbol, primary_timeframe))
+        if primary_latest is None:
+            raise FeatureAssemblyError(
+                f"primary_snapshot_missing:{primary_asset_type}:{primary_symbol}:{primary_timeframe}"
+            )
+    else:
+        primary_latest = max(primary, key=lambda item: item.bar_timestamp)
+    for snapshot in by_key.values():
+        if snapshot.bar_timestamp > primary_latest.bar_timestamp:
+            raise FeatureAssemblyError(
+                f"snapshot_after_primary_decision_bar:{snapshot.asset_type}:{snapshot.timeframe}"
+            )
 
     output: dict[str, Any] = {}
     validity: dict[str, bool] = {}
@@ -255,6 +275,8 @@ def assemble_multi_timeframe_features(
             raise FeatureAssemblyError(f"feature_timestamp_invalid:{alias.output_key}") from exc
         if feature_stamp.tzinfo is None or feature_stamp > as_of:
             raise FeatureAssemblyError(f"feature_point_in_time_invalid:{alias.output_key}")
+        if feature_stamp > primary_latest.bar_timestamp:
+            raise FeatureAssemblyError(f"feature_after_primary_decision_bar:{alias.output_key}")
         max_age = (policy.max_age or {}).get(alias.timeframe)
         if max_age is not None and elapsed_market_age(as_of, feature_stamp, alias.timeframe) > max_age:
             raise FeatureAssemblyError(f"feature_stale:{alias.output_key}:{alias.timeframe}")
@@ -276,10 +298,6 @@ def assemble_multi_timeframe_features(
             "price_basis": snapshot.feature_provenance.get(alias.source_key, {}).get("price_basis", snapshot.price_basis),
         }
 
-    primary = by_timeframe.get(primary_timeframe, [])
-    if not primary:
-        raise FeatureAssemblyError(f"primary_timeframe_missing:{primary_timeframe}")
-    primary_latest = max(primary, key=lambda item: item.bar_timestamp)
     all_sources = sorted({
         f"{s.asset_type}:{s.symbol}:{s.timeframe}:{s.source_revision}" for s in snapshots
     })
