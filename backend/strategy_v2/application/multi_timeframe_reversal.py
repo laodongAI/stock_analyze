@@ -287,7 +287,14 @@ def evaluate_reversal_exit(
             return {"action": "EXIT", "reason_code": "15M_REVERSAL_FAILED",
                     "exit_ratio": 1.0, "priority": 3}
         if _macd_cross_down(features, "5m"):
-            already_reduced = state.get("first_exit_filled") is True
+            persisted_exit_state = state.get("first_exit_filled")
+            if not isinstance(persisted_exit_state, bool):
+                return {
+                    "action": "BLOCKED", "reason_code": "REVERSAL_FILL_STATE_UNAVAILABLE",
+                    "reason": "5m 顶部退出需要从不可变成交账本恢复分批退出状态",
+                    "exit_ratio": 0.0, "priority": 4,
+                }
+            already_reduced = persisted_exit_state
             return {
                 "action": "EXIT" if already_reduced else "REDUCE",
                 "reason_code": "5M_TOP_REVERSAL_EXIT" if already_reduced else "5M_TOP_REVERSAL_TRIM",
