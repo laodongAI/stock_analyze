@@ -98,7 +98,7 @@ def evaluate_reversal_entry(
         if not isinstance(params, Mapping):
             raise ReversalInputError("buy_parameters_missing")
         stage = state.get("filled_stage", 0)
-        if not isinstance(stage, int) or isinstance(stage, bool) or stage not in (0, 1, 2):
+        if not isinstance(stage, int) or isinstance(stage, bool) or stage not in (0, 1, 2, 3):
             raise ReversalInputError("filled_stage_invalid")
         hist5 = _number(features, "macd_hist_5m")
         prev_hist5 = _number(features, "prev_macd_hist_5m")
@@ -163,10 +163,16 @@ def evaluate_reversal_entry(
                     },
                 }
             target = min(float(params.get("trial_exposure_pct", 10.0)), trend_cap * 100.0)
+            current = float(state.get("filled_exposure_pct", 0.0))
+            requested_add = max(0.0, target - current)
+            if requested_add <= 0:
+                return {"action": "HOLD", "phase": "EARLY_REVERSAL",
+                        "reason_code": "TRIAL_TARGET_ALREADY_FILLED",
+                        "target_exposure_pct": target, "requested_add_exposure_pct": 0.0}
             return {
                 "action": "BUY", "phase": "EARLY_REVERSAL",
                 "reason_code": "5M_EARLY_REVERSAL_TRIAL",
-                "target_exposure_pct": target, "requested_add_exposure_pct": target, "requested_stage": 1,
+                "target_exposure_pct": target, "requested_add_exposure_pct": requested_add, "requested_stage": 1,
                 "trend_grade": trend, "evidence": {
                     "macd_hist_5m": hist5, "prev_macd_hist_5m": prev_hist5,
                     "macd_cross_up_5m": early_cross, "macd_hist_15m": hist15,
@@ -190,11 +196,17 @@ def evaluate_reversal_entry(
                     },
                 }
             target = min(float(params.get("confirmed_exposure_pct", 20.0)), trend_cap * 100.0)
+            current = float(state.get("filled_exposure_pct", 10.0))
+            requested_add = max(0.0, target - current)
+            if requested_add <= 0:
+                return {"action": "HOLD", "phase": "CONFIRMED_15M",
+                        "reason_code": "CONFIRMED_TARGET_ALREADY_FILLED",
+                        "target_exposure_pct": target, "requested_add_exposure_pct": 0.0}
             return {
                 "action": "BUY", "phase": "CONFIRMED_15M",
                 "reason_code": "15M_REVERSAL_CONFIRMED_ADD",
                 "target_exposure_pct": target,
-                "requested_add_exposure_pct": max(0.0, target - float(state.get("filled_exposure_pct", 20.0))),
+                "requested_add_exposure_pct": requested_add,
                 "requested_stage": 2,
                 "trend_grade": trend, "evidence": {"hist15": hist15, "prev_hist15": prev_hist15},
             }
@@ -217,6 +229,11 @@ def evaluate_reversal_entry(
                 "requested_add_exposure_pct": max(0.0, target - current), "requested_stage": 3,
                 "trend_grade": trend, "evidence": {"retest_held": True},
             }
+        if stage == 3:
+            return {"action": "HOLD", "phase": "TREND_HOLD",
+                    "reason_code": "FULL_TARGET_EXPOSURE_REACHED",
+                    "target_exposure_pct": float(params.get("full_exposure_pct", 30.0)),
+                    "requested_add_exposure_pct": 0.0}
         raise ReversalInputError("unsupported_filled_stage")
     except (ReversalInputError, TypeError, ValueError, OverflowError) as exc:
         return {
