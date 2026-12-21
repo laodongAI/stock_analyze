@@ -288,6 +288,11 @@ class NativeMarketFeatureProvider:
                     observed_bar = previous if feature_key.startswith("prev_") else latest
                     if observed_bar is None:
                         continue
+                    observed_age = elapsed_market_age(as_of, observed_bar.timestamp, timeframe)
+                    freshness[feature_key] = (
+                        observed_age.total_seconds() >= 0
+                        and observed_age <= self.max_age[timeframe]
+                    )
                     feature_provenance[feature_key] = {
                         "asset_type": asset,
                         "symbol": str(code),
