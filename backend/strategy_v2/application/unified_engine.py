@@ -194,7 +194,8 @@ class UnifiedExecutionEngine:
             max_wait_bars=1,
         )
 
-    def _process_order_bar(self, order: dict, bar: ExecutionBar) -> dict:
+    def _process_order_bar(self, order: dict, bar: ExecutionBar,
+                           worker_fence: Mapping[str, Any] | None = None) -> dict:
         if bar.is_closed is not True:
             raise ValueError("pending orders can only advance on a completed Bar")
         signal_time = datetime.fromisoformat(order["signal_timestamp"])
@@ -204,6 +205,7 @@ class UnifiedExecutionEngine:
             expired = self.accounts.expire_order(
                 order["order_id"],
                 idempotency_key=f'{order["idempotency_key"]}|expire-after-{order["bars_waited"]}',
+                worker_fence=worker_fence,
             )
             return {"order": expired, "execution": None, "fills": ()}
         last_processed = order.get("last_processed_bar_timestamp")
@@ -218,11 +220,14 @@ class UnifiedExecutionEngine:
             if fill["timestamp"] == bar.timestamp.isoformat()
         ]
         if prior_bar_fills:
-            progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+            progressed = self.accounts.mark_order_bar_processed(
+                order["order_id"], bar.timestamp, worker_fence=worker_fence,
+            )
             if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
                 progressed = self.accounts.expire_order(
                     order["order_id"],
                     idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+                    worker_fence=worker_fence,
                 )
             return {"order": progressed, "execution": None, "fills": tuple(prior_bar_fills)}
 
@@ -233,8 +238,11 @@ class UnifiedExecutionEngine:
                 order_id=order["order_id"], timestamp=fill.timestamp, quantity=fill.quantity,
                 price=fill.price, fee=fill.fee,
                 idempotency_key=f'{order["idempotency_key"]}|fill|{fill.timestamp.isoformat()}',
+                worker_fence=worker_fence,
             ))
-        progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+        progressed = self.accounts.mark_order_bar_processed(
+            order["order_id"], bar.timestamp, worker_fence=worker_fence,
+        )
         if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
             progressed = self.accounts.expire_order(
                 order["order_id"],
@@ -245,7 +253,8 @@ class UnifiedExecutionEngine:
         return {"order": progressed, "execution": execution, "fills": tuple(recorded)}
 
     def advance_pending_orders(self, *, account_id: str, symbol: str, completed_bar: ExecutionBar,
-                               run_id: str | None = None) -> list[dict]:
+                               run_id: str | None = None,
+                               worker_fence: Mapping[str, Any] | None = None) -> list[dict]:
         """Advance persisted orders by one completed Bar, scoped to its symbol.
 
         The wait counter and last processed timestamp live in SQLite, so a new
@@ -259,7 +268,7 @@ class UnifiedExecutionEngine:
             if completed_bar.timestamp <= signal_time:
                 continue
             if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
-                outcomes.append(self._process_order_bar(order, completed_bar))
+                outcomes.append(self._process_order_bar(order, completed_bar, worker_fence=worker_fence))
                 continue
             last = order.get("last_processed_bar_timestamp")
             if last is not None and completed_bar.timestamp <= datetime.fromisoformat(last):
@@ -270,7 +279,8 @@ class UnifiedExecutionEngine:
     def process_bar(self, context: DecisionContext, *, account_id: str,
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
-                    fee_rate: float = 0.0005, max_wait_bars: int = 3) -> EngineResult:
+                    fee_rate: float = 0.0005, max_wait_bars: int = 3,
+                    worker_fence: Mapping[str, Any] | None = None) -> EngineResult:
         if context.execution_mode == "paper":
             context = self.prepare_account_context(context, account_id)
         context = replace(
@@ -293,6 +303,7 @@ class UnifiedExecutionEngine:
                         f'{pending["idempotency_key"]}|cancel-before-risk-reduction|'
                         f'{context.bar_timestamp.isoformat()}'
                     ),
+                    worker_fence=worker_fence,
                 )
                 continue
             if pending_side == side.value or (
@@ -404,6 +415,7 @@ class UnifiedExecutionEngine:
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 max_wait_bars=max_wait_bars,
                 decision_reason_code=decision.reason_code,
+                worker_fence=worker_fence,
             )
         except BuyReservationError as exc:
             blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
@@ -418,7 +430,7 @@ class UnifiedExecutionEngine:
             if bar.timestamp > context.bar_timestamp and bar.is_closed
         ), None)
         if first_bar is not None:
-            outcome = self._process_order_bar(order, first_bar)
+            outcome = self._process_order_bar(order, first_bar, worker_fence=worker_fence)
             order = outcome["order"]
             execution = outcome["execution"]
             fills.extend(outcome["fills"])
@@ -462,12 +474,15 @@ class RealtimePaperAdapter:
             raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
         if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
             raise ValueError("adapter requires the matching completed signal Bar")
+        worker_fence = kwargs.pop("worker_fence", None)
         pending = self.engine.advance_pending_orders(
             account_id=account_id, symbol=context.symbol,
             completed_bar=completed_bar, run_id=context.run_id,
+            worker_fence=worker_fence,
         )
         result = self.engine.process_bar(
-            context, account_id=account_id, future_bars=(), **kwargs,
+            context, account_id=account_id, future_bars=(),
+            worker_fence=worker_fence, **kwargs,
         )
         return EngineResult(
             result.decision, result.execution, result.order, result.fills, tuple(pending),
