@@ -210,3 +210,13 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - P0 Paper 成交状态：first_exit_filled 的成交账本派生恢复已完成代码实现；分批建仓目标/阶段的真实成交推进、并发唯一性、撤单成交竞态和故障注入未完成。
 - P1 历史 MTF 缓存/增量：未开始。先确保 market_snapshot_id 包含可靠数据源 revision，再做缓存，不能以可能陈旧的 as_of 缓存掩盖行情修订。
 - P1 dry-run、历史回测、费用滑点、MFE/MAE、V1/V2 parity：均未执行/未验收。当前策略 execution_gate 仍 blocked。
+
+
+### Universe/Paper 本轮后续校正（2026-12-21）
+
+- Universe 快照表结构已移入 V1 数据库统一 schema bootstrap（v1_database.py），不再由 Repository 运行时自行建表；新表包含每日 header、成员明细、内容哈希和按债券/日期查询索引。
+- UniverseSyncService 的采集时间改为 Asia/Shanghai 带时区时间戳。CandidateUniverseSnapshotBuilder 现在要求 Universe 快照日期必须与决策 Bar 的交易所日期完全一致，且 captured_at 必须有时区并不晚于 as_of；不能拿前一天的快照自动延用，也不能使用决策时点之后才采集的成分。
+- Repository 读取快照时校验 member_count 和 content_sha256；数据库尚未初始化新快照表时返回 None，不回退当前 universe。
+- Candidate snapshot 输出保留完整 ranked_candidates 和 Top-N candidates，使用冻结 rank_candidates 百分位规则；entry_authorized 额外要求 native evaluator、V1/V2 parity 和 execution gate 显式批准。策略当前仍 blocked。
+- PaperDecisionService 已在 Composition Root 装配为可调用服务，但尚未接入长期运行的 V2 Paper Worker；此项仍列为 P0 未完成。
+- 最新提交（本轮检查时 main HEAD）：4cc6ee332160f4d2a709e9caafdec878576a13da。所有本轮提交均带 [skip ci]；没有运行 Actions、pytest、构建、dry-run 或导入。
