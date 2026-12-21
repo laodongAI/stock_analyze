@@ -29,6 +29,52 @@ class SignalType(str, Enum):
     BLOCKED = "BLOCKED"
 
 
+def _explicit_feature_timeframe_issues(
+    validations: Mapping[str, Any],
+    feature_provenance: Mapping[str, Any],
+    *,
+    as_of: datetime,
+) -> list[str]:
+    """Verify concrete timeframe and point-in-time provenance for each feature.
+
+    Generic request-timeframe features remain governed by the primary decision
+    context. Explicit multi-timeframe FeatureSpecs must match their own source
+    snapshot and may never carry a future or timezone-naive bar timestamp.
+    """
+    issues: list[str] = []
+    supported = {"1m", "5m", "15m", "30m", "60m", "1d", "daily"}
+    for validation in validations.values():
+        for contract in validation.feature_contracts:
+            key = contract.get("input_key")
+            timeframes = tuple(contract.get("input_timeframes") or ())
+            explicit = [value for value in timeframes if value in supported]
+            if len(explicit) != 1:
+                continue
+            expected = explicit[0]
+            provenance = feature_provenance.get(key)
+            if not isinstance(provenance, Mapping):
+                issues.append(f"provenance_missing:{key}")
+                continue
+            actual = provenance.get("timeframe")
+            if actual != expected:
+                issues.append(f"timeframe_mismatch:{key}:expected={expected}:actual={actual}")
+                continue
+            raw_timestamp = provenance.get("bar_timestamp")
+            if not isinstance(raw_timestamp, str) or not raw_timestamp:
+                issues.append(f"timestamp_missing:{key}")
+                continue
+            try:
+                stamp = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+            except ValueError:
+                issues.append(f"timestamp_invalid:{key}")
+                continue
+            if stamp.tzinfo is None or stamp.utcoffset() is None:
+                issues.append(f"timestamp_timezone_missing:{key}")
+            elif stamp > as_of:
+                issues.append(f"future_feature_bar:{key}")
+    return issues
+
+
 @dataclass(frozen=True, slots=True)
 class DecisionContext:
     run_id: str
@@ -197,6 +243,7 @@ class StrategyRuntime:
         if set(bindings) != {"selection", "buy", "sell", "risk"}:
             return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
         versions: dict[str, Mapping[str, Any]] = {}
+        validations: dict[str, Any] = {}
         native_contracts: dict[str, Mapping[str, Any]] = {}
         for kind, binding in bindings.items():
             try:
@@ -226,6 +273,7 @@ class StrategyRuntime:
                 return result(SignalType.BLOCKED, "STRATEGY_VALIDATION_FAILED", f"{kind} 策略静态校验失败", bindings,
                               {"issues": [issue.code for issue in validation.issues]})
             versions[kind] = version
+            validations[kind] = validation
             version_metadata = version.get("metadata", {})
             contract = version_metadata.get("native_contract") if isinstance(version_metadata, Mapping) else None
             if contract is not None:
@@ -320,6 +368,18 @@ class StrategyRuntime:
                 SignalType.BLOCKED, "FEATURE_QUALITY_BLOCKED",
                 "策略依赖特征未通过有效性、新鲜度或预热校验: "
                 + ", ".join(invalid_features), bindings,
+            )
+        feature_provenance = metadata.get("feature_provenance", {})
+        if not isinstance(feature_provenance, Mapping):
+            feature_provenance = {}
+        timeframe_issues = _explicit_feature_timeframe_issues(
+            validations, feature_provenance, as_of=context.as_of,
+        )
+        if timeframe_issues:
+            return result(
+                SignalType.BLOCKED, "FEATURE_TIMEFRAME_CONTRACT_BLOCKED",
+                "多周期特征来源周期或时间戳不符合 FeatureSpec: " + "; ".join(timeframe_issues),
+                bindings, {"feature_timeframe_issues": timeframe_issues},
             )
         if native_contracts:
             if (
