@@ -72,6 +72,8 @@ def _explicit_feature_timeframe_issues(
                 issues.append(f"timestamp_timezone_missing:{key}")
             elif stamp > as_of:
                 issues.append(f"future_feature_bar:{key}")
+            elif contract.get("series_offset") == -1 and stamp >= as_of:
+                issues.append(f"previous_feature_timestamp_not_before_as_of:{key}")
     return issues
 
 
