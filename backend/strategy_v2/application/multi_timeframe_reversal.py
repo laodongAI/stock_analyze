@@ -111,16 +111,12 @@ def evaluate_reversal_entry(
         volume_ratio = _number(features, "volume_ratio_same_slot_5m")
         support_distance = _number(features, "support_distance_pct_5m")
         swing_resistance_distance = _number(features, "resistance_distance_pct_5m")
-        profile_resistance_distance = _optional_number(
+        profile_resistance_distance = _number(
             features, "volume_profile_resistance_distance_pct_5m",
         )
-        resistance_distance = (
-            min(swing_resistance_distance, profile_resistance_distance)
-            if profile_resistance_distance is not None else swing_resistance_distance
-        )
+        resistance_distance = min(swing_resistance_distance, profile_resistance_distance)
         reward_risk = _number(features, "risk_reward_to_resistance_5m")
         profile_support_distance = _number(features, "volume_profile_support_distance_pct_5m")
-        profile_resistance_distance = _number(features, "volume_profile_resistance_distance_pct_5m")
         trend, trend_cap = _trend_grade(features)
 
         down_context = hist15 < 0
@@ -166,7 +162,7 @@ def evaluate_reversal_entry(
                         "support_ok": support_ok, "space_ok": space_ok,
                     },
                 }
-            target = min(float(params.get("trial_exposure_pct", 20.0)), trend_cap * 100.0)
+            target = min(float(params.get("trial_exposure_pct", 10.0)), trend_cap * 100.0)
             return {
                 "action": "BUY", "phase": "EARLY_REVERSAL",
                 "reason_code": "5M_EARLY_REVERSAL_TRIAL",
@@ -187,18 +183,19 @@ def evaluate_reversal_entry(
                 return {
                     "action": "HOLD", "phase": "EARLY_REVERSAL",
                     "reason_code": "WAIT_15M_CONFIRMATION",
-                    "target_exposure_pct": 20.0, "requested_add_exposure_pct": 0.0,
+                    "target_exposure_pct": 10.0, "requested_add_exposure_pct": 0.0,
                     "trend_grade": trend, "evidence": {
                         "hist15_positive": hist15 > 0, "hist15_improving": hist15 > prev_hist15,
                         "macd_bullish_15m": dif15 > dea15, "trend_grade": trend,
                     },
                 }
-            target = min(float(params.get("confirmed_exposure_pct", 50.0)), trend_cap * 100.0)
+            target = min(float(params.get("confirmed_exposure_pct", 20.0)), trend_cap * 100.0)
             return {
                 "action": "BUY", "phase": "CONFIRMED_15M",
                 "reason_code": "15M_REVERSAL_CONFIRMED_ADD",
                 "target_exposure_pct": target,
-                "requested_add_exposure_pct": max(0.0, target - float(state.get("filled_exposure_pct", 20.0))),\n                "requested_stage": 2,
+                "requested_add_exposure_pct": max(0.0, target - float(state.get("filled_exposure_pct", 20.0))),
+                "requested_stage": 2,
                 "trend_grade": trend, "evidence": {"hist15": hist15, "prev_hist15": prev_hist15},
             }
 
@@ -207,11 +204,11 @@ def evaluate_reversal_entry(
                 return {
                     "action": "HOLD", "phase": "TREND_HOLD",
                     "reason_code": "WAIT_TREND_RETEST",
-                    "target_exposure_pct": min(50.0, trend_cap * 100.0),
+                    "target_exposure_pct": min(20.0, trend_cap * 30.0),
                     "requested_add_exposure_pct": 0.0, "trend_grade": trend,
                     "evidence": {"retest_held": retest, "trend_grade": trend},
                 }
-            target = min(float(params.get("full_exposure_pct", 100.0)), trend_cap * 100.0)
+            target = min(float(params.get("full_exposure_pct", 30.0)), trend_cap * 100.0)
             current = float(state.get("filled_exposure_pct", 50.0))
             return {
                 "action": "BUY", "phase": "TREND_HOLD",
@@ -308,7 +305,7 @@ def apply_reversal_fill(
         if requested_stage != expected:
             raise ValueError("BUY fill stage is not the next lifecycle stage")
         result["filled_exposure_pct"] = min(100.0, current + float(filled_exposure_pct))
-        if result["filled_exposure_pct"] + 1e-9 >= (20.0, 50.0, 100.0)[requested_stage - 1]:
+        if result["filled_exposure_pct"] + 1e-9 >= (10.0, 20.0, 30.0)[requested_stage - 1]:
             result["filled_stage"] = requested_stage
     else:
         if filled_exposure_pct > current + 1e-9:
