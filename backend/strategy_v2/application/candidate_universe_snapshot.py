@@ -61,6 +61,7 @@ class CandidateUniverseSnapshotBuilder:
         feature_loader: Callable[[Mapping[str, Any], datetime], Any],
         metadata_resolver: Callable[[Mapping[str, Any], datetime], Mapping[str, Any]],
         top_n: int = 10,
+        snapshot_repository: Any | None = None,
     ) -> None:
         if not callable(feature_loader) or not callable(metadata_resolver):
             raise ValueError("candidate_universe_resolvers_required")
@@ -69,6 +70,7 @@ class CandidateUniverseSnapshotBuilder:
         self.feature_loader = feature_loader
         self.metadata_resolver = metadata_resolver
         self.top_n = top_n
+        self.snapshot_repository = snapshot_repository
 
     @staticmethod
     def _alignment_features(aligned: Any) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
@@ -381,7 +383,7 @@ class CandidateUniverseSnapshotBuilder:
             "candidates": selected,
             "excluded": sorted(excluded, key=lambda item: str(item["symbol"])),
         }
-        return {
+        result = {
             **payload,
             "candidate_universe_snapshot_id": _canonical_hash(payload),
             "content_sha256": _canonical_hash(payload),
@@ -394,6 +396,53 @@ class CandidateUniverseSnapshotBuilder:
                 for reason in sorted({reason for item in excluded for reason in item["reasons"]})
             },
         }
+        if self.snapshot_repository is not None:
+            source_revisions: dict[str, str] = {
+                "universe_membership": str(universe_snapshot.get("content_sha256") or ""),
+            }
+            feature_revision_index: dict[str, str] = {}
+            metadata_revision_index: dict[str, str] = {}
+            for row in eligible:
+                for feature_key, evidence in row.get("feature_provenance", {}).items():
+                    if isinstance(evidence, Mapping) and evidence.get("source_revision"):
+                        feature_revision_index[str(feature_key)] = str(evidence["source_revision"])
+                for field, evidence in row.get("metadata_provenance", {}).items():
+                    if isinstance(evidence, Mapping) and evidence.get("observed_at"):
+                        metadata_revision_index[
+                            f"{row['symbol']}:{field}"
+                        ] = _canonical_hash(dict(evidence))
+            if feature_revision_index:
+                source_revisions["feature_revision_index"] = _canonical_hash(feature_revision_index)
+            if metadata_revision_index:
+                source_revisions["metadata_revision_index"] = _canonical_hash(metadata_revision_index)
+            if not source_revisions["universe_membership"]:
+                raise CandidateUniverseContractError("universe_snapshot_content_hash_missing")
+            market_payload = {
+                "market_snapshot_id": market_snapshot_id,
+                "as_of": as_of.isoformat(),
+                "universe_snapshot": {
+                    "snapshot_id": universe_id,
+                    "snapshot_date": snapshot_date,
+                    "content_sha256": universe_snapshot.get("content_sha256"),
+                    "member_count": len(members),
+                },
+                "feature_revision_index": feature_revision_index,
+                "metadata_revision_index": metadata_revision_index,
+            }
+            self.snapshot_repository.persist_market_snapshot(
+                market_snapshot_id=market_snapshot_id,
+                as_of=as_of.isoformat(),
+                universe_snapshot_id=universe_id,
+                source_revisions=source_revisions,
+                feature_contract={
+                    "timeframes": list(REQUIRED_TIMEFRAMES),
+                    "assets": list(REQUIRED_ASSETS),
+                    "selection_contract_hash": _canonical_hash(selection_contract),
+                },
+                payload=market_payload,
+            )
+            self.snapshot_repository.persist_candidate_snapshot(result)
+        return result
 
 
 __all__ = ["CandidateUniverseContractError", "CandidateUniverseSnapshotBuilder"]
