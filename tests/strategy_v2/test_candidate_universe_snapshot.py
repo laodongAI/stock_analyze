@@ -61,7 +61,7 @@ def _selection_contract():
     factors = [
         ("oversold_15m", 0.1), ("early_momentum_5m", 0.18),
         ("same_slot_volume_5m", 0.15), ("support_proximity_5m", 0.1),
-        ("upside_space_5m", 0.1), ("reward_rr_5m", 0.15),
+        ("upside_space_5m", 0.1), ("reward_risk_5m", 0.15),
         ("volume_profile_support_proximity_5m", 0.08),
         ("volume_profile_resistance_space_5m", 0.09),
         ("support_touch_strength_5m", 0.03),
