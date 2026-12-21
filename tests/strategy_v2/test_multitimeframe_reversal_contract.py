@@ -128,7 +128,7 @@ def test_multitimeframe_feature_specs_are_explicit_and_versioned():
     assert slot_spec.input_timeframes == ("60m",)
     assert slot_spec.unit == "ratio"
     assert slot_spec.missing_policy == "unknown_if_untrusted"
-    assert "unit=手" in slot_spec.required_metadata
+    assert "volume_unit=手" in slot_spec.required_metadata
     assert specs["support_price_60m"].input_timeframes == ("60m",)
     assert specs["support_price_60m"].implementation_version == "v2-mtf-swing-structure-1"
 
