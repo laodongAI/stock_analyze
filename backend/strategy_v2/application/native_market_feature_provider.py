@@ -15,6 +15,7 @@ from backend.strategy_v2.application.cross_asset_alignment import (
 from backend.strategy_v2.application.multi_timeframe_features import (
     FeatureSnapshot,
     SUPPORTED_TIMEFRAMES,
+    elapsed_market_age,
 )
 from backend.strategy_v2.indicators import IndicatorService
 
@@ -238,7 +239,7 @@ class NativeMarketFeatureProvider:
                 indicator = self.indicator_service.calculate(request)
                 if indicator.bar_timestamp is None:
                     raise ValueError(f"native_feature_bars_missing:{asset}:{code}:{timeframe}")
-                age = as_of - indicator.bar_timestamp
+                age = elapsed_market_age(as_of, indicator.bar_timestamp, timeframe)
                 if age.total_seconds() < 0:
                     raise ValueError(f"native_feature_future_bar:{asset}:{code}:{timeframe}")
                 fresh = age <= self.max_age[timeframe]
