@@ -34,6 +34,7 @@ def _features(**overrides):
         "volume_profile_resistance_5m": 103.0,
         "volume_profile_support_distance_pct_5m": 0.005,
         "volume_profile_resistance_distance_pct_5m": 0.02,
+        "support_touch_count_5m": 3.0, "resistance_touch_count_5m": 2.0,
         "close": 101.0,
     }
     values.update(overrides)
@@ -173,6 +174,8 @@ def test_selection_factor_extraction_keeps_missing_evidence_as_none():
     factors = reversal_selection_factors(_features())
     assert factors["same_slot_volume_5m"] == 1.6
     assert factors["support_proximity_5m"] == -0.006
+    assert factors["support_touch_strength_5m"] == 0.6
+    assert factors["resistance_touch_penalty_5m"] == -0.4
     features = _features()
     features["__meta__"]["feature_fresh"]["volume_ratio_same_slot_5m"] = False
     assert reversal_selection_factors(features)["same_slot_volume_5m"] is None
