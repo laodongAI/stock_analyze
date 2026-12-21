@@ -241,14 +241,24 @@ class UnifiedExecutionEngine:
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
-        pending_same_side = next((
-            order for order in self.accounts.list_open_orders(
-                account_id, run_id=context.run_id, symbol=context.symbol,
-            )
-            if order.get("side") == side.value
-        ), None)
-        if pending_same_side is not None:
-            return EngineResult(decision, None, pending_same_side, ())
+        pending_orders = self.accounts.list_open_orders(
+            account_id, run_id=context.run_id, symbol=context.symbol,
+        )
+        for pending in pending_orders:
+            pending_side = pending.get("side")
+            if side is OrderSide.SELL and pending_side == OrderSide.BUY.value:
+                self.accounts.cancel_order(
+                    pending["order_id"],
+                    idempotency_key=(
+                        f'{pending["idempotency_key"]}|cancel-before-risk-reduction|'
+                        f'{context.bar_timestamp.isoformat()}'
+                    ),
+                )
+                continue
+            if pending_side == side.value or (
+                side is OrderSide.BUY and pending_side == OrderSide.SELL.value
+            ):
+                return EngineResult(decision, None, pending, ())
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
         native_decision = decision.evidence.get("native_decision")
         native_decision = native_decision if isinstance(native_decision, dict) else {}
