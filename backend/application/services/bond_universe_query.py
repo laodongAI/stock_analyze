@@ -8,6 +8,7 @@ import pandas as pd
 
 class BondUniverseRepository(Protocol):
     def load_universe(self) -> pd.DataFrame: ...
+    def load_snapshot_as_of(self, as_of: str) -> dict | None: ...
 
 
 class BondUniverseQueryService:
@@ -16,6 +17,10 @@ class BondUniverseQueryService:
 
     def load(self) -> pd.DataFrame:
         return self._repository.load_universe()
+
+    def snapshot_as_of(self, as_of: str) -> dict | None:
+        """Return an observed membership snapshot; never backfill from current rows."""
+        return self._repository.load_snapshot_as_of(as_of)
 
 
 __all__ = ["BondUniverseQueryService"]
