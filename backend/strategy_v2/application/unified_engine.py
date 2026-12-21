@@ -238,6 +238,61 @@ class UnifiedExecutionEngine:
             return EngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
+        native_decision = decision.evidence.get("native_decision")
+        native_decision = native_decision if isinstance(native_decision, dict) else {}
+        if side is OrderSide.BUY and isinstance(native_decision.get("entry"), dict):
+            entry_intent = native_decision["entry"]
+            requested_add = entry_intent.get("requested_add_exposure_pct")
+            risk_evidence = native_decision.get("risk", {}).get("evidence", {})
+            single_limit = risk_evidence.get("single_bond_position_pct", {}).get("limit")
+            current_exposure = context.risk_state.get("single_bond_position_pct")
+            valid_sizing = (
+                isinstance(requested_add, (int, float)) and not isinstance(requested_add, bool)
+                and math.isfinite(float(requested_add)) and float(requested_add) > 0
+                and isinstance(single_limit, (int, float)) and not isinstance(single_limit, bool)
+                and math.isfinite(float(single_limit))
+                and isinstance(current_exposure, (int, float)) and not isinstance(current_exposure, bool)
+                and math.isfinite(float(current_exposure))
+            )
+            remaining_exposure = (
+                float(single_limit) - float(current_exposure) if valid_sizing else 0.0
+            )
+            if not valid_sizing or remaining_exposure <= 0 or float(requested_add) > remaining_exposure + 1e-9:
+                blocked = ExecutionResult(
+                    FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
+                    "REVERSAL_EXPOSURE_SIZING_BLOCKED",
+                    "多周期反转增量仓位缺少有效风险上限证据或超过单债剩余风险额度",
+                    ("REVERSAL_EXPOSURE_SIZING_BLOCKED",),
+                )
+                return EngineResult(decision, blocked, None, ())
+            # order_quantity is the caller's maximum quantity under the remaining
+            # account/risk budget. Scale it to this strategy tranche's share of
+            # the remaining single-bond exposure allowance.
+            ratio = min(1.0, float(requested_add) / remaining_exposure)
+            quantity = (int(int(order_quantity or 0) * ratio) // 10) * 10
+            if quantity < 10:
+                blocked = ExecutionResult(
+                    FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
+                    "REVERSAL_TRANCHE_BELOW_LOT_SIZE",
+                    "当前增量仓位低于可转债最小 10 张交易单位",
+                    ("REVERSAL_TRANCHE_BELOW_LOT_SIZE",),
+                )
+                return EngineResult(decision, blocked, None, ())
+        elif decision.signal is SignalType.REDUCE and isinstance(native_decision.get("exit"), dict):
+            exit_ratio = native_decision["exit"].get("exit_ratio")
+            if (not isinstance(exit_ratio, (int, float)) or isinstance(exit_ratio, bool)
+                    or not math.isfinite(float(exit_ratio)) or not 0 < float(exit_ratio) <= 1):
+                blocked = ExecutionResult(
+                    FillStatus.BLOCKED, context.position_quantity, 0, context.position_quantity, (),
+                    "REVERSAL_EXIT_RATIO_INVALID", "分批退出比例缺失或无效",
+                    ("REVERSAL_EXIT_RATIO_INVALID",),
+                )
+                return EngineResult(decision, blocked, None, ())
+            requested = int(context.position_quantity * float(exit_ratio))
+            quantity = min(
+                context.position_quantity,
+                max(10, (requested // 10) * 10),
+            )
         if quantity is None or quantity <= 0:
             return EngineResult(decision, None, None, ())
         if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
