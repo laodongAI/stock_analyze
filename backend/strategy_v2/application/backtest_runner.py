@@ -414,13 +414,19 @@ class BacktestRunner:
                         last_price_timestamps[context.symbol] = execution_bar.timestamp
                 execution = outcome.execution
                 if outcome.fills:
-                    if (
+                    post_fill_account = self.accounts.get_account(account["account_id"])
+                    remaining_position = next(
+                        (item for item in post_fill_account["positions"]
+                         if item["symbol"] == context.symbol),
+                        None,
+                    )
+                    if remaining_position is None or int(remaining_position["quantity"]) <= 0:
+                        first_exit_filled_symbols.discard(context.symbol)
+                    elif (
                         getattr(outcome.decision.signal, "value", outcome.decision.signal) == "REDUCE"
                         and outcome.decision.reason_code == "5M_TOP_REVERSAL_TRIM"
                     ):
                         first_exit_filled_symbols.add(context.symbol)
-                    elif getattr(outcome.decision.signal, "value", outcome.decision.signal) == "SELL":
-                        first_exit_filled_symbols.discard(context.symbol)
                 execution_detail = {
                     "status": execution.status.value,
                     "reason_code": execution.reason_code,
