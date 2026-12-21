@@ -130,6 +130,24 @@ _specs = [
     _context("unrealized_pnl_pct", "position unrealized PnL percent", "paper position ledger mark"),
 ]
 
+# Explicit timeframe-qualified aliases for the native V2 multi-timeframe path.
+# Each alias reads one independent completed-bar IndicatorSnapshot.
+_MTF_INDICATOR_KEYS = (
+    "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
+    "rsi", "atr", "volume_sma", "volume_ratio", "change_pct",
+    "ma5", "ma10", "ma20", "ema12", "ema26",
+)
+for _timeframe in ("5m", "15m", "30m", "60m"):
+    for _key in _MTF_INDICATOR_KEYS:
+        _specs.append(_direct(
+            f"{_key}_{_timeframe}", "bond", _timeframe, _key,
+            f"Bond {_timeframe} completed-bar indicator snapshot: {_key}",
+        ))
+        _specs.append(_direct(
+            f"prev_{_key}_{_timeframe}", "bond", _timeframe, f"prev_{_key}",
+            f"Previous completed bond {_timeframe} bar indicator: {_key}",
+        ))
+
 NATIVE_EVALUATOR_FEATURES: dict[str, NativeFeatureSpec] = {item.key: item for item in _specs}
 
 
