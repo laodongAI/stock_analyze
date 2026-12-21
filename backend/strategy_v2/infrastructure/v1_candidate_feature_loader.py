@@ -58,11 +58,20 @@ class V1AlignedCandidateFeatureLoader:
                     prefetch(asset=asset, codes=codes,
                              timeframes=("5m", "15m", "30m", "60m"),
                              as_of=as_of, limit=self.provider.history_limit)
-        return {
-            str(item.get("code")): self(item, as_of)
-            for item in members
-            if isinstance(item, Mapping) and str(item.get("code") or "").strip()
-        }
+        results: dict[str, Any] = {}
+        for item in members:
+            if not isinstance(item, Mapping):
+                continue
+            bond_code = str(item.get("code") or "").strip()
+            if not bond_code or not str(item.get("stock_code") or "").strip():
+                continue
+            try:
+                results[bond_code] = self(item, as_of)
+            except Exception as exc:
+                # Preserve per-bond failure evidence without discarding successful
+                # shared-stock/index reads for the rest of the universe.
+                results[bond_code] = exc
+        return results
 
     def __call__(self, member: Mapping[str, Any], as_of: datetime):
         if as_of.tzinfo is None or as_of.utcoffset() is None:
