@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 import math
 from typing import Callable, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 from backend.domains.trading.account_risk import v2_exposure
 from backend.domains.trading.order_risk import as_decimal, buy_budget
@@ -161,7 +162,17 @@ class BacktestRunner:
         )
         if suite_version_created_at.tzinfo is None:
             raise ValueError("套装版本冻结时间缺少时区，不能验证样本外区间")
-        risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
+        risk_metadata = snapshot["dependencies"].get("risk", {}).get("metadata", {})
+        risk_policy = risk_metadata.get("risk_policy", {}) if isinstance(risk_metadata, Mapping) else {}
+        if not isinstance(risk_policy, Mapping) or not risk_policy:
+            native_risk = risk_metadata.get("native_contract", {}) if isinstance(risk_metadata, Mapping) else {}
+            limits = native_risk.get("limits", {}) if isinstance(native_risk, Mapping) else {}
+            risk_policy = {
+                "max_trade_loss_pct": limits.get("max_trade_loss_pct"),
+                "stop_loss_pct": limits.get("max_trade_loss_pct"),
+                "max_single_bond_position_pct": limits.get("max_single_position_pct"),
+                "max_total_position_pct": limits.get("max_total_exposure_pct"),
+            } if isinstance(limits, Mapping) else {}
         stop_loss_pct = risk_policy.get("stop_loss_pct") if isinstance(risk_policy, Mapping) else None
         valid_stop_loss = (
             isinstance(stop_loss_pct, (int, float)) and not isinstance(stop_loss_pct, bool)
@@ -223,6 +234,8 @@ class BacktestRunner:
             decisions: list[Mapping] = []
             peak = float(starting_cash)
             max_drawdown = 0.0
+            current_session_date = None
+            session_start_equity = None
             account_state_snapshot_count = 0
             account_state_snapshot_ready_count = 0
             account_equity_curve_snapshot_count = 0
@@ -252,10 +265,19 @@ class BacktestRunner:
                     for item in account_state["positions"]
                 )
                 equity_before = float(account_state["cash"]) + market_value_before
+                session_date = context.bar_timestamp.astimezone(ZoneInfo("Asia/Shanghai")).date()
+                if session_date != current_session_date:
+                    current_session_date = session_date
+                    session_start_equity = equity_before
                 # Never trust client/context estimates for account-dependent risk.
                 # Derive exposure, drawdown, and stop-loss risk from the evolving paper
                 # ledger and the current as-of close. A missing mark stays UNKNOWN.
                 risk_state = dict(context.risk_state)
+                risk_state["daily_loss_pct"] = (
+                    max(0.0, (float(session_start_equity) - equity_before) / float(session_start_equity) * 100.0)
+                    if session_start_equity is not None and float(session_start_equity) > 0 else None
+                )
+                risk_state["participation_rate"] = float(participation_rate)
                 current_mark = current_bar_mark
                 if equity_before > 0 and not missing_position_marks and current_mark is not None:
                     current_value = position_quantity * current_mark
