@@ -240,11 +240,24 @@ class UnifiedExecutionEngine:
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
         native_decision = decision.evidence.get("native_decision")
         native_decision = native_decision if isinstance(native_decision, dict) else {}
+        if quantity is None or quantity <= 0:
+            return EngineResult(decision, None, None, ())
         if side is OrderSide.BUY and isinstance(native_decision.get("entry"), dict):
             entry_intent = native_decision["entry"]
             requested_add = entry_intent.get("requested_add_exposure_pct")
-            risk_evidence = native_decision.get("risk", {}).get("evidence", {})
-            single_limit = risk_evidence.get("single_bond_position_pct", {}).get("limit")
+            risk_result = native_decision.get("risk")
+            risk_evidence = (
+                risk_result.get("evidence", {})
+                if isinstance(risk_result, dict) else {}
+            )
+            single_exposure_evidence = (
+                risk_evidence.get("single_bond_position_pct", {})
+                if isinstance(risk_evidence, dict) else {}
+            )
+            single_limit = (
+                single_exposure_evidence.get("limit")
+                if isinstance(single_exposure_evidence, dict) else None
+            )
             current_exposure = context.risk_state.get("single_bond_position_pct")
             valid_sizing = (
                 isinstance(requested_add, (int, float)) and not isinstance(requested_add, bool)
