@@ -303,8 +303,11 @@ class UnifiedExecutionEngine:
             # order_quantity is the caller's maximum quantity under the remaining
             # account/risk budget. Scale it to this strategy tranche's share of
             # the remaining single-bond exposure allowance.
-            ratio = min(1.0, float(requested_add) / remaining_exposure)
-            quantity = (int(int(order_quantity or 0) * ratio) // 10) * 10
+            quantity = scale_reversal_entry_quantity(
+                int(order_quantity), requested_add_exposure_pct=float(requested_add),
+                current_exposure_pct=float(current_exposure),
+                single_bond_limit_pct=float(single_limit), lot_size=10,
+            )
             if quantity < 10:
                 blocked = ExecutionResult(
                     FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
@@ -323,10 +326,8 @@ class UnifiedExecutionEngine:
                     ("REVERSAL_EXIT_RATIO_INVALID",),
                 )
                 return EngineResult(decision, blocked, None, ())
-            requested = int(context.position_quantity * float(exit_ratio))
-            quantity = min(
-                context.position_quantity,
-                max(10, (requested // 10) * 10),
+            quantity = reversal_exit_quantity(
+                context.position_quantity, exit_ratio=float(exit_ratio), lot_size=10,
             )
         if quantity is None or quantity <= 0:
             return EngineResult(decision, None, None, ())
