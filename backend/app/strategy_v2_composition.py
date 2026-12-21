@@ -243,6 +243,33 @@ def native_review_context_builder() -> Any:
     return V2NativeReviewContextBuilder()
 
 
+def v1_paper_context_builder() -> Any:
+    from backend.strategy_v2.infrastructure.v1_paper_context_builder import V1PaperContextBuilder
+    return V1PaperContextBuilder(market_database_path())
+
+
+def realtime_paper_adapter() -> Any:
+    from backend.strategy_v2.application.decision_runtime import StrategyRuntime
+    from backend.strategy_v2.application.execution_model import NextBarExecutionModel
+    from backend.strategy_v2.application.unified_engine import (
+        RealtimePaperAdapter, UnifiedExecutionEngine,
+    )
+    engine = UnifiedExecutionEngine(
+        StrategyRuntime(strategy_repository(), suite_repository()),
+        NextBarExecutionModel(),
+        paper_account_repository(),
+    )
+    return RealtimePaperAdapter(engine)
+
+
+def paper_decision_service() -> Any:
+    from backend.strategy_v2.application.paper_decision_service import PaperDecisionService
+    return PaperDecisionService(
+        context_builder=v1_paper_context_builder(),
+        paper_adapter=realtime_paper_adapter(),
+    )
+
+
 def review_parity_service() -> Any:
     from backend.strategy_v2.application.review_parity_service import ReviewParityService
     return ReviewParityService()
@@ -272,5 +299,6 @@ __all__ = [
     "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "external_broker_evidence_ingestion_service", "backtest_review_parity_service", "backtest_run_replay_kline_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
+    "v1_paper_context_builder", "realtime_paper_adapter", "paper_decision_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
