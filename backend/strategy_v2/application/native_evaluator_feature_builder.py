@@ -69,7 +69,11 @@ def build_strategy_suite_feature_view(
     builders and must not be silently fabricated.
     """
     required_types = {"selection", "buy", "sell", "risk"}
-    if set(expressions) != required_types:
+    if not isinstance(expressions, Mapping):
+        raise ValueError("strategy_suite_expressions_must_be_mapping")
+    if set(expressions) != required_types or any(
+        not isinstance(expressions[key], Mapping) for key in required_types
+    ):
         raise ValueError("strategy_suite_expressions_must_include_selection_buy_sell_risk")
     checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
     feature_keys: set[str] = set()
