@@ -281,6 +281,43 @@ class StrategyRuntime:
         bindings = snapshot.get("bindings", {})
         if set(bindings) != {"selection", "buy", "sell", "risk"}:
             return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
+        # Resolve the frozen risk contract first so a hard-loss exit can run
+        # even when selection/buy/sell parity or market-feature gates are not ready.
+        if context.position_quantity > 0 and "risk" in bindings:
+            try:
+                risk_binding = bindings["risk"]
+                risk_version = self.strategy_repository.get_version(
+                    risk_binding["asset_id"], risk_binding["version"],
+                )
+                risk_metadata = risk_version.get("metadata", {})
+                risk_contract = (
+                    risk_metadata.get("native_contract")
+                    if isinstance(risk_metadata, Mapping) else None
+                )
+                if (
+                    risk_version.get("content_hash") == risk_binding.get("content_hash")
+                    and isinstance(risk_contract, Mapping)
+                ):
+                    validate_native_contract("risk", risk_contract)
+                    risk_limits = risk_contract.get("limits", {})
+                    loss_limit = risk_limits.get("max_trade_loss_pct") if isinstance(risk_limits, Mapping) else None
+                    estimated_loss = context.risk_state.get("estimated_loss_pct")
+                    if (
+                        isinstance(loss_limit, (int, float)) and not isinstance(loss_limit, bool)
+                        and isinstance(estimated_loss, (int, float)) and not isinstance(estimated_loss, bool)
+                        and math.isfinite(float(loss_limit)) and math.isfinite(float(estimated_loss))
+                        and float(estimated_loss) > float(loss_limit)
+                    ):
+                        return result(
+                            SignalType.SELL, "RISK_POLICY_EMERGENCY_EXIT_FEATURE_BYPASS",
+                            "账本标记亏损超过冻结风险版本的单笔上限；策略 parity/行情特征门禁不得阻止风险退出",
+                            bindings,
+                            {"estimated_loss_pct": float(estimated_loss),
+                             "max_trade_loss_pct": float(loss_limit),
+                             "feature_snapshot_bypassed": True},
+                        )
+            except (KeyError, TypeError, ValueError):
+                pass
         versions: dict[str, Mapping[str, Any]] = {}
         validations: dict[str, Any] = {}
         native_contracts: dict[str, Mapping[str, Any]] = {}
@@ -323,24 +360,6 @@ class StrategyRuntime:
                         SignalType.BLOCKED, "NATIVE_CONTRACT_INVALID",
                         f"{kind} 原生策略契约校验失败: {exc}", bindings,
                     )
-                if context.position_quantity > 0 and kind == "risk":
-                    limits = contract.get("limits", {}) if isinstance(contract, Mapping) else {}
-                    loss_limit = limits.get("max_trade_loss_pct") if isinstance(limits, Mapping) else None
-                    estimated_loss = context.risk_state.get("estimated_loss_pct")
-                    if (
-                        isinstance(loss_limit, (int, float)) and not isinstance(loss_limit, bool)
-                        and isinstance(estimated_loss, (int, float)) and not isinstance(estimated_loss, bool)
-                        and math.isfinite(float(loss_limit)) and math.isfinite(float(estimated_loss))
-                        and float(estimated_loss) > float(loss_limit)
-                    ):
-                        return result(
-                            SignalType.SELL, "RISK_POLICY_EMERGENCY_EXIT_FEATURE_BYPASS",
-                            "账本标记亏损超过该冻结风险版本的单笔上限；行情特征/策略 parity 门禁不得阻止风险退出",
-                            bindings,
-                            {"estimated_loss_pct": float(estimated_loss),
-                             "max_trade_loss_pct": float(loss_limit),
-                             "feature_snapshot_bypassed": True},
-                        )
                 parity = contract.get("parity", {}) if isinstance(contract, Mapping) else {}
                 gate = contract.get("execution_gate", {}) if isinstance(contract, Mapping) else {}
                 rule_mappings = contract.get("rule_mappings", []) if isinstance(contract, Mapping) else []
