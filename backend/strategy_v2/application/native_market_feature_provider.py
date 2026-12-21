@@ -332,15 +332,26 @@ class NativeMarketFeatureProvider:
             raise ValueError("native_feature_timeframes_invalid")
 
         snapshots: list[FeatureSnapshot] = []
+        requests_by_key = {}
         for asset, code in sorted(symbols.items()):
             for timeframe in periods:
-                request = self.market_data.indicator_request(
-                    asset=asset,
-                    code=str(code),
-                    timeframe=timeframe,
-                    as_of=as_of,
-                    limit=self.history_limit,
-                )
+                batch_reader = getattr(self.market_data, "indicator_requests", None)
+                if callable(batch_reader):
+                    batch = batch_reader(
+                        asset=asset, codes=(str(code),), timeframe=timeframe,
+                        as_of=as_of, limit=self.history_limit,
+                    )
+                    request = batch[str(code)]
+                else:
+                    request = self.market_data.indicator_request(
+                        asset=asset, code=str(code), timeframe=timeframe,
+                        as_of=as_of, limit=self.history_limit,
+                    )
+                requests_by_key[(asset, str(code), timeframe)] = request
+
+        for asset, code in sorted(symbols.items()):
+            for timeframe in periods:
+                request = requests_by_key[(asset, str(code), timeframe)]
                 request = _v1_session_filtered_request(request)
                 indicator = self.indicator_service.calculate(request)
                 if indicator.bar_timestamp is None:
