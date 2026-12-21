@@ -250,7 +250,12 @@ class CandidateUniverseSnapshotBuilder:
             except Exception as exc:
                 features, provenance, stock_linkage = {}, {}, None
                 reasons.append(f"MTF_FEATURES_UNAVAILABLE:{type(exc).__name__}")
-            hard_filter_config = contract_hard_filters = selection_contract.get("hard_filters")
+            contract_hard_filters = selection_contract.get("hard_filters")
+            if contract_hard_filters is None:
+                filters = selection_contract.get("filters")
+                contract_hard_filters = (
+                    filters.get("hard_filters") if isinstance(filters, Mapping) else None
+                )
             if isinstance(contract_hard_filters, Mapping):
                 hard_filter_config = {
                     key: value for key, value in contract_hard_filters.items()
