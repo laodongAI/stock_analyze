@@ -124,3 +124,48 @@ def test_execution_limits_must_stay_verified_through_close(tmp_path, monkeypatch
         as_of=datetime.fromisoformat("2026-04-01T09:40:00+08:00"))
     assert len(bars) == 2
     assert all(b.status_trusted and not b.limits_trusted for b in bars)
+
+
+def test_batch_market_read_matches_single_symbol_revisions_and_bars(tmp_path):
+    path = tmp_path / "batch-store.db"
+    _db(path)
+    with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO minute_bar VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("bond", "123002", "5", "2026-04-01 09:30:00", 100, 101, 99, 100.5, 900,
+                 "eastmoney_push2his", "手", "per_bar", "5"),
+                ("bond", "123002", "5", "2026-04-01 09:35:00", 100.5, 102, 100, 101.5, 1100,
+                 "eastmoney_push2his", "手", "per_bar", "5"),
+            ],
+        )
+    adapter = V1SQLiteMarketDataAdapter(str(path))
+    as_of = datetime(2026, 4, 1, 9, 40, tzinfo=timezone(timedelta(hours=8)))
+    batch = adapter.load_many(
+        asset="bond", codes=("123001", "123002", "123001"),
+        timeframe="5m", as_of=as_of,
+    )
+    assert set(batch) == {"123001", "123002"}
+    for code, loaded in batch.items():
+        single = adapter.load(asset="bond", code=code, timeframe="5m", as_of=as_of)
+        assert loaded.source_revision == single.source_revision
+        assert loaded.bars == single.bars
+        assert loaded.volume_metadata == single.volume_metadata
+
+
+def test_prefetched_indicator_requests_are_revision_scoped_and_reused(tmp_path, monkeypatch):
+    path = tmp_path / "prefetch-store.db"
+    _db(path)
+    adapter = V1SQLiteMarketDataAdapter(str(path))
+    as_of = datetime(2026, 4, 1, 9, 40, tzinfo=timezone(timedelta(hours=8)))
+    adapter.prefetch_indicator_requests(
+        asset="bond", codes=("123001",), timeframes=("5m",), as_of=as_of,
+    )
+    def fail_if_reloaded(**kwargs):
+        raise AssertionError("prefetched request should not issue another SQL read")
+    monkeypatch.setattr(adapter, "load", fail_if_reloaded)
+    request = adapter.indicator_request(
+        asset="bond", code="123001", timeframe="5m", as_of=as_of,
+    )
+    assert request.symbol == "123001"
+    assert request.source_revision
