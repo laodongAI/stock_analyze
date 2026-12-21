@@ -229,7 +229,7 @@
       "strategy_id": "cb_multi_tf_reversal_buy_v1",
       "name": "可转债多周期反转分级买入",
       "strategy_type": "buy",
-      "description": "5m先行反转触发20%试探仓；15m MACD进入红柱且DIF高于DEA后允许加至50%；确认趋势回踩支撑并重新转强后允许加至100%。30m/60m只决定仓位上限，不要求先行翻红。状态只由真实成交推进。",
+      "description": "5m先行反转触发10%试探仓；15m MACD进入红柱且DIF高于DEA后目标仓位可升至20%；已完成5m支撑回踩并重新转强后允许加至30%。30m/60m只决定仓位上限，不要求先行翻红。状态阶段从实际账本敞口推导，部分成交按剩余目标敞口补单。",
       "expression": {
         "type": "operator",
         "op": "AND",
