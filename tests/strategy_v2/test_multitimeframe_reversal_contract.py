@@ -183,7 +183,7 @@ class _SameSlotVolumeMarketData:
         bars = []
         for session_index, session in enumerate(sessions):
             for slot_index in range(10):
-                stamp = datetime.combine(session, time(9, 35 + slot_index * 5), tz)
+                stamp = datetime.combine(session, time(9, 35), tz) + timedelta(minutes=5 * slot_index)
                 close = 100 + len(bars)
                 volume = slot_volumes[session_index] if slot_index == 9 else 1000 + slot_index
                 bars.append(Bar(
