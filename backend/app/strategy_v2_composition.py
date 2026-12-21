@@ -243,6 +243,14 @@ def native_review_context_builder() -> Any:
     return V2NativeReviewContextBuilder()
 
 
+def point_in_time_bond_metadata_resolver() -> Any:
+    """Compose a read-only resolver over observed V1 profile/event/tick history."""
+    from backend.strategy_v2.infrastructure.v1_point_in_time_metadata import (
+        V1PointInTimeBondMetadataResolver,
+    )
+    return V1PointInTimeBondMetadataResolver(market_database_path())
+
+
 def candidate_universe_snapshot_builder(metadata_resolver: Any, *, top_n: int = 10) -> Any:
     """Compose the real V1 MTF loader; metadata remains an explicit point-in-time port."""
     from backend.strategy_v2.application.candidate_universe_snapshot import CandidateUniverseSnapshotBuilder
@@ -317,7 +325,7 @@ __all__ = [
     "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "external_broker_evidence_ingestion_service", "backtest_review_parity_service", "backtest_run_replay_kline_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
-    "candidate_universe_snapshot_builder", "v1_paper_context_builder",
+    "candidate_universe_snapshot_builder", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
