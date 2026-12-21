@@ -165,3 +165,30 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - 当前 Paper Builder 明确不附带 candidate_universe，provenance 标记 candidate_universe_status=not_attached_fail_closed、entry_authorized=false。因此它只补齐单债 Paper MTF 上下文的入口，不代表全市场候选池已完成；新开仓/加仓仍应被现有 market_snapshot/candidate_universe 门禁阻断。
 - 新增测试覆盖 Paper MTF Builder 的单 Bar/as_of/模式切换，以及 Paper 首次顶部减仓部分成交后重启恢复、清仓后状态重置。测试文件已提交但没有运行。
 - 仍未完成：真实全市场 Universe Provider/统一 market_snapshot 持久化/正股联动评分；Paper Builder 的生产装配和候选池注入；多 Worker 同 Bar 并发故障注入；历史 MTF 批量/增量缓存；用户本机数据库 dry-run；完整多标的历史回测与 V1/V2 parity。
+
+
+## 2026-12-21 后续执行记录：P0 Universe / Candidate Snapshot
+
+### 已提交的实现
+
+1. SQLiteV1UniverseRepository.upsert_universe() 现在在更新可变当前 universe 的同一事务内，追加 universe_snapshot_history 和 universe_member_snapshot 两张表。每日第一次成功同步形成不可变成员清单、捕获时间、schema version、成员数、内容哈希和 snapshot ID；同一天后续同步只更新当前清单，不覆盖已经捕获的历史快照。
+2. 新增 load_snapshot_as_of()：只返回不晚于查询日期的最近一份已观测成员快照，并在读取时核对成员数和内容哈希。没有历史记录返回 None，不会回退到当前 universe。新机制只从部署后开始积累，不能恢复部署前历史成分。
+3. UniverseRepository Port 和 BondUniverseQueryService.snapshot_as_of() 已暴露该读取能力。
+4. 新增 CandidateUniverseSnapshotBuilder：要求一个明确的 universe snapshot、market_snapshot_id、as_of、冻结选债评分合同、MTF特征加载器和 point-in-time 元数据解析器；统一验证 bond/stock/index 的 5m/15m/30m/60m 完成Bar、时间对齐、字段质量、正股映射、债券生命周期、流动性/规模/评级/强赎等硬过滤证据。
+5. 正股联动目前是债券/正股 5m、15m MACD柱方向一致性评分，并明确标记它不是收益相关系数。后续应增加收益率/相对强弱、趋势和行业联动，但不能把此简化代理描述成完整正股相关性模型。
+6. 候选排序复用 rank_candidates() 的冻结合同百分位和权重规则，而不是对不同量纲的原始因子简单求和；输出 Top-N、排除原因、字段级来源/质量、统一 market_snapshot_id 和内容哈希。
+7. 即使候选构建成功，也只有 native_evaluator_ready=true、parity=proven、execution_gate=approved 时才可能标记 entry_authorized。当前策略 JSON 的执行门禁仍为 blocked，因此真实策略不能开仓。
+
+### 本阶段明确缺口
+
+- universe_snapshot_history 只记录当前每日同步结果，从此之后可积累历史成员；没有历史成分明细的旧日期仍然不可回测。
+- 当前 universe 记录只有债券/正股代码、名称、行业和转股价，尚无完整 point-in-time amount、5日均额、剩余规模、溢价率、评级、强赎状态、ST/停牌/退市风险、到期月份等全部硬过滤字段。Candidate builder 通过必填 metadata_resolver 注入这些证据；缺失即排除，不能拿当前档案或当前行情回填。
+- 新增 V1AlignedCandidateFeatureLoader，可用只读 V1 MarketDataAdapter + NativeMarketFeatureProvider 为债券、正股、指数计算并对齐四周期特征；尚未装配真实历史元数据解析器和全市场批量任务。
+- 目前候选构建按债券逐个调用 Provider，尚未实现全市场批量读取/缓存；性能优化仍是 P1。
+- 以上代码及新增测试均已提交，但未运行测试、构建或 Actions。
+
+### 新增验收覆盖（待本机执行）
+
+- Universe 每日成员快照写入、同日不可变、as-of 不使用未来快照、哈希/成员数完整性。
+- Candidate Top-N 对同一输入确定性、市场快照绑定、缺少正股映射/元数据时排除、未来 Universe 快照拒绝。
+- Candidate entry_authorized 需要显式执行门禁审批；当前策略门禁 blocked 时保持 false。
