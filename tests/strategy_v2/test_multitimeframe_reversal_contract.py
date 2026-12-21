@@ -368,3 +368,19 @@ def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
         as_of=AS_OF,
     )
     assert valid == []
+
+    previous_bar_at_as_of = _explicit_feature_timeframe_issues(
+        {"sell": ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate({
+            "type": "operator",
+            "op": "LT",
+            "args": [
+                {"type": "feature", "key": "prev_macd_hist_60m"},
+                {"type": "literal", "value": 0.0},
+            ],
+        })},
+        {"prev_macd_hist_60m": {
+            "timeframe": "60m", "bar_timestamp": AS_OF.isoformat(),
+        }},
+        as_of=AS_OF,
+    )
+    assert "previous_feature_timestamp_not_before_as_of:prev_macd_hist_60m" in previous_bar_at_as_of
