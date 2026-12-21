@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
+from statistics import median
 from zoneinfo import ZoneInfo
 from typing import Mapping, Sequence
 
@@ -49,6 +50,39 @@ def _v1_session_filtered_request(request):
         include_unclosed_tail=request.include_unclosed_tail,
         volume_metadata=request.volume_metadata,
     )
+
+
+
+
+def _same_slot_volume_ratio(bars, timeframe: str, volume_metadata: Mapping[str, str]):
+    """Return (ratio, baseline, samples, trusted) for prior-session same-slot volume."""
+    if timeframe not in {"5m", "15m", "30m", "60m"} or not bars:
+        return None, None, 0, False
+    metadata = dict(volume_metadata or {})
+    expected_period = timeframe.removesuffix("m")
+    trusted = (
+        metadata.get("source") in {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
+        and metadata.get("unit") == "手"
+        and metadata.get("mode") == "per_bar"
+        and str(metadata.get("period") or "") == expected_period
+    )
+    if not trusted:
+        return None, None, 0, False
+
+    current = bars[-1]
+    current_local = current.timestamp.astimezone(EXCHANGE_TZ)
+    slot = current_local.strftime("%H:%M")
+    prior = [
+        bar.volume for bar in bars[:-1]
+        if bar.timestamp.astimezone(EXCHANGE_TZ).date() < current_local.date()
+        and bar.timestamp.astimezone(EXCHANGE_TZ).strftime("%H:%M") == slot
+    ][-10:]
+    if len(prior) < 3:
+        return None, None, len(prior), True
+    baseline = median(prior)
+    if not isinstance(baseline, (int, float)) or baseline <= 0:
+        return None, None, len(prior), True
+    return current.volume / baseline, float(baseline), len(prior), True
 
 
 DEFAULT_MAX_AGE = {
@@ -144,6 +178,14 @@ class NativeMarketFeatureProvider:
                 validity = dict(meta.get("feature_validity") or {})
                 freshness = dict(meta.get("feature_fresh") or {})
                 warmup = dict(meta.get("feature_warmup_complete") or {})
+                if timeframe in {"5m", "15m", "30m", "60m"}:
+                    same_slot_ratio, same_slot_baseline, same_slot_samples, volume_trusted = (
+                        _same_slot_volume_ratio(completed_bars, timeframe, request.volume_metadata)
+                    )
+                    values["volume_ratio_same_slot"] = same_slot_ratio
+                    validity["volume_ratio_same_slot"] = same_slot_ratio is not None
+                    freshness["volume_ratio_same_slot"] = fresh
+                    warmup["volume_ratio_same_slot"] = volume_trusted and same_slot_samples >= 3
                 for raw_key in ("open", "high", "low", "close", "volume"):
                     validity[raw_key] = True
                     freshness[raw_key] = fresh
@@ -162,6 +204,17 @@ class NativeMarketFeatureProvider:
                         "source_revision": indicator.source_revision,
                         "price_basis": indicator.price_basis,
                     }
+                    if feature_key == "volume_ratio_same_slot":
+                        feature_provenance[feature_key].update({
+                            "unit": "ratio",
+                            "volume_baseline": same_slot_baseline,
+                            "baseline_observations": same_slot_samples,
+                            "baseline_method": "median_prior_sessions_same_hhmm",
+                            "volume_source": request.volume_metadata.get("source"),
+                            "volume_unit": request.volume_metadata.get("unit"),
+                            "volume_mode": request.volume_metadata.get("mode"),
+                            "volume_period": request.volume_metadata.get("period"),
+                        })
                 snapshots.append(FeatureSnapshot(
                     asset_type=asset,
                     symbol=str(code),
