@@ -25,15 +25,15 @@ def _features(**overrides):
         "macd_hist_30m": -0.05, "macd_dif_30m": -0.04, "macd_dea_30m": -0.03,
         "macd_hist_60m": 0.03, "macd_dif_60m": 0.05, "macd_dea_60m": 0.02,
         "volume_ratio_same_slot_5m": 1.6,
-        "support_distance_pct_5m": 0.6,
-        "resistance_distance_pct_5m": 2.5,
+        "support_distance_pct_5m": 0.006,
+        "resistance_distance_pct_5m": 0.025,
         "risk_reward_to_resistance_5m": 2.2,
         "support_price_5m": 100.0,
         "close_5m": 101.0, "low_5m": 100.2,
         "volume_profile_support_5m": 100.0,
         "volume_profile_resistance_5m": 103.0,
-        "volume_profile_support_distance_pct_5m": 0.5,
-        "volume_profile_resistance_distance_pct_5m": 2.0,
+        "volume_profile_support_distance_pct_5m": 0.005,
+        "volume_profile_resistance_distance_pct_5m": 0.02,
         "close": 101.0,
     }
     values.update(overrides)
@@ -53,8 +53,8 @@ def _features(**overrides):
 def _buy_contract():
     return {"parameters": {
         "early_volume_ratio_min": 1.15,
-        "max_support_distance_pct": 1.5,
-        "min_resistance_space_pct": 1.0,
+        "max_support_distance_pct": 0.015,
+        "min_resistance_space_pct": 0.01,
         "min_reward_risk": 1.5,
         "trial_exposure_pct": 10.0,
         "confirmed_exposure_pct": 20.0,
@@ -172,7 +172,7 @@ def test_5m_dead_cross_trims_first_and_exits_after_first_trim_fill():
 def test_selection_factor_extraction_keeps_missing_evidence_as_none():
     factors = reversal_selection_factors(_features())
     assert factors["same_slot_volume_5m"] == 1.6
-    assert factors["support_proximity_5m"] == -0.6
+    assert factors["support_proximity_5m"] == -0.006
     features = _features()
     features["__meta__"]["feature_fresh"]["volume_ratio_same_slot_5m"] = False
     assert reversal_selection_factors(features)["same_slot_volume_5m"] is None
