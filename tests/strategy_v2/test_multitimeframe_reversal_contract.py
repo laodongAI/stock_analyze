@@ -137,23 +137,39 @@ def test_multitimeframe_feature_specs_are_explicit_and_versioned():
 class _SuiteFeatureProvider:
     def build(self, *, symbols, as_of, timeframes):
         offsets = {"5m": 0, "15m": 5, "30m": 10, "60m": 20}
+        periods = {"5m": 5, "15m": 15, "30m": 30, "60m": 60}
         output = []
         for timeframe in timeframes:
             values = {"macd_hist": 0.25, "prev_macd_hist": -0.1}
+            latest_stamp = as_of - timedelta(minutes=offsets[timeframe])
+            source_revision = f"suite-{timeframe}-r1"
+            common = {
+                "asset_type": "bond", "symbol": symbols["bond"],
+                "timeframe": timeframe, "source": "suite-test-provider",
+                "source_revision": source_revision, "price_basis": "raw",
+            }
+            provenance = {
+                "macd_hist": {**common, "bar_timestamp": latest_stamp.isoformat()},
+                "prev_macd_hist": {
+                    **common,
+                    "bar_timestamp": (latest_stamp - timedelta(minutes=periods[timeframe])).isoformat(),
+                },
+            }
             output.append(FeatureSnapshot(
                 asset_type="bond",
                 symbol=symbols["bond"],
                 timeframe=timeframe,
                 as_of=as_of,
-                bar_timestamp=as_of - timedelta(minutes=offsets[timeframe]),
+                bar_timestamp=latest_stamp,
                 source="suite-test-provider",
-                source_revision=f"suite-{timeframe}-r1",
+                source_revision=source_revision,
                 price_basis="raw",
                 closed_bar=True,
                 values=values,
                 feature_validity={key: True for key in values},
                 feature_fresh={key: True for key in values},
                 feature_warmup_complete={key: True for key in values},
+                feature_provenance=provenance,
             ))
         return tuple(output)
 
@@ -193,6 +209,9 @@ def test_suite_builder_derives_all_required_timeframes_from_four_expressions():
     assert features["macd_hist_15m"] == 0.25
     assert features["macd_hist_30m"] == 0.25
     assert features["macd_hist_60m"] == 0.25
+    assert features["__meta__"]["feature_provenance"]["prev_macd_hist_5m"]["bar_timestamp"] == (
+        AS_OF - timedelta(minutes=5)
+    ).isoformat()
     assert features["__meta__"]["timeframe"] == "5m"
     assert set(features["__meta__"]["timeframes"]) == {"5m", "15m", "30m", "60m"}
 
