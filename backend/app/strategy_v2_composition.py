@@ -243,6 +243,11 @@ def native_review_context_builder() -> Any:
     return V2NativeReviewContextBuilder()
 
 
+def market_snapshot_repository() -> Any:
+    from backend.strategy_v2.infrastructure.market_snapshot_repository import MarketSnapshotRepository
+    return MarketSnapshotRepository(strategy_database_path())
+
+
 def point_in_time_bond_metadata_resolver() -> Any:
     """Compose a read-only resolver over observed V1 profile/event/tick history."""
     from backend.strategy_v2.infrastructure.v1_point_in_time_metadata import (
@@ -325,7 +330,7 @@ __all__ = [
     "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "external_broker_evidence_ingestion_service", "backtest_review_parity_service", "backtest_run_replay_kline_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
-    "candidate_universe_snapshot_builder", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
+    "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
