@@ -205,10 +205,25 @@ class CandidateUniverseSnapshotBuilder:
                 reasons.extend(feature_issues)
                 if getattr(aligned, "as_of", None) != as_of:
                     reasons.append("ALIGNED_MARKET_ASOF_MISMATCH")
-                if not features.get("macd_hist_5m") is not None:
-                    reasons.append("BOND_5M_MACD_MISSING")
-                if features.get("volume_ratio_same_slot_5m") is None:
-                    reasons.append("SAME_SLOT_VOLUME_UNAVAILABLE")
+                required_feature_keys = (
+                    "macd_hist_5m", "macd_hist_15m", "volume_ratio_same_slot_5m",
+                    "support_distance_pct_5m", "resistance_distance_pct_5m",
+                    "risk_reward_to_resistance_5m",
+                    "volume_profile_support_distance_pct_5m",
+                    "volume_profile_resistance_distance_pct_5m",
+                    "support_touch_count_5m", "resistance_touch_count_5m",
+                    "stock_macd_hist_5m", "stock_macd_hist_15m",
+                )
+                for key in required_feature_keys:
+                    evidence = provenance.get(key)
+                    if features.get(key) is None:
+                        reasons.append(f"FEATURE_VALUE_MISSING:{key}")
+                    elif not isinstance(evidence, Mapping) or not (
+                        evidence.get("valid") is True
+                        and evidence.get("fresh") is True
+                        and evidence.get("warmup_complete") is True
+                    ):
+                        reasons.append(f"FEATURE_QUALITY_GATE_FAILED:{key}")
                 stock_linkage = self._stock_linkage(features)
                 if stock_linkage is None:
                     reasons.append("STOCK_LINKAGE_FEATURES_UNAVAILABLE")
