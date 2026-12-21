@@ -21,9 +21,13 @@ class PaperDecisionService:
     are attached; StrategyRuntime's candidate-universe gate must block new exposure.
     """
 
-    def __init__(self, *, context_builder: Any, paper_adapter: Any) -> None:
+    def __init__(
+        self, *, context_builder: Any, paper_adapter: Any,
+        candidate_snapshot_repository: Any | None = None,
+    ) -> None:
         self.context_builder = context_builder
         self.paper_adapter = paper_adapter
+        self.candidate_snapshot_repository = candidate_snapshot_repository
 
     def process_completed_bar(
         self,
@@ -37,6 +41,7 @@ class PaperDecisionService:
         account_id: str,
         strategy_expressions: Mapping[str, Mapping[str, Any]],
         candidate_snapshot: Mapping[str, Any] | None = None,
+        candidate_snapshot_id: str | None = None,
         participation_rate: float = 0.05,
         slippage_bps: float = 5.0,
         fee_rate: float = 0.0005,
@@ -61,8 +66,12 @@ class PaperDecisionService:
         context = built.context
         if context.execution_mode != "paper" or context.closed_bar is not True:
             raise ValueError("Paper context builder returned a non-Paper or open-Bar context")
+        if candidate_snapshot is None and candidate_snapshot_id and self.candidate_snapshot_repository is not None:
+            candidate_snapshot = self.candidate_snapshot_repository.load_candidate_snapshot(
+                candidate_snapshot_id
+            )
         candidates = ()
-        candidate_snapshot_id = None
+        attached_snapshot_id = None
         attached = False
         if isinstance(candidate_snapshot, Mapping):
             same_market = candidate_snapshot.get("market_snapshot_id") == market_snapshot_id
@@ -72,13 +81,13 @@ class PaperDecisionService:
             if same_market and same_as_of and snapshot_id and isinstance(rows, list):
                 if candidate_snapshot.get("entry_authorized") is True:
                     candidates = tuple(rows)
-                    candidate_snapshot_id = str(snapshot_id)
+                    attached_snapshot_id = str(snapshot_id)
                     attached = True
         features = dict(context.features)
         meta = dict(features.get("__meta__") or {})
         meta.update({
             "market_snapshot_id": market_snapshot_id,
-            "candidate_universe_snapshot_id": candidate_snapshot_id,
+            "candidate_universe_snapshot_id": attached_snapshot_id,
             "candidate_universe_attached": attached,
         })
         features["__meta__"] = meta
@@ -86,7 +95,7 @@ class PaperDecisionService:
             context,
             market_snapshot_id=market_snapshot_id,
             candidate_universe=candidates,
-            candidate_universe_snapshot_id=candidate_snapshot_id,
+            candidate_universe_snapshot_id=attached_snapshot_id,
             features=features,
         )
         if lease_guard is not None:
@@ -108,7 +117,7 @@ class PaperDecisionService:
             context_provenance={
                 **dict(built.provenance),
                 "market_snapshot_id": market_snapshot_id,
-                "candidate_universe_snapshot_id": candidate_snapshot_id,
+                "candidate_universe_snapshot_id": attached_snapshot_id,
                 "candidate_universe_attached": attached,
                 "new_entry_fail_closed": not attached,
             },
