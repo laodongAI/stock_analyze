@@ -157,3 +157,11 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 7. 所有统计必须使用样本外时间段和冻结版本；参数搜索需控制多重试验和过拟合风险。
 
 验收：回测数据完整性通过、无未来数据、费用滑点已计、账本对账通过、同输入 parity 差异可解释并达到审批门槛；否则 execution_ready 继续为 false。
+
+### 本轮续作增量（2026-12-21）
+
+- Paper 分批退出恢复：订单新增 decision_reason_code，旧 SQLite 表通过初始化迁移增加该列；订单提交幂等校验同时核对决策原因。新增 get_reversal_fill_state()，仅从不可变成交记录重建第一次顶部减仓状态，并与当前 paper_positions 数量对账。旧订单缺失原因且仍有残余持仓、账本数量不一致时返回 UNKNOWN；5m 顶部退出遇到 UNKNOWN 明确阻断。该方案不引入第二份可变状态源，重启后从 fills 重建。
+- Paper MTF Context Builder：新增 V1PaperContextBuilder，要求明确传入已完成 5m Bar、冻结四类策略表达式和快照身份；复用与历史回测相同的 V1BacktestContextBuilder/NativeMarketFeatureProvider 特征路径，强制恰好构建指定时点的一根 Bar，并把 execution_mode 设置为 paper。
+- 当前 Paper Builder 明确不附带 candidate_universe，provenance 标记 candidate_universe_status=not_attached_fail_closed、entry_authorized=false。因此它只补齐单债 Paper MTF 上下文的入口，不代表全市场候选池已完成；新开仓/加仓仍应被现有 market_snapshot/candidate_universe 门禁阻断。
+- 新增测试覆盖 Paper MTF Builder 的单 Bar/as_of/模式切换，以及 Paper 首次顶部减仓部分成交后重启恢复、清仓后状态重置。测试文件已提交但没有运行。
+- 仍未完成：真实全市场 Universe Provider/统一 market_snapshot 持久化/正股联动评分；Paper Builder 的生产装配和候选池注入；多 Worker 同 Bar 并发故障注入；历史 MTF 批量/增量缓存；用户本机数据库 dry-run；完整多标的历史回测与 V1/V2 parity。
