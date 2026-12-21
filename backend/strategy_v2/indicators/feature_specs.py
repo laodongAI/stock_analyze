@@ -302,7 +302,7 @@ def build_multi_timeframe_indicator_feature_specs(
                 feature_id=f"{feature_id}_{timeframe}",
                 semantic_version="1.0.0",
                 asset_scope=("bond",),
-                input_fields=("high", "low", "close", "timestamp"),
+                input_fields=("high", "low", "close", "bar_timestamp"),
                 input_timeframes=(timeframe,),
                 formula=formula,
                 parameters=(("left_bars", 3), ("right_bars", 2), ("touch_tolerance_pct", 0.003)),
@@ -319,7 +319,8 @@ def build_multi_timeframe_indicator_feature_specs(
                 unit_semantics=(
                     "source asset price" if unit == "price" else
                     "count of distinct exchange-local sessions" if unit == "count" else
-                    "dimensionless decimal ratio; 0.01 represents 1%"
+                    "dimensionless reward-to-risk multiple" if feature_id == "risk_reward_to_resistance" else
+                    "dimensionless decimal fraction; 0.01 represents 1%"
                 ),
             ))
         output.append(FeatureSpec(
