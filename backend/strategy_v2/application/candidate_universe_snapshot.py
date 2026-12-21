@@ -229,6 +229,18 @@ class CandidateUniverseSnapshotBuilder:
                 "history_days": int(history_days),
                 "price": _finite(features.get("close_5m")),
                 "premium_pct": _finite(metadata.get("premium_pct")),
+                "is_redeem_announced": metadata.get("is_redeem_announced"),
+                "redeem_days_remaining": _finite(metadata.get("redeem_days_remaining")),
+                "avg_amount_5d": _finite(metadata.get("avg_amount_5d")),
+                "remaining_size": _finite(metadata.get("remaining_size")),
+                "is_stock_st": metadata.get("is_stock_st"),
+                "credit_rating": metadata.get("credit_rating"),
+                "delisting_risk": metadata.get("delisting_risk"),
+                "is_suspended": metadata.get("is_suspended"),
+                "months_to_maturity": _finite(metadata.get("months_to_maturity")),
+                "failed_repricing_consecutive_limit_down": _finite(
+                    metadata.get("failed_repricing_consecutive_limit_down")
+                ),
                 "lifecycle_status": lifecycle,
                 "industry": raw_member.get("industry"),
                 "stock_linkage": stock_linkage,
