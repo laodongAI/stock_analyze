@@ -113,6 +113,7 @@ class SQLitePaperAccountRepository:
                     "max_wait_bars": "INTEGER NOT NULL DEFAULT 3",
                     "bars_waited": "INTEGER NOT NULL DEFAULT 0",
                     "last_processed_bar_timestamp": "TEXT",
+                    "decision_reason_code": "TEXT NOT NULL DEFAULT ''",
                 }
                 for column, definition in order_migrations.items():
                     if column not in order_columns:
@@ -178,6 +179,7 @@ class SQLitePaperAccountRepository:
                   idempotency_key TEXT NOT NULL UNIQUE, signal_timestamp TEXT NOT NULL,
                   strategy_version TEXT NOT NULL, limit_price REAL NOT NULL,
                   fee_rate REAL NOT NULL, reserved_cash REAL NOT NULL DEFAULT 0,
+                  decision_reason_code TEXT NOT NULL DEFAULT '',
                   created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS paper_fills(
                   fill_id TEXT PRIMARY KEY,
@@ -332,7 +334,8 @@ class SQLitePaperAccountRepository:
                      symbol: str, side: str, quantity: int, limit_price: float,
                      fee_rate: float, idempotency_key: str, signal_timestamp: datetime,
                      strategy_version: str, participation_rate: float = 0.05,
-                     slippage_bps: float = 5.0, max_wait_bars: int = 3) -> dict[str, Any]:
+                     slippage_bps: float = 5.0, max_wait_bars: int = 3,
+                     decision_reason_code: str = '') -> dict[str, Any]:
         numeric = (limit_price, fee_rate, participation_rate, slippage_bps)
         if (side not in {"BUY", "SELL"} or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
@@ -340,8 +343,9 @@ class SQLitePaperAccountRepository:
                 or slippage_bps < 0 or slippage_bps >= 10000
                 or not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1):
             raise ValueError("订单参数无效")
-        if not idempotency_key or not run_id or not snapshot_id or not strategy_version:
-            raise ValueError("订单必须绑定幂等键、run、snapshot 和策略版本")
+        if (not idempotency_key or not run_id or not snapshot_id or not strategy_version
+                or not isinstance(decision_reason_code, str)):
+            raise ValueError("订单必须绑定幂等键、run、snapshot、策略版本和有效决策原因")
         if signal_timestamp.tzinfo is None:
             raise ValueError("signal_timestamp 必须包含时区")
         with closing(self._connect()) as db:
@@ -387,12 +391,12 @@ class SQLitePaperAccountRepository:
             db.execute("""INSERT INTO paper_orders
                 (order_id,account_id,run_id,snapshot_id,symbol,side,quantity,remaining_quantity,
                  status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,reserved_cash,created_at,
-                 participation_rate,slippage_bps,max_wait_bars,bars_waited,last_processed_bar_timestamp)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 participation_rate,slippage_bps,max_wait_bars,bars_waited,last_processed_bar_timestamp,decision_reason_code)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (order_id, account_id, run_id, snapshot_id, symbol, side, quantity, quantity,
                  "open", idempotency_key, signal_timestamp.isoformat(), strategy_version,
                  limit_price, fee_rate, reserve, now, participation_rate, slippage_bps,
-                 max_wait_bars, 0, None))
+                 max_wait_bars, 0, None, decision_reason_code.strip()))
             self._event(db, account_id, "ORDER_SUBMITTED", order_id, 0,
                         quantity if side == "SELL" else 0, f"order:{idempotency_key}",
                         {"order_id": order_id, "symbol": symbol, "side": side,
@@ -905,6 +909,40 @@ class SQLitePaperAccountRepository:
             }
             for row in rows
         ]
+
+    def get_reversal_fill_state(self, account_id: str, symbol: str) -> dict[str, Any]:
+        """Rebuild reversal exit state from immutable fills; safe across restart/replay."""
+        if not account_id or not symbol:
+            raise ValueError("account_id and symbol are required")
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT f.quantity,o.side,o.decision_reason_code
+                   FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
+                   WHERE o.account_id=? AND o.symbol=?
+                   ORDER BY f.execution_sequence,f.timestamp,f.fill_id""",
+                (account_id, symbol),
+            ).fetchall()
+        quantity = 0
+        first_exit_filled = False
+        for row in rows:
+            filled = int(row["quantity"])
+            if row["side"] == "BUY":
+                quantity += filled
+            elif row["side"] == "SELL":
+                if filled > quantity:
+                    raise AccountError("成交账本卖出数量超过持仓，反转状态不可恢复")
+                quantity -= filled
+                if row["decision_reason_code"] == "5M_TOP_REVERSAL_TRIM" and quantity > 0:
+                    first_exit_filled = True
+                if quantity == 0:
+                    first_exit_filled = False
+            else:
+                raise AccountError("成交账本包含未知方向，反转状态不可恢复")
+        return {
+            "position_quantity_from_fills": quantity,
+            "first_exit_filled": first_exit_filled if quantity > 0 else False,
+            "recovered_from_immutable_fills": True,
+        }
 
     def list_account_fills(
         self, account_id: str, *, run_id: str | None = None,
