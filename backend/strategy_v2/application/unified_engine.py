@@ -247,6 +247,7 @@ class UnifiedExecutionEngine:
             progressed = self.accounts.expire_order(
                 order["order_id"],
                 idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+                worker_fence=worker_fence,
             )
         else:
             progressed = self.accounts.get_order(order["order_id"])
@@ -273,7 +274,7 @@ class UnifiedExecutionEngine:
             last = order.get("last_processed_bar_timestamp")
             if last is not None and completed_bar.timestamp <= datetime.fromisoformat(last):
                 continue
-            outcomes.append(self._process_order_bar(order, completed_bar))
+            outcomes.append(self._process_order_bar(order, completed_bar, worker_fence=worker_fence))
         return outcomes
 
     def process_bar(self, context: DecisionContext, *, account_id: str,
