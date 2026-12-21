@@ -80,6 +80,34 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -113,7 +141,9 @@
             "volume_ratio_same_slot_5m",
             "support_distance_pct_5m",
             "resistance_distance_pct_5m",
-            "risk_reward_to_resistance_5m"
+            "risk_reward_to_resistance_5m",
+            "volume_profile_support_distance_pct_5m",
+            "volume_profile_resistance_distance_pct_5m"
           ],
           "required_timeframes": [
             "5m",
@@ -143,19 +173,19 @@
           "score_factors": [
             {
               "factor": "oversold_15m",
-              "weight": 0.15
+              "weight": 0.1
             },
             {
               "factor": "early_momentum_5m",
-              "weight": 0.25
-            },
-            {
-              "factor": "same_slot_volume_5m",
               "weight": 0.2
             },
             {
-              "factor": "support_proximity_5m",
+              "factor": "same_slot_volume_5m",
               "weight": 0.15
+            },
+            {
+              "factor": "support_proximity_5m",
+              "weight": 0.1
             },
             {
               "factor": "upside_space_5m",
@@ -164,6 +194,14 @@
             {
               "factor": "reward_risk_5m",
               "weight": 0.15
+            },
+            {
+              "factor": "volume_profile_support_proximity_5m",
+              "weight": 0.1
+            },
+            {
+              "factor": "volume_profile_resistance_space_5m",
+              "weight": 0.1
             }
           ],
           "required_factor_evidence": [
@@ -172,7 +210,9 @@
             "same_slot_volume_5m",
             "support_proximity_5m",
             "upside_space_5m",
-            "reward_risk_5m"
+            "reward_risk_5m",
+            "volume_profile_support_proximity_5m",
+            "volume_profile_resistance_space_5m"
           ],
           "required_evidence": [
             "candidate_universe",
@@ -379,6 +419,34 @@
                 ]
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1
+              }
+            ]
           }
         ]
       },
@@ -427,7 +495,11 @@
             "resistance_distance_pct_5m",
             "risk_reward_to_resistance_5m",
             "support_price_5m",
-            "close_5m"
+            "close_5m",
+            "volume_profile_support_5m",
+            "volume_profile_resistance_5m",
+            "volume_profile_support_distance_pct_5m",
+            "volume_profile_resistance_distance_pct_5m"
           ],
           "required_timeframes": [
             "5m",
@@ -579,6 +651,20 @@
                 "key": "support_price_5m"
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "close_5m"
+              },
+              {
+                "type": "feature",
+                "key": "volume_profile_support_5m"
+              }
+            ]
           }
         ]
       },
@@ -620,7 +706,11 @@
             "prev_macd_dea_15m",
             "support_price_5m",
             "close_5m",
-            "resistance_distance_pct_5m"
+            "resistance_distance_pct_5m",
+            "volume_profile_support_5m",
+            "volume_profile_resistance_5m",
+            "volume_profile_support_distance_pct_5m",
+            "volume_profile_resistance_distance_pct_5m"
           ],
           "required_timeframes": [
             "5m",
@@ -718,6 +808,34 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -747,7 +865,11 @@
           "required_features": [
             "support_distance_pct_5m",
             "risk_reward_to_resistance_5m",
-            "volume_ratio_same_slot_5m"
+            "volume_ratio_same_slot_5m",
+            "volume_profile_support_5m",
+            "volume_profile_resistance_5m",
+            "volume_profile_support_distance_pct_5m",
+            "volume_profile_resistance_distance_pct_5m"
           ],
           "required_timeframes": [
             "5m"
