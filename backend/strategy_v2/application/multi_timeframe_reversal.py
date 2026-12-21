@@ -216,12 +216,12 @@ def evaluate_reversal_entry(
                 return {
                     "action": "HOLD", "phase": "TREND_HOLD",
                     "reason_code": "WAIT_TREND_RETEST",
-                    "target_exposure_pct": min(20.0, trend_cap * 30.0),
+                    "target_exposure_pct": float(state.get("filled_exposure_pct", 20.0)),
                     "requested_add_exposure_pct": 0.0, "trend_grade": trend,
                     "evidence": {"retest_held": retest, "trend_grade": trend},
                 }
             target = min(float(params.get("full_exposure_pct", 30.0)), trend_cap * 100.0)
-            current = float(state.get("filled_exposure_pct", 50.0))
+            current = float(state.get("filled_exposure_pct", 20.0))
             return {
                 "action": "BUY", "phase": "TREND_HOLD",
                 "reason_code": "PULLBACK_HOLD_ADD",
@@ -271,7 +271,14 @@ def evaluate_reversal_exit(
         dea5 = _number(features, "macd_dea_5m")
         hist15 = _number(features, "macd_hist_15m")
         prev_hist15 = _number(features, "prev_macd_hist_15m")
-        resistance_distance = _number(features, "resistance_distance_pct_5m")
+        swing_resistance_distance = _number(features, "resistance_distance_pct_5m")
+        profile_resistance_distance = _optional_number(
+            features, "volume_profile_resistance_distance_pct_5m",
+        )
+        resistance_distance = (
+            min(swing_resistance_distance, profile_resistance_distance)
+            if profile_resistance_distance is not None else swing_resistance_distance
+        )
 
         if close5 < support:
             return {"action": "EXIT", "reason_code": "SUPPORT_STRUCTURE_BROKEN",
