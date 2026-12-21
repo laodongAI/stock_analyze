@@ -140,6 +140,111 @@ def _confirmed_swing_structure(
     return values, evidence
 
 
+def _bar_volume_profile(
+    bars,
+    timeframe: str,
+    volume_metadata: Mapping[str, str],
+    *,
+    lookback_bars: int = 120,
+    value_area_ratio: float = 0.70,
+):
+    """Approximate volume-at-price from completed OHLCV bars.
+
+    Each bar's volume is assigned to its HLC3 typical-price bin. This is a
+    bar-level proxy, not tick-level traded volume distribution; provenance
+    explicitly records the approximation and source-volume trust contract.
+    """
+    keys = (
+        "volume_profile_poc", "volume_area_high", "volume_area_low",
+        "volume_node_above", "volume_node_below", "volume_profile_support",
+        "volume_profile_resistance", "volume_profile_support_distance_pct",
+        "volume_profile_resistance_distance_pct", "volume_profile_coverage",
+    )
+    empty = {key: None for key in keys}
+    metadata = dict(volume_metadata or {})
+    expected_period = timeframe.removesuffix("m")
+    trusted = (
+        timeframe in {"5m", "15m", "30m", "60m"}
+        and metadata.get("source") in {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
+        and metadata.get("unit") == "手"
+        and metadata.get("mode") == "per_bar"
+        and str(metadata.get("period") or "") == expected_period
+    )
+    rows = tuple(bars)[-lookback_bars:]
+    if not trusted or len(rows) < 20:
+        return empty, {
+            "warmup_complete": False, "trusted_volume": trusted,
+            "bar_count": len(rows), "method": "completed_bar_hlc3_volume_proxy",
+        }
+    close = float(rows[-1].close)
+    bin_size = max(0.01, close * 0.001)
+    histogram: dict[int, float] = {}
+    total_volume = 0.0
+    valid_bars = 0
+    for bar in rows:
+        volume = float(bar.volume)
+        typical = (float(bar.high) + float(bar.low) + float(bar.close)) / 3.0
+        if not all(math.isfinite(value) for value in (volume, typical)) or volume <= 0:
+            continue
+        index = int(round(typical / bin_size))
+        histogram[index] = histogram.get(index, 0.0) + volume
+        total_volume += volume
+        valid_bars += 1
+    if valid_bars < 20 or total_volume <= 0 or not histogram:
+        return empty, {
+            "warmup_complete": False, "trusted_volume": True,
+            "bar_count": valid_bars, "method": "completed_bar_hlc3_volume_proxy",
+        }
+    poc_index = max(histogram, key=lambda index: (histogram[index], -index))
+    indices = sorted(histogram)
+    position = indices.index(poc_index)
+    selected = {poc_index}
+    accumulated = histogram[poc_index]
+    left, right = position - 1, position + 1
+    target = total_volume * value_area_ratio
+    while accumulated < target and (left >= 0 or right < len(indices)):
+        left_volume = histogram[indices[left]] if left >= 0 else -1.0
+        right_volume = histogram[indices[right]] if right < len(indices) else -1.0
+        if right_volume > left_volume:
+            selected.add(indices[right]); accumulated += right_volume; right += 1
+        else:
+            selected.add(indices[left]); accumulated += left_volume; left -= 1
+    area_low = min(selected) * bin_size
+    area_high = max(selected) * bin_size
+    poc = poc_index * bin_size
+    below = [(idx, vol) for idx, vol in histogram.items() if idx * bin_size < close]
+    above = [(idx, vol) for idx, vol in histogram.items() if idx * bin_size > close]
+    node_below = max(below, key=lambda item: (item[1], item[0]))[0] * bin_size if below else None
+    node_above = max(above, key=lambda item: (item[1], -item[0]))[0] * bin_size if above else None
+    support_candidates = [value for value in (area_low, node_below) if value <= close]
+    resistance_candidates = [value for value in (area_high, node_above) if value > close]
+    support = max(support_candidates) if support_candidates else None
+    resistance = min(resistance_candidates) if resistance_candidates else None
+    values = {
+        "volume_profile_poc": poc,
+        "volume_area_high": area_high,
+        "volume_area_low": area_low,
+        "volume_node_above": node_above,
+        "volume_node_below": node_below,
+        "volume_profile_support": support,
+        "volume_profile_resistance": resistance,
+        "volume_profile_support_distance_pct": (
+            (close - support) / close if support is not None and close > 0 else None
+        ),
+        "volume_profile_resistance_distance_pct": (
+            (resistance - close) / close if resistance is not None and close > 0 else None
+        ),
+        "volume_profile_coverage": valid_bars / len(rows),
+    }
+    return values, {
+        "warmup_complete": True, "trusted_volume": True,
+        "bar_count": len(rows), "valid_bar_count": valid_bars,
+        "method": "completed_bar_hlc3_volume_proxy",
+        "bin_size": bin_size, "value_area_ratio": value_area_ratio,
+        "poc_bin": poc_index, "selected_value_area_bins": sorted(selected),
+    }
+
+
 def _same_slot_volume_ratio(bars, timeframe: str, volume_metadata: Mapping[str, str]):
     """Return (ratio, baseline, samples, trusted) for prior-session same-slot volume."""
     if timeframe not in {"5m", "15m", "30m", "60m"} or not bars:
@@ -279,6 +384,14 @@ class NativeMarketFeatureProvider:
                         validity[structure_key] = structure_value is not None
                         freshness[structure_key] = fresh
                         warmup[structure_key] = structure_evidence["warmup_complete"]
+                    profile_values, profile_evidence = _bar_volume_profile(
+                        completed_bars, timeframe, request.volume_metadata,
+                    )
+                    values.update(profile_values)
+                    for profile_key, profile_value in profile_values.items():
+                        validity[profile_key] = profile_value is not None
+                        freshness[profile_key] = fresh
+                        warmup[profile_key] = profile_evidence["warmup_complete"]
                 for raw_key in ("open", "high", "low", "close", "volume"):
                     validity[raw_key] = True
                     freshness[raw_key] = fresh
@@ -327,6 +440,20 @@ class NativeMarketFeatureProvider:
                             "lookback_left_bars": 3,
                             "confirmation_right_bars": 2,
                             "touch_tolerance_pct": 0.003,
+                        })
+                    if feature_key.startswith("volume_profile_") or feature_key in {
+                        "volume_area_high", "volume_area_low", "volume_node_above",
+                        "volume_node_below", "volume_profile_support",
+                        "volume_profile_resistance",
+                    }:
+                        feature_provenance[feature_key].update({
+                            "unit": "ratio" if feature_key.endswith("_pct") or feature_key.endswith("_coverage") else "price",
+                            "method": profile_evidence["method"],
+                            "lookback_bars": 120,
+                            "volume_unit": request.volume_metadata.get("unit"),
+                            "volume_mode": request.volume_metadata.get("mode"),
+                            "volume_period": request.volume_metadata.get("period"),
+                            "value_area_ratio": profile_evidence.get("value_area_ratio"),
                         })
                 snapshots.append(FeatureSnapshot(
                     asset_type=asset,
