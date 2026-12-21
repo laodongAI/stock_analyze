@@ -241,6 +241,14 @@ class UnifiedExecutionEngine:
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
+        pending_same_side = next((
+            order for order in self.accounts.list_open_orders(
+                account_id, run_id=context.run_id, symbol=context.symbol,
+            )
+            if order.get("side") == side.value
+        ), None)
+        if pending_same_side is not None:
+            return EngineResult(decision, None, pending_same_side, ())
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
         native_decision = decision.evidence.get("native_decision")
         native_decision = native_decision if isinstance(native_decision, dict) else {}
