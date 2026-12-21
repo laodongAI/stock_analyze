@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.application.native_market_feature_provider import NativeMarketFeatureProvider
+from backend.strategy_v2.application.native_evaluator_feature_builder import build_strategy_suite_feature_view
 from backend.strategy_v2.infrastructure.v1_market_data_adapter import V1SQLiteMarketDataAdapter
 from backend.strategy_v2.infrastructure.v1_strategy_feature_provider import V1StrategyFeatureProvider
 
@@ -70,6 +72,9 @@ class V1BacktestContextBuilder:
         self.features = V1StrategyFeatureProvider(self.database_path)
         self.risk_state_resolver = risk_state_resolver
         self.history_limit = max(100, min(int(history_limit), 20000))
+        self.native_features = NativeMarketFeatureProvider(
+            self.market, history_limit=self.history_limit,
+        )
 
     @staticmethod
     def _local(value: datetime, field: str) -> datetime:
@@ -188,6 +193,7 @@ class V1BacktestContextBuilder:
         run_id: str,
         snapshot_id: str,
         index_code: str | None = None,
+        strategy_expressions: Mapping[str, Mapping] | None = None,
     ) -> BuiltBacktestInputs:
         selected_index_code = self.index_code if index_code is None else str(index_code).strip()
         if index_code is not None and not selected_index_code:
@@ -260,6 +266,78 @@ class V1BacktestContextBuilder:
                 raise V1ContextContractError("特征 as_of 与当前 Bar 时间不一致")
             if meta.get("fresh") is not True or meta.get("validity") != "valid":
                 raise V1ContextMarketDataError(f"{bar.timestamp.isoformat()} 特征质量未通过")
+            if strategy_expressions is not None:
+                if timeframe != "5m":
+                    raise V1ContextContractError(
+                        "多周期反转策略必须以 5m 已完成 Bar 作为主决策周期"
+                    )
+                try:
+                    mtf_features = build_strategy_suite_feature_view(
+                        self.native_features,
+                        symbols={"bond": str(bond_code)},
+                        expressions=strategy_expressions,
+                        as_of=bar.timestamp,
+                    )
+                except (TypeError, ValueError, KeyError) as exc:
+                    raise V1ContextMarketDataError(
+                        f"{bar.timestamp.isoformat()} 多周期策略特征不可用: {type(exc).__name__}"
+                    ) from exc
+                mtf_meta = mtf_features.get("__meta__", {})
+                if not isinstance(mtf_meta, Mapping):
+                    raise V1ContextContractError("多周期特征缺少元数据")
+                try:
+                    mtf_bar_timestamp = datetime.fromisoformat(
+                        str(mtf_meta.get("bar_timestamp", "")).replace("Z", "+00:00")
+                    )
+                    mtf_as_of = datetime.fromisoformat(
+                        str(mtf_meta.get("as_of", "")).replace("Z", "+00:00")
+                    )
+                except ValueError as exc:
+                    raise V1ContextContractError("多周期特征时间戳无效") from exc
+                if mtf_bar_timestamp != bar.timestamp or mtf_as_of != bar.timestamp:
+                    raise V1ContextContractError(
+                        "多周期特征的主 5m Bar/as_of 与历史回测决策 Bar 不一致"
+                    )
+                merged_features = dict(features)
+                merged_meta = dict(meta)
+                for feature_key, feature_value in mtf_features.items():
+                    if feature_key != "__meta__":
+                        merged_features[feature_key] = feature_value
+                for quality_key in (
+                    "feature_validity", "feature_fresh",
+                    "feature_warmup_complete", "feature_provenance",
+                ):
+                    legacy_values = merged_meta.get(quality_key, {})
+                    mtf_values = mtf_meta.get(quality_key, {})
+                    merged_meta[quality_key] = {
+                        **(dict(legacy_values) if isinstance(legacy_values, Mapping) else {}),
+                        **(dict(mtf_values) if isinstance(mtf_values, Mapping) else {}),
+                    }
+                core_keys = (
+                    "macd_hist_5m", "macd_dif_5m", "macd_dea_5m",
+                    "macd_hist_15m", "macd_dif_15m", "macd_dea_15m",
+                )
+                merged_meta.update({
+                    "source": "v1_sqlite_plus_native_mtf",
+                    "source_revision": str(mtf_meta.get("source_revision") or meta.get("source_revision")),
+                    "price_basis": str(meta.get("price_basis") or mtf_meta.get("price_basis")),
+                    "timeframe": "5m",
+                    "bar_timestamp": str(mtf_meta["bar_timestamp"]),
+                    "as_of": str(mtf_meta["as_of"]),
+                    "closed_bar": mtf_meta.get("closed_bar") is True,
+                    "fresh": all(merged_meta["feature_fresh"].get(key) is True for key in core_keys),
+                    "validity": (
+                        "valid" if all(merged_meta["feature_validity"].values()) else "partial"
+                    ),
+                    "warmup_complete": all(
+                        merged_meta["feature_warmup_complete"].get(key) is True for key in core_keys
+                    ),
+                    "native_feature_timeframes": mtf_meta.get("timeframes", {}),
+                    "native_feature_assembly": "strategy_expression_feature_specs",
+                })
+                merged_features["__meta__"] = merged_meta
+                features = merged_features
+                meta = merged_meta
             # Account-dependent risk is intentionally deferred to BacktestRunner,
             # which derives it from the sequential paper ledger and as-of market marks.
             # An optional resolver may add independently sourced historical controls,
