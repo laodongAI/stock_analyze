@@ -191,7 +191,12 @@ class V1PointInTimeBondMetadataResolver:
             if row["event_type"] in {"call", "redemption"}
             and row["announced_date"] and str(row["announced_date"]) <= date_key
         ]
-        is_redeem_announced = bool(announced_events) if event_rows else None
+        has_call_event_observation = any(
+            row["event_type"] in {"call", "redemption"} for row in event_rows
+        )
+        is_redeem_announced = (
+            bool(announced_events) if has_call_event_observation else None
+        )
         evidence(
             "is_redeem_announced", is_redeem_announced,
             "bond_profile_event_history.announced_date",
