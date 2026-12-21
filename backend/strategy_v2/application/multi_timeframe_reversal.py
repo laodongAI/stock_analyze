@@ -126,11 +126,11 @@ def evaluate_reversal_entry(
         volume_ok = volume_ratio >= float(params.get("early_volume_ratio_min", 1.15))
         support_ok = (
             0 <= support_distance <= float(params.get("max_support_distance_pct", 0.015))
-            and 0 <= profile_support_distance <= float(params.get("max_support_distance_pct", 1.5))
+            and 0 <= profile_support_distance <= float(params.get("max_support_distance_pct", 0.015))
         )
         space_ok = (
             resistance_distance >= float(params.get("min_resistance_space_pct", 0.01))
-            and profile_resistance_distance >= float(params.get("min_resistance_space_pct", 1.0))
+            and profile_resistance_distance >= float(params.get("min_resistance_space_pct", 0.01))
             and reward_risk >= float(params.get("min_reward_risk", 1.5))
         )
         confirmation = (
