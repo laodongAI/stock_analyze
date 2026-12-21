@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping, Sequence
 from backend.strategy_v2.application.multi_timeframe_reversal import (
     reversal_selection_factors,
 )
+from backend.strategy_v2.application.selection_scoring import rank_candidates
 
 REQUIRED_TIMEFRAMES = ("5m", "15m", "30m", "60m")
 REQUIRED_ASSETS = ("bond", "stock", "index")
@@ -148,6 +149,7 @@ class CandidateUniverseSnapshotBuilder:
         universe_snapshot: Mapping[str, Any],
         market_snapshot_id: str,
         as_of: datetime,
+        selection_contract: Mapping[str, Any],
     ) -> dict[str, Any]:
         if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
             raise CandidateUniverseContractError("candidate_as_of_timezone_missing")
@@ -160,6 +162,8 @@ class CandidateUniverseSnapshotBuilder:
             raise CandidateUniverseContractError("universe_snapshot_is_future_or_missing")
         universe_id = str(universe_snapshot.get("snapshot_id") or "")
         members = universe_snapshot.get("members")
+        if not isinstance(selection_contract, Mapping):
+            raise CandidateUniverseContractError("selection_contract_missing")
         if not universe_id or not isinstance(members, Sequence) or isinstance(members, (str, bytes)):
             raise CandidateUniverseContractError("universe_snapshot_identity_or_members_missing")
         if len(members) != int(universe_snapshot.get("member_count", -1)):
@@ -223,6 +227,8 @@ class CandidateUniverseSnapshotBuilder:
                 "stock_name": str(raw_member.get("stock_name") or ""),
                 "amount": amount,
                 "history_days": int(history_days),
+                "price": _finite(features.get("close_5m")),
+                "premium_pct": _finite(metadata.get("premium_pct")),
                 "lifecycle_status": lifecycle,
                 "industry": raw_member.get("industry"),
                 "stock_linkage": stock_linkage,
@@ -233,20 +239,32 @@ class CandidateUniverseSnapshotBuilder:
                 "universe_snapshot_id": universe_id,
                 "as_of": as_of.isoformat(),
             })
-        # Stable deterministic ordering; missing factors sort behind valid values.
-        ranked = sorted(
-            eligible,
-            key=lambda item: (
-                -sum(_finite(value) or 0.0 for value in item["factor_values"].values()),
-                item["symbol"],
-            ),
+        # Use the same frozen percentile/weight semantics as the decision pipeline.
+        contract = dict(selection_contract)
+        contract["target_count"] = min(int(contract.get("target_count", self.top_n)), self.top_n)
+        contract["max_count"] = min(int(contract.get("max_count", contract["target_count"])), self.top_n)
+        contract["min_count"] = min(int(contract.get("min_count", 1)), contract["target_count"])
+        ranked_result = rank_candidates(
+            contract, eligible, snapshot_id=market_snapshot_id,
         )
-        selected = ranked[:self.top_n]
+        selected_by_symbol = {item["symbol"]: item for item in eligible}
+        selected = []
+        for scored in ranked_result.selected:
+            row = dict(selected_by_symbol[scored["symbol"]])
+            row["selection_score"] = scored["score"]
+            row["factor_scores"] = scored["factor_scores"]
+            selected.append(row)
+        excluded.extend(
+            {"symbol": item["symbol"], "reasons": item["reasons"]}
+            for item in ranked_result.excluded
+        )
         payload = {
             "market_snapshot_id": market_snapshot_id,
             "universe_snapshot_id": universe_id,
             "as_of": as_of.isoformat(),
             "top_n": self.top_n,
+            "selection_status": ranked_result.status,
+            "selection_blockers": list(ranked_result.blockers),
             "universe_member_count": len(members),
             "eligible_count": len(eligible),
             "excluded_count": len(excluded),
@@ -258,7 +276,7 @@ class CandidateUniverseSnapshotBuilder:
             "candidate_universe_snapshot_id": _canonical_hash(payload),
             "content_sha256": _canonical_hash(payload),
             "complete": True,
-            "entry_authorized": bool(selected),
+            "entry_authorized": bool(selected) and ranked_result.execution_ready,
             "exclusion_reason_counts": {
                 reason: sum(reason in item["reasons"] for item in excluded)
                 for reason in sorted({reason for item in excluded for reason in item["reasons"]})
