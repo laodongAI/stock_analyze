@@ -180,7 +180,7 @@
             "status": "not_proven",
             "exact": 0,
             "different": 0,
-            "unsupported": 0
+            "unsupported": 1
           },
           "required_features": [
             "macd_hist_5m",
@@ -825,7 +825,7 @@
             "status": "not_proven",
             "exact": 0,
             "different": 0,
-            "unsupported": 0
+            "unsupported": 1
           },
           "required_features": [
             "macd_hist_5m",
@@ -1113,7 +1113,7 @@
             "status": "not_proven",
             "exact": 0,
             "different": 0,
-            "unsupported": 0
+            "unsupported": 1
           },
           "required_features": [
             "macd_hist_5m",
@@ -1280,7 +1280,7 @@
             "status": "not_proven",
             "exact": 0,
             "different": 0,
-            "unsupported": 0
+            "unsupported": 1
           },
           "required_features": [
             "support_distance_pct_5m",
