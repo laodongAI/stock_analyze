@@ -236,6 +236,7 @@ class BacktestRunner:
             max_drawdown = 0.0
             current_session_date = None
             session_start_equity = None
+            first_exit_filled_symbols: set[str] = set()
             account_state_snapshot_count = 0
             account_state_snapshot_ready_count = 0
             account_equity_curve_snapshot_count = 0
@@ -275,6 +276,7 @@ class BacktestRunner:
                 # Derive exposure, drawdown, and stop-loss risk from the evolving paper
                 # ledger and the current as-of close. A missing mark stays UNKNOWN.
                 risk_state = dict(context.risk_state)
+                risk_state["first_exit_filled"] = context.symbol in first_exit_filled_symbols
                 risk_state["daily_loss_pct"] = (
                     max(0.0, (float(session_start_equity) - equity_before) / float(session_start_equity) * 100.0)
                     if (session_start_equity is not None and float(session_start_equity) > 0
@@ -411,6 +413,14 @@ class BacktestRunner:
                         last_prices[context.symbol] = float(execution_bar.close)
                         last_price_timestamps[context.symbol] = execution_bar.timestamp
                 execution = outcome.execution
+                if outcome.fills:
+                    if (
+                        getattr(outcome.decision.signal, "value", outcome.decision.signal) == "REDUCE"
+                        and outcome.decision.reason_code == "5M_TOP_REVERSAL_TRIM"
+                    ):
+                        first_exit_filled_symbols.add(context.symbol)
+                    elif getattr(outcome.decision.signal, "value", outcome.decision.signal) == "SELL":
+                        first_exit_filled_symbols.discard(context.symbol)
                 execution_detail = {
                     "status": execution.status.value,
                     "reason_code": execution.reason_code,
