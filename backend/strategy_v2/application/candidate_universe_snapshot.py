@@ -277,6 +277,22 @@ class CandidateUniverseSnapshotBuilder:
         ranked_result = rank_candidates(
             contract, eligible, snapshot_id=market_snapshot_id,
         )
+        gate = contract.get("execution_gate")
+        parity = contract.get("parity")
+        execution_gate_ready = (
+            isinstance(gate, Mapping) and gate.get("status") == "approved"
+            and isinstance(parity, Mapping) and parity.get("status") == "proven"
+            and contract.get("native_evaluator_ready") is True
+        )
+        execution_gate_blockers = [] if execution_gate_ready else [
+            "NATIVE_EVALUATOR_NOT_APPROVED"
+            if contract.get("native_evaluator_ready") is not True else "",
+            "V1_V2_PARITY_NOT_PROVEN"
+            if not isinstance(parity, Mapping) or parity.get("status") != "proven" else "",
+            "EXECUTION_GATE_NOT_APPROVED"
+            if not isinstance(gate, Mapping) or gate.get("status") != "approved" else "",
+        ]
+        execution_gate_blockers = [item for item in execution_gate_blockers if item]
         selected_by_symbol = {item["symbol"]: item for item in eligible}
         selected = []
         for scored in ranked_result.selected:
@@ -295,6 +311,8 @@ class CandidateUniverseSnapshotBuilder:
             "top_n": self.top_n,
             "selection_status": ranked_result.status,
             "selection_blockers": list(ranked_result.blockers),
+            "execution_gate_blockers": execution_gate_blockers,
+            "execution_gate_status": gate.get("status") if isinstance(gate, Mapping) else "missing",
             "universe_member_count": len(members),
             "eligible_count": len(eligible),
             "excluded_count": len(excluded),
@@ -306,7 +324,9 @@ class CandidateUniverseSnapshotBuilder:
             "candidate_universe_snapshot_id": _canonical_hash(payload),
             "content_sha256": _canonical_hash(payload),
             "complete": True,
-            "entry_authorized": bool(selected) and ranked_result.execution_ready,
+            "entry_authorized": (
+                bool(selected) and ranked_result.execution_ready and execution_gate_ready
+            ),
             "exclusion_reason_counts": {
                 reason: sum(reason in item["reasons"] for item in excluded)
                 for reason in sorted({reason for item in excluded for reason in item["reasons"]})
