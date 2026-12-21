@@ -8,6 +8,7 @@ engine（AlertEngine）是全项目唯一的预警引擎实例：扫描线程、
 import os
 import threading
 import time
+import uuid
 
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
 from stock_analysis import (bond_announcements, cb_events, data_scope, fusion_paper_engine, market_sync,
@@ -29,6 +30,8 @@ _services_lock = threading.Lock()
 _services_started = False
 _checkpoint_stop = threading.Event()
 _checkpoint_thread = None
+_v2_paper_stop = threading.Event()
+_v2_paper_thread = None
 STARTED_AT = time.time()
 
 
@@ -36,6 +39,40 @@ def _checkpoint_loop():
     """定期把 SQLite WAL 合并回主库（审计 B14）。"""
     while not _checkpoint_stop.wait(300):
         store.checkpoint()
+
+
+def _start_v2_paper_worker() -> bool:
+    """Start the V2 Paper worker only when explicitly enabled by deployment config."""
+    global _v2_paper_thread
+    if os.environ.get("SA_V2_PAPER_WORKER_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        return False
+    if _v2_paper_thread is not None and _v2_paper_thread.is_alive():
+        return False
+    from backend.app.strategy_v2_composition import paper_worker
+    worker_id = os.environ.get("SA_V2_PAPER_WORKER_ID") or (
+        f"v2-paper-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    )
+    worker = paper_worker(worker_id=worker_id)
+    _v2_paper_stop.clear()
+    _v2_paper_thread = threading.Thread(
+        target=worker.run_forever, kwargs={"stop_event": _v2_paper_stop},
+        daemon=True, name="strategy-v2-paper-worker",
+    )
+    _v2_paper_thread.start()
+    log.info("Strategy V2 Paper Worker started: %s", worker_id)
+    return True
+
+
+def _stop_v2_paper_worker(timeout: float = 10.0) -> bool:
+    global _v2_paper_thread
+    if _v2_paper_thread is None:
+        return True
+    _v2_paper_stop.set()
+    _v2_paper_thread.join(max(0.0, float(timeout)))
+    stopped = not _v2_paper_thread.is_alive()
+    if stopped:
+        _v2_paper_thread = None
+    return stopped
 
 
 def start_background_services() -> bool:
@@ -81,11 +118,14 @@ def start_background_services() -> bool:
         strategy_set_live.live_engine.start()
         # 策略集自动迭代：交易日 15:20 复盘 → 候选 → 护栏 → 版本 → 实测晋升（只写 rs_*）
         strategy_set_evolution.start_thread()
+        _start_v2_paper_worker()
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎、策略集实时模拟引擎、策略集自动迭代线程")
         return True
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
+        v2_paper_stopped = _stop_v2_paper_worker(10.0)
         rollback = (
+            v2_paper_stopped,
             strategy_set_evolution.stop_thread(),
             strategy_set_live.live_engine.stop(),
             fusion_paper_engine.paper_engine.stop(),
@@ -120,6 +160,7 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         if not _services_started:
             # 允许重复停止；不会创建或影响新的后台服务实例。
             pass
+    v2_paper_stopped = _stop_v2_paper_worker(timeout)
     evolution_stopped = strategy_set_evolution.stop_thread(timeout)
     sets_stopped = strategy_set_live.live_engine.stop(timeout)
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
@@ -144,13 +185,14 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((evolution_stopped, sets_stopped, paper_stopped, market_stopped,
+    all_stopped = all((v2_paper_stopped, evolution_stopped, sets_stopped, paper_stopped, market_stopped,
                        scope_stopped, terms_stopped, announcements_stopped, cb_events_stopped,
                        selfopt_stopped, t0_stopped, alert_stopped, trade_stopped,
                        em_sync_stopped, supervisor_stopped, checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
-    result = {"paper_engine_stopped": paper_stopped,
+    result = {"v2_paper_worker_stopped": v2_paper_stopped,
+              "paper_engine_stopped": paper_stopped,
               "strategy_set_engine_stopped": sets_stopped,
               "strategy_set_evolution_stopped": evolution_stopped,
               "market_sync_stopped": market_stopped,
