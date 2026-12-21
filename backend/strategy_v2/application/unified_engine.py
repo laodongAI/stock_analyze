@@ -233,6 +233,10 @@ class UnifiedExecutionEngine:
                     fee_rate: float = 0.0005, max_wait_bars: int = 3) -> EngineResult:
         if context.execution_mode == "paper":
             context = self.prepare_account_context(context, account_id)
+        context = replace(
+            context,
+            risk_state={**dict(context.risk_state), "participation_rate": float(participation_rate)},
+        )
         decision = self.runtime.evaluate(context)
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
