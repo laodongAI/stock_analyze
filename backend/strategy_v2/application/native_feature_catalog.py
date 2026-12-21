@@ -134,7 +134,7 @@ _specs = [
 # Each alias reads one independent completed-bar IndicatorSnapshot.
 _MTF_INDICATOR_KEYS = (
     "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
-    "rsi", "atr", "volume_sma", "volume_ratio", "change_pct",
+    "rsi", "atr", "volume_sma", "volume_ratio", "volume_ratio_same_slot", "change_pct",
     "ma5", "ma10", "ma20", "ema12", "ema26",
 )
 for _timeframe in ("5m", "15m", "30m", "60m"):
