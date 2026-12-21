@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, validateStrategyExpression, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord, StrategyFeatureSummary } from "@/modules/strategy-v2/api";
 
 type Layer = "elements" | "strategies" | "suites";
 const layer = ref<Layer>("elements");
@@ -21,7 +21,9 @@ const elementExpression = ref<StrategyExpression | null>(null);
 const selectedElement = ref<StrategyElementSummary | null>(null);
 const elementVersions = ref<StrategyElementVersionRecord[]>([]);
 const elementEditingVersion = ref<number | null>(null);
-const features = ref<Array<{key:string;valueType:string}>>([]);
+// 特征目录列表：使用 api 层的精确类型（valueType 为值类型联合），
+// 以便直接传给 ExpressionBuilder 的 features 属性而不产生类型冲突。
+const features = ref<StrategyFeatureSummary[]>([]);
 const assets = ref<StrategyAssetSummary[]>([]);
 const suites = ref<StrategySuiteRecord[]>([]);
 const selectedNode = ref<StrategyNodeSummary | null>(null);

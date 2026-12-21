@@ -18,7 +18,7 @@ AS_OF = datetime(2026, 12, 18, 10, 30, tzinfo=timezone.utc)
 def _snapshot(asset, *, symbol=None, minutes_ago=0, as_of=AS_OF, closed=True,
               price_basis="raw", provenance=None):
     symbol = symbol or {"bond": "123001", "stock": "000001", "index": "399006"}[asset]
-    stamp = AS_OF - timedelta(minutes=minutes_ago)
+    stamp = as_of - timedelta(minutes=minutes_ago)
     return FeatureSnapshot(
         asset_type=asset, symbol=symbol, timeframe="5m",
         as_of=as_of, bar_timestamp=stamp, source="test",

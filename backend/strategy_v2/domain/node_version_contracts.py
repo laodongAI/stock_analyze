@@ -261,7 +261,7 @@ def build_node_contract_manifest(
     feature_specs: Sequence[FeatureSpec] | None = None,
 ) -> dict[str, Any]:
     specs = {item.feature_id: item for item in (
-        feature_specs or build_indicator_feature_specs()
+        feature_specs or build_all_feature_specs()
     )}
     feature_contracts = [
         _build_feature_binding(key, specs).as_dict()
