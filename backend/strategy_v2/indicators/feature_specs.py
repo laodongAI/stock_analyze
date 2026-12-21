@@ -289,6 +289,39 @@ def build_multi_timeframe_indicator_feature_specs(
                 window_semantics=f"{spec.window_semantics} Source bars are independently sampled at {timeframe}.",
                 implementation_version="v2-mtf-indicators-1",
             ))
+        for feature_id, unit, formula in (
+            ("support_price", "price", "nearest confirmed local pivot low at or below current close"),
+            ("resistance_price", "price", "nearest confirmed local pivot high above current close"),
+            ("support_distance_pct", "ratio", "(current_close - support_price) / current_close"),
+            ("resistance_distance_pct", "ratio", "(resistance_price - current_close) / current_close"),
+            ("support_touch_count", "count", "distinct prior sessions with completed bars intersecting support tolerance"),
+            ("resistance_touch_count", "count", "distinct prior sessions with completed bars intersecting resistance tolerance"),
+            ("risk_reward_to_resistance", "ratio", "resistance_distance_pct / support_distance_pct"),
+        ):
+            output.append(FeatureSpec(
+                feature_id=f"{feature_id}_{timeframe}",
+                semantic_version="1.0.0",
+                asset_scope=("bond",),
+                input_fields=("high", "low", "close", "timestamp"),
+                input_timeframes=(timeframe,),
+                formula=formula,
+                parameters=(("left_bars", 3), ("right_bars", 2), ("touch_tolerance_pct", 0.003)),
+                unit=unit,
+                warmup_bars=6,
+                window_semantics=(
+                    f"Only local pivots with three completed bars on the left and "
+                    f"two completed bars on the right are eligible on {timeframe}; "
+                    "the right-side confirmation bar must be completed by decision as_of. "
+                    "Nearest support/resistance is selected relative to current completed close."
+                ),
+                missing_policy="unknown",
+                implementation_version="v2-mtf-swing-structure-1",
+                unit_semantics=(
+                    "source asset price" if unit == "price" else
+                    "count of distinct exchange-local sessions" if unit == "count" else
+                    "dimensionless decimal ratio; 0.01 represents 1%"
+                ),
+            ))
         output.append(FeatureSpec(
             feature_id=f"volume_ratio_same_slot_{timeframe}",
             semantic_version="1.0.0",
