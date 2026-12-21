@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -54,6 +55,31 @@ def test_aligns_exact_completed_cross_asset_bars_and_builds_stable_fingerprint()
     assert first.timestamp_skew == timedelta(0)
     assert first.alignment_id == second.alignment_id
     assert set(first.members) == {"bond", "stock", "index"}
+
+
+def test_cross_asset_bars_remain_fresh_across_the_exchange_lunch_break():
+    tz = ZoneInfo("Asia/Shanghai")
+    as_of = datetime(2026, 12, 18, 13, 5, tzinfo=tz)
+    stamp = datetime(2026, 12, 18, 11, 30, tzinfo=tz)
+    rows = [
+        _snapshot(asset, as_of=as_of, minutes_ago=0)
+        for asset in ("bond", "stock", "index")
+    ]
+    rows = [
+        FeatureSnapshot(
+            asset_type=row.asset_type, symbol=row.symbol, timeframe=row.timeframe,
+            as_of=as_of, bar_timestamp=stamp, source=row.source,
+            source_revision=row.source_revision, price_basis=row.price_basis,
+            closed_bar=True, values=row.values, feature_validity=row.feature_validity,
+            feature_fresh=row.feature_fresh, feature_warmup_complete=row.feature_warmup_complete,
+        )
+        for row in rows
+    ]
+    aligned = align_cross_asset_snapshots(
+        rows, required_assets={"bond": "123001", "stock": "000001", "index": "399006"},
+        as_of=as_of, policy=_policy(),
+    )
+    assert aligned.alignment_status == "exact"
 
 
 def test_requires_exact_timestamp_by_default_and_never_forward_fills():
