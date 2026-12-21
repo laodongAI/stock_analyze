@@ -66,7 +66,7 @@ DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
 # Their source timeframe is also recorded in ValidationReport.required_timeframes.
 _MTF_INDICATOR_KEYS = (
     "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
-    "rsi", "atr", "volume_sma", "volume_ratio", "change_pct",
+    "rsi", "atr", "volume_sma", "volume_ratio", "volume_ratio_same_slot", "change_pct",
     "ma5", "ma10", "ma20", "ema12", "ema26",
 )
 _MTF_FEATURE_TIMEFRAMES: dict[str, str] = {}
