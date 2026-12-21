@@ -237,10 +237,16 @@ class StrategyRuntime:
         metadata = context.features.get("__meta__", {})
         if not isinstance(metadata, Mapping) or metadata.get("closed_bar") is not True:
             return result(SignalType.BLOCKED, "FEATURE_PROVENANCE_MISSING", "特征快照未证明 Bar 已完成")
-        if (metadata.get("fresh") is not True or metadata.get("validity") not in {"valid", "partial"}
-                or metadata.get("warmup_complete") is not True
-                or not metadata.get("source") or not metadata.get("source_revision")
-                or not metadata.get("price_basis")):
+        aggregate_quality_failed = (
+            metadata.get("fresh") is not True
+            or metadata.get("validity") not in {"valid", "partial"}
+            or metadata.get("warmup_complete") is not True
+        )
+        if (
+            (aggregate_quality_failed and context.position_quantity <= 0)
+            or not metadata.get("source") or not metadata.get("source_revision")
+            or not metadata.get("price_basis")
+        ):
             return result(SignalType.BLOCKED, "FEATURE_QUALITY_BLOCKED", "特征新鲜度、预热或数据来源质量未通过")
         if metadata.get("timeframe") not in {None, context.timeframe}:
             return result(SignalType.BLOCKED, "FEATURE_TIMEFRAME_MISMATCH", "特征周期与决策周期不一致")
@@ -378,9 +384,12 @@ class StrategyRuntime:
                 SignalType.BLOCKED, "FEATURE_QUALITY_METADATA_MISSING",
                 "缺少逐特征有效性、新鲜度或预热质量元数据", bindings,
             )
+        required_kinds = ("sell",) if context.position_quantity > 0 else (
+            "selection", "buy", "sell", "risk",
+        )
         required_features = {
             key
-            for kind in ("selection", "buy", "sell", "risk")
+            for kind in required_kinds
             for key in (
                 list(validations[kind].feature_dependencies)
                 + list(versions[kind]["dependencies"].get("feature_dependencies", []))
@@ -406,8 +415,12 @@ class StrategyRuntime:
         feature_provenance = metadata.get("feature_provenance", {})
         if not isinstance(feature_provenance, Mapping):
             feature_provenance = {}
+        timeframe_validations = (
+            {"sell": validations["sell"]}
+            if context.position_quantity > 0 else validations
+        )
         timeframe_issues = _explicit_feature_timeframe_issues(
-            validations, feature_provenance, as_of=context.as_of,
+            timeframe_validations, feature_provenance, as_of=context.as_of,
             decision_bar_timestamp=context.bar_timestamp,
         )
         if timeframe_issues:
@@ -416,7 +429,7 @@ class StrategyRuntime:
                 "多周期特征来源周期或时间戳不符合 FeatureSpec: " + "; ".join(timeframe_issues),
                 bindings, {"feature_timeframe_issues": timeframe_issues},
             )
-        if native_contracts:
+        if native_contracts and context.position_quantity <= 0:
             if (
                 not context.market_snapshot_id
                 or not context.candidate_universe
