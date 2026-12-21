@@ -304,11 +304,15 @@ def test_suite_builder_derives_all_required_timeframes_from_four_expressions():
 
 
 class _SixtyMinuteMarketData:
+    def __init__(self, *, latest_lag_minutes=0):
+        self.latest_lag_minutes = latest_lag_minutes
+
     def indicator_request(self, *, asset, code, timeframe, as_of, limit):
         assert timeframe == "60m"
+        latest_stamp = as_of - timedelta(minutes=self.latest_lag_minutes)
         bars = tuple(
             Bar(
-                timestamp=as_of - timedelta(hours=39 - index),
+                timestamp=latest_stamp - timedelta(hours=39 - index),
                 open=100 + index - 0.2,
                 high=100 + index + 0.5,
                 low=100 + index - 0.5,
@@ -384,6 +388,19 @@ class _SameSlotVolumeMarketData:
             as_of=as_of, source="test-read-only", source_revision="same-slot-r1",
             price_basis="raw", volume_metadata=metadata,
         )
+
+
+def test_previous_indicator_feature_has_its_own_freshness_window():
+    as_of = datetime(2026, 12, 18, 11, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
+    provider = NativeMarketFeatureProvider(
+        _SixtyMinuteMarketData(latest_lag_minutes=70),
+        max_age={"60m": timedelta(minutes=75)},
+    )
+    item = provider.build(
+        symbols={"bond": "123001"}, as_of=as_of, timeframes=("60m",),
+    )[0]
+    assert item.feature_fresh["macd_hist"] is True
+    assert item.feature_fresh["prev_macd_hist"] is False
 
 
 def test_same_slot_volume_ratio_uses_only_prior_sessions_at_the_same_clock_slot():
