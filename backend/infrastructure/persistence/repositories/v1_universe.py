@@ -116,13 +116,18 @@ class SQLiteV1UniverseRepository:
     def load_snapshot_as_of(self, as_of: str) -> dict | None:
         """Load the latest captured daily membership snapshot not after as_of."""
         with self._conn() as connection:
-            header = connection.execute(
-                """SELECT snapshot_date,snapshot_id,captured_at,member_count,
-                          content_sha256,schema_version
-                   FROM universe_snapshot_history
-                   WHERE snapshot_date<=? ORDER BY snapshot_date DESC LIMIT 1""",
-                (str(as_of)[:10],),
-            ).fetchone()
+            try:
+                header = connection.execute(
+                    """SELECT snapshot_date,snapshot_id,captured_at,member_count,
+                              content_sha256,schema_version
+                       FROM universe_snapshot_history
+                       WHERE snapshot_date<=? ORDER BY snapshot_date DESC LIMIT 1""",
+                    (str(as_of)[:10],),
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc).lower():
+                    return None
+                raise
             if header is None:
                 return None
             members = connection.execute(
