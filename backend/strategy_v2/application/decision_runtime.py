@@ -430,7 +430,20 @@ class StrategyRuntime:
             native_state = dict(context.risk_state)
             native_state["has_position"] = context.position_quantity > 0
             native_state["available_cash"] = context.available_cash
-            native_state.setdefault("filled_stage", context.risk_state.get("filled_stage", 0))
+            if "filled_stage" not in native_state:
+                exposure = native_state.get("single_bond_position_pct")
+                if (isinstance(exposure, (int, float)) and not isinstance(exposure, bool)
+                        and math.isfinite(float(exposure))):
+                    exposure_pct = max(0.0, float(exposure))
+                    native_state["filled_stage"] = (
+                        3 if exposure_pct >= 29.5 else
+                        2 if exposure_pct >= 19.5 else
+                        1 if exposure_pct >= 9.5 else 0
+                    )
+                    native_state["filled_exposure_pct"] = exposure_pct
+                else:
+                    native_state["filled_stage"] = 0
+                    native_state.setdefault("filled_exposure_pct", 0.0)
             try:
                 native_decision = evaluate_native_strategy_decision(
                     native_contracts, context.candidate_universe,
