@@ -142,7 +142,13 @@ _MTF_DERIVED_FEATURE_KEYS = (
     "support_distance_pct", "resistance_distance_pct",
     "support_touch_count", "resistance_touch_count", "risk_reward_to_resistance",
 )
+_MTF_BAR_FEATURE_KEYS = ("open", "high", "low", "close", "volume")
 for _timeframe in ("5m", "15m", "30m", "60m"):
+    for _key in _MTF_BAR_FEATURE_KEYS:
+        _specs.append(_direct(
+            f"{_key}_{_timeframe}", "bond", _timeframe, _key,
+            f"Bond {_timeframe} latest completed bar field: {_key}",
+        ))
     for _key in (*_MTF_INDICATOR_KEYS, *_MTF_DERIVED_FEATURE_KEYS):
         _specs.append(_direct(
             f"{_key}_{_timeframe}", "bond", _timeframe, _key,
