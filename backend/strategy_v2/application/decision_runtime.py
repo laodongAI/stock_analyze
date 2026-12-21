@@ -306,7 +306,7 @@ class StrategyRuntime:
                         isinstance(loss_limit, (int, float)) and not isinstance(loss_limit, bool)
                         and isinstance(estimated_loss, (int, float)) and not isinstance(estimated_loss, bool)
                         and math.isfinite(float(loss_limit)) and math.isfinite(float(estimated_loss))
-                        and float(estimated_loss) > float(loss_limit)
+                        and float(estimated_loss) >= float(loss_limit)
                     ):
                         return result(
                             SignalType.SELL, "RISK_POLICY_EMERGENCY_EXIT_FEATURE_BYPASS",
@@ -316,7 +316,7 @@ class StrategyRuntime:
                              "max_trade_loss_pct": float(loss_limit),
                              "feature_snapshot_bypassed": True},
                         )
-            except (KeyError, TypeError, ValueError):
+            except Exception:
                 pass
         versions: dict[str, Mapping[str, Any]] = {}
         validations: dict[str, Any] = {}
