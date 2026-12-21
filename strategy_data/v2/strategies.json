@@ -544,22 +544,22 @@
             "max_support_distance_pct": 1.5,
             "min_resistance_space_pct": 1,
             "min_reward_risk": 1.5,
-            "trial_exposure_pct": 20,
-            "confirmed_exposure_pct": 50,
-            "full_exposure_pct": 100,
+            "trial_exposure_pct": 10,
+            "confirmed_exposure_pct": 20,
+            "full_exposure_pct": 30,
             "retest_tolerance_pct": 0.3
           },
           "tranches": [
             [
-              0.2,
+              0.1,
               "试探仓"
             ],
             [
-              0.3,
+              0.1,
               "15m确认加仓"
             ],
             [
-              0.5,
+              0.1,
               "回踩确认加仓"
             ]
           ],
@@ -569,9 +569,9 @@
               "max_support_distance_pct": 1.5,
               "min_resistance_space_pct": 1,
               "min_reward_risk": 1.5,
-              "trial_exposure_pct": 20,
-              "confirmed_exposure_pct": 50,
-              "full_exposure_pct": 100,
+              "trial_exposure_pct": 10,
+              "confirmed_exposure_pct": 20,
+              "full_exposure_pct": 30,
               "retest_tolerance_pct": 0.3
             }
           }
