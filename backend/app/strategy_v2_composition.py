@@ -299,6 +299,26 @@ def paper_worker_repository() -> Any:
     return PaperWorkerRepository(strategy_database_path())
 
 
+def paper_worker_processor() -> Any:
+    from backend.strategy_v2.application.paper_worker import StrategyV2PaperTaskProcessor
+    from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+    return StrategyV2PaperTaskProcessor(
+        decision_service=paper_decision_service(),
+        suite_repository=SQLiteSuiteRepository(strategy_database_path()),
+        strategy_repository=strategy_repository(),
+    )
+
+
+def paper_worker(*, worker_id: str, lease_seconds: int = 30) -> Any:
+    from backend.strategy_v2.application.paper_worker import PaperWorker
+    return PaperWorker(
+        repository=paper_worker_repository(),
+        processor=paper_worker_processor(),
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+    )
+
+
 def paper_decision_service() -> Any:
     from backend.strategy_v2.application.paper_decision_service import PaperDecisionService
     return PaperDecisionService(
@@ -339,5 +359,6 @@ __all__ = [
     "native_review_calculation_service", "native_review_context_builder",
     "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
+    "paper_worker_processor", "paper_worker",
     "review_parity_service", "strategy_evidence_query_service",
 ]
