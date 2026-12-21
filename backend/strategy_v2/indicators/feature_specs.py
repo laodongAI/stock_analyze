@@ -338,7 +338,7 @@ def build_multi_timeframe_indicator_feature_specs(
                 "and future bars are excluded; median of up to 10 prior sessions."
             ),
             missing_policy="unknown_if_untrusted",
-            required_metadata=("source", "unit=手", "mode=per_bar", "period"),
+            required_metadata=("volume_source", "volume_unit=手", "volume_mode=per_bar", "volume_period"),
             implementation_version="v2-mtf-volume-slot-1",
             unit_semantics="dimensionless ratio; 2.0 means twice the historical same-slot median volume.",
         ))
