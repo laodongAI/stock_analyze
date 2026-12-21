@@ -405,7 +405,9 @@ class CandidateUniverseSnapshotBuilder:
             for row in eligible:
                 for feature_key, evidence in row.get("feature_provenance", {}).items():
                     if isinstance(evidence, Mapping) and evidence.get("source_revision"):
-                        feature_revision_index[str(feature_key)] = str(evidence["source_revision"])
+                        feature_revision_index[
+                            f"{row['symbol']}:{feature_key}"
+                        ] = str(evidence["source_revision"])
                 for field, evidence in row.get("metadata_provenance", {}).items():
                     if isinstance(evidence, Mapping) and evidence.get("observed_at"):
                         metadata_revision_index[
