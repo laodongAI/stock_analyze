@@ -6,6 +6,8 @@ import pytest
 
 from backend.strategy_v2.application.multi_timeframe_reversal import (
     apply_reversal_fill,
+    scale_reversal_entry_quantity,
+    reversal_exit_quantity,
     evaluate_reversal_entry,
     evaluate_reversal_exit,
     reversal_selection_factors,
@@ -254,3 +256,30 @@ def test_native_pipeline_allows_confirmed_addon_after_exit_evaluator_holds():
     assert result["action"] == "BUY"
     assert result["entry"]["reason_code"] == "15M_REVERSAL_CONFIRMED_ADD"
     assert result["entry"]["requested_add_exposure_pct"] == 10.0
+
+
+
+def test_order_quantity_helpers_scale_entries_and_respect_convertible_bond_lots():
+    assert scale_reversal_entry_quantity(
+        300, requested_add_exposure_pct=10, current_exposure_pct=0,
+        single_bond_limit_pct=30,
+    ) == 100
+    assert scale_reversal_entry_quantity(
+        300, requested_add_exposure_pct=10, current_exposure_pct=10,
+        single_bond_limit_pct=30,
+    ) == 150
+    assert scale_reversal_entry_quantity(
+        300, requested_add_exposure_pct=10, current_exposure_pct=20,
+        single_bond_limit_pct=30,
+    ) == 300
+    assert scale_reversal_entry_quantity(
+        300, requested_add_exposure_pct=11, current_exposure_pct=20,
+        single_bond_limit_pct=30,
+    ) == 0
+    assert scale_reversal_entry_quantity(
+        20, requested_add_exposure_pct=10, current_exposure_pct=0,
+        single_bond_limit_pct=30,
+    ) == 0
+    assert reversal_exit_quantity(100, exit_ratio=0.5) == 50
+    assert reversal_exit_quantity(30, exit_ratio=0.5) == 10
+    assert reversal_exit_quantity(10, exit_ratio=0.5) == 10
