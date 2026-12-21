@@ -77,6 +77,9 @@ def _selection_contract():
                          "max_redeem_days_remaining": 15},
         "score_factors": [{"factor": key, "weight": weight} for key, weight in factors],
         "required_factor_evidence": [key for key, _ in factors],
+        "native_evaluator_ready": True,
+        "parity": {"status": "proven"},
+        "execution_gate": {"status": "approved"},
     }
 
 
