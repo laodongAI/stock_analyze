@@ -124,7 +124,7 @@ def evaluate_reversal_entry(
         retest = (
             state.get("pullback_retest_held") is True
             and _number(features, "macd_hist_5m") > _number(features, "prev_macd_hist_5m")
-            and _number(features, "close_5m") >= _number(features, "support_price_5m")
+            and _number(features, "close") >= _number(features, "support_price_5m")
         )
 
         if stage == 0:
@@ -143,7 +143,7 @@ def evaluate_reversal_entry(
             return {
                 "action": "BUY", "phase": "EARLY_REVERSAL",
                 "reason_code": "5M_EARLY_REVERSAL_TRIAL",
-                "target_exposure_pct": target, "requested_add_exposure_pct": target,
+                "target_exposure_pct": target, "requested_add_exposure_pct": target, "requested_stage": 1,
                 "trend_grade": trend, "evidence": {
                     "macd_hist_5m": hist5, "prev_macd_hist_5m": prev_hist5,
                     "macd_cross_up_5m": early_cross, "macd_hist_15m": hist15,
@@ -171,7 +171,7 @@ def evaluate_reversal_entry(
                 "action": "BUY", "phase": "CONFIRMED_15M",
                 "reason_code": "15M_REVERSAL_CONFIRMED_ADD",
                 "target_exposure_pct": target,
-                "requested_add_exposure_pct": max(0.0, target - float(state.get("filled_exposure_pct", 20.0))),
+                "requested_add_exposure_pct": max(0.0, target - float(state.get("filled_exposure_pct", 20.0))),\n                "requested_stage": 2,
                 "trend_grade": trend, "evidence": {"hist15": hist15, "prev_hist15": prev_hist15},
             }
 
@@ -190,7 +190,7 @@ def evaluate_reversal_entry(
                 "action": "BUY", "phase": "TREND_HOLD",
                 "reason_code": "PULLBACK_HOLD_ADD",
                 "target_exposure_pct": target,
-                "requested_add_exposure_pct": max(0.0, target - current),
+                "requested_add_exposure_pct": max(0.0, target - current), "requested_stage": 3,
                 "trend_grade": trend, "evidence": {"retest_held": True},
             }
         raise ReversalInputError("unsupported_filled_stage")
