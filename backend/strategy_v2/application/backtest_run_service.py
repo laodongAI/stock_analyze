@@ -150,6 +150,26 @@ class BacktestRunService:
         else:
             snapshot = self.suites.get_snapshot(snapshot_id)
         self._validate_snapshot(snapshot)
+        snapshot_dependencies = snapshot.get("dependencies", {})
+        strategy_expressions = None
+        if isinstance(snapshot_dependencies, Mapping):
+            uses_60m = any(
+                "60m" in (
+                    dependency.get("metadata", {}).get("native_contract", {}).get("required_timeframes", [])
+                    if isinstance(dependency, Mapping)
+                    and isinstance(dependency.get("metadata"), Mapping)
+                    and isinstance(dependency.get("metadata", {}).get("native_contract"), Mapping)
+                    else []
+                )
+                for dependency in snapshot_dependencies.values()
+            )
+            if uses_60m:
+                if set(snapshot_dependencies) != {"selection", "buy", "sell", "risk"}:
+                    raise ValueError("多周期策略快照必须包含完整四类策略表达式")
+                strategy_expressions = {
+                    kind: snapshot_dependencies[kind]["expression"]
+                    for kind in ("selection", "buy", "sell", "risk")
+                }
         suite_version_record = self.suites.get_version(snapshot["suite_id"], snapshot["suite_version"])
         suite_frozen_at = datetime.fromisoformat(
             str(suite_version_record["created_at"]).replace("Z", "+00:00")
@@ -232,6 +252,7 @@ class BacktestRunService:
             built = self.context_builder.build(
                 bond_code=code.strip(), timeframe=timeframe, start=start, end=end,
                 run_id=run_id, snapshot_id=snapshot_id, index_code=index_code,
+                strategy_expressions=strategy_expressions,
             )
         except Exception as exc:
             # Keep context construction fail-closed, but persist an operator-usable
