@@ -690,8 +690,6 @@ class BacktestRunner:
     ) -> dict:
         """The signal-time buy ceiling is independent of subsequent execution bars."""
         unavailable = {"status": "DATA_UNAVAILABLE", "max_quantity": 0}
-        if current_position is not None:
-            return {"status": "POSITION_EXISTS", "max_quantity": 0}
         if not isinstance(risk_policy, Mapping):
             return unavailable
         values = (
@@ -708,14 +706,35 @@ class BacktestRunner:
                 and 0 < total_cap <= 100 and price > 0 and equity > 0
                 and min(market_value, cash, frozen) >= 0 and 0 <= fee < 1 and 0 <= bps < 10000):
             return unavailable
+        current_quantity = 0
+        average_entry = 0.0
+        if current_position is not None:
+            raw_quantity = current_position.get("quantity")
+            raw_average = current_position.get("average_price")
+            if (not isinstance(raw_quantity, int) or isinstance(raw_quantity, bool)
+                    or raw_quantity <= 0 or not isinstance(raw_average, (int, float))
+                    or isinstance(raw_average, bool) or not math.isfinite(float(raw_average))
+                    or float(raw_average) <= 0):
+                return unavailable
+            current_quantity = raw_quantity
+            average_entry = float(raw_average)
         slip = bps / 10000
         stop = price * (1 - stop_loss / 100)
         budget = buy_budget(equity=equity, price=price, stop=stop, commission_rate=fee,
                             slippage_rate=slip, risk_fraction=max_trade / 100)
         reserve = price * (1 + slip)
+        existing_stop_risk = max(0.0, average_entry - stop) * current_quantity
+        remaining_risk_budget = max(0.0, float(budget.budget) - existing_stop_risk)
+        risk_per_new_bond = max(0.0, price - stop)
+        stop_risk_ceiling = (
+            int((remaining_risk_budget / risk_per_new_bond) // 10) * 10
+            if risk_per_new_bond > 0 else 0
+        )
+        current_position_value = current_quantity * price
+        remaining_single_bond_value = max(0.0, equity * single_cap / 100 - current_position_value)
         ceilings = {
-            "stop_risk": budget.max_quantity,
-            "single_bond": int((equity * single_cap / 100) // (reserve * 10)) * 10,
+            "stop_risk": min(budget.max_quantity, stop_risk_ceiling),
+            "single_bond": int(remaining_single_bond_value // (reserve * 10)) * 10,
             "portfolio": int(max(0, equity * total_cap / 100 - market_value - frozen) // (reserve * 10)) * 10,
             "cash": int(max(0, cash - frozen) // (reserve * (1 + fee) * 10)) * 10,
         }
