@@ -34,6 +34,7 @@ def _explicit_feature_timeframe_issues(
     feature_provenance: Mapping[str, Any],
     *,
     as_of: datetime,
+    decision_bar_timestamp: datetime | None = None,
 ) -> list[str]:
     """Verify concrete timeframe and point-in-time provenance for each feature.
 
@@ -42,6 +43,7 @@ def _explicit_feature_timeframe_issues(
     snapshot and may never carry a future or timezone-naive bar timestamp.
     """
     issues: list[str] = []
+    decision_timestamp = decision_bar_timestamp or as_of
     supported = {"1m", "5m", "15m", "30m", "60m", "1d", "daily"}
     for validation in validations.values():
         for contract in validation.feature_contracts:
@@ -72,8 +74,10 @@ def _explicit_feature_timeframe_issues(
                 issues.append(f"timestamp_timezone_missing:{key}")
             elif stamp > as_of:
                 issues.append(f"future_feature_bar:{key}")
-            elif contract.get("series_offset") == -1 and stamp >= as_of:
-                issues.append(f"previous_feature_timestamp_not_before_as_of:{key}")
+            elif stamp > decision_timestamp:
+                issues.append(f"feature_after_primary_decision_bar:{key}")
+            elif contract.get("series_offset") == -1 and stamp >= decision_timestamp:
+                issues.append(f"previous_feature_timestamp_not_before_decision_bar:{key}")
     return issues
 
 
@@ -377,6 +381,7 @@ class StrategyRuntime:
             feature_provenance = {}
         timeframe_issues = _explicit_feature_timeframe_issues(
             validations, feature_provenance, as_of=context.as_of,
+            decision_bar_timestamp=context.bar_timestamp,
         )
         if timeframe_issues:
             return result(
