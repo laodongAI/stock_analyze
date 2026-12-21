@@ -108,6 +108,54 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -461,6 +509,298 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_15m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_15m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_dif_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "macd_dea_15m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_dif_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "macd_dea_15m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+              {
+                "type": "operator",
+                "op": "OR",
+                "args": [
+                  {
+                    "type": "operator",
+                    "op": "GTE",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_dif_30m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": "macd_dea_30m"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "operator",
+                    "op": "LT",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_dif_30m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": "macd_dea_30m"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "OR",
+                "args": [
+                  {
+                    "type": "operator",
+                    "op": "GTE",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_hist_30m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": 0
+                      }
+                    ]
+                  },
+                  {
+                    "type": "operator",
+                    "op": "LT",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_hist_30m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+              {
+                "type": "operator",
+                "op": "OR",
+                "args": [
+                  {
+                    "type": "operator",
+                    "op": "GTE",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_dif_60m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": "macd_dea_60m"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "operator",
+                    "op": "LT",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_dif_60m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": "macd_dea_60m"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "OR",
+                "args": [
+                  {
+                    "type": "operator",
+                    "op": "GTE",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_hist_60m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": 0
+                      }
+                    ]
+                  },
+                  {
+                    "type": "operator",
+                    "op": "LT",
+                    "args": [
+                      {
+                        "type": "feature",
+                        "key": "macd_hist_60m"
+                      },
+                      {
+                        "type": "feature",
+                        "key": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "support_price_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "close_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_profile_support_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -511,7 +851,6 @@
             "support_price_5m",
             "close_5m",
             "volume_profile_support_5m",
-            "volume_profile_resistance_5m",
             "volume_profile_support_distance_pct_5m",
             "volume_profile_resistance_distance_pct_5m",
             "low_5m"
@@ -666,6 +1005,88 @@
               {
                 "type": "feature",
                 "key": "support_price_5m"
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_5m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_15m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_hist_15m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
               }
             ]
           }
@@ -865,8 +1286,6 @@
             "support_distance_pct_5m",
             "risk_reward_to_resistance_5m",
             "volume_ratio_same_slot_5m",
-            "volume_profile_support_5m",
-            "volume_profile_resistance_5m",
             "volume_profile_support_distance_pct_5m",
             "volume_profile_resistance_distance_pct_5m"
           ],
