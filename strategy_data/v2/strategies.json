@@ -447,6 +447,20 @@
                 "value": 1
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "low_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -499,7 +513,8 @@
             "volume_profile_support_5m",
             "volume_profile_resistance_5m",
             "volume_profile_support_distance_pct_5m",
-            "volume_profile_resistance_distance_pct_5m"
+            "volume_profile_resistance_distance_pct_5m",
+            "low_5m"
           ],
           "required_timeframes": [
             "5m",
@@ -531,7 +546,8 @@
             "min_reward_risk": 1.5,
             "trial_exposure_pct": 20,
             "confirmed_exposure_pct": 50,
-            "full_exposure_pct": 100
+            "full_exposure_pct": 100,
+            "retest_tolerance_pct": 0.3
           },
           "tranches": [
             [
@@ -555,7 +571,8 @@
               "min_reward_risk": 1.5,
               "trial_exposure_pct": 20,
               "confirmed_exposure_pct": 50,
-              "full_exposure_pct": 100
+              "full_exposure_pct": 100,
+              "retest_tolerance_pct": 0.3
             }
           }
         }
