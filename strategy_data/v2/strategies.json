@@ -1,5 +1,782 @@
 {
   "schema_version": 1,
   "namespace": "stock_analyze.native",
-  "strategies": []
+  "strategies": [
+    {
+      "strategy_id": "cb_multi_tf_reversal_selection_v1",
+      "name": "可转债多周期反转选债",
+      "strategy_type": "selection",
+      "description": "以15m下跌超跌为候选背景，5m动能改善为早期证据，结合同时段量比、支撑距离、上方空间与风险收益比评分；硬过滤后按横截面百分位排序，最多Top-10。缺失因子证据不得按0分入池。",
+      "expression": {
+        "type": "operator",
+        "op": "AND",
+        "args": [
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "macd_hist_15m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "macd_hist_5m"
+              },
+              {
+                "type": "literal",
+                "value": "-999999"
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_ratio_same_slot_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "risk_reward_to_resistance_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "native_evaluator_ready": false,
+        "migration_status": "blocked_until_native_evaluator",
+        "native_contract": {
+          "schema_version": 1,
+          "contract_type": "selection_scoring",
+          "source": {
+            "strategy_id": "cb_multi_tf_reversal_selection_v1",
+            "version": 1
+          },
+          "rule_mappings": [
+            {
+              "source_path": "design.multi_timeframe_reversal",
+              "source_value": "新建多周期反转语义；尚未完成 V1 同输入行为映射",
+              "status": "unsupported"
+            }
+          ],
+          "parity": {
+            "status": "not_proven",
+            "exact": 0,
+            "different": 0,
+            "unsupported": 0
+          },
+          "required_features": [
+            "macd_hist_5m",
+            "prev_macd_hist_5m",
+            "macd_hist_15m",
+            "volume_ratio_same_slot_5m",
+            "support_distance_pct_5m",
+            "resistance_distance_pct_5m",
+            "risk_reward_to_resistance_5m"
+          ],
+          "required_timeframes": [
+            "5m",
+            "15m"
+          ],
+          "execution_gate": {
+            "status": "blocked",
+            "reason": "等待定向测试、真实历史回放、V1/V2 parity 与风险审批"
+          },
+          "target_count": 10,
+          "min_count": 5,
+          "max_count": 10,
+          "filters": {
+            "min_amount": 10000000,
+            "min_hist_days": 5,
+            "min_price": 90,
+            "max_price": 160,
+            "max_premium": 50,
+            "require_stock_linkage": true
+          },
+          "hard_filters": {
+            "enabled": true,
+            "min_avg_amount_5d": 15000000,
+            "min_remaining_size": 100000000,
+            "max_redeem_days_remaining": 15
+          },
+          "score_factors": [
+            {
+              "factor": "oversold_15m",
+              "weight": 0.15
+            },
+            {
+              "factor": "early_momentum_5m",
+              "weight": 0.25
+            },
+            {
+              "factor": "same_slot_volume_5m",
+              "weight": 0.2
+            },
+            {
+              "factor": "support_proximity_5m",
+              "weight": 0.15
+            },
+            {
+              "factor": "upside_space_5m",
+              "weight": 0.1
+            },
+            {
+              "factor": "reward_risk_5m",
+              "weight": 0.15
+            }
+          ],
+          "required_factor_evidence": [
+            "oversold_15m",
+            "early_momentum_5m",
+            "same_slot_volume_5m",
+            "support_proximity_5m",
+            "upside_space_5m",
+            "reward_risk_5m"
+          ],
+          "required_evidence": [
+            "candidate_universe",
+            "factor_values",
+            "factor_scores",
+            "exclusion_reasons",
+            "selected_top_10",
+            "market_snapshot_id"
+          ]
+        }
+      }
+    },
+    {
+      "strategy_id": "cb_multi_tf_reversal_buy_v1",
+      "name": "可转债多周期反转分级买入",
+      "strategy_type": "buy",
+      "description": "5m先行反转触发20%试探仓；15m MACD进入红柱且DIF高于DEA后允许加至50%；确认趋势回踩支撑并重新转强后允许加至100%。30m/60m只决定仓位上限，不要求先行翻红。状态只由真实成交推进。",
+      "expression": {
+        "type": "operator",
+        "op": "AND",
+        "args": [
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "macd_hist_15m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "macd_hist_5m"
+              },
+              {
+                "type": "literal",
+                "value": "-999999"
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+              {
+                "type": "operator",
+                "op": "LTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dif_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dea_5m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "GT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_dif_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "macd_dea_5m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_ratio_same_slot_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.15
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "resistance_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "risk_reward_to_resistance_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_30m"
+                  },
+                  {
+                    "type": "literal",
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_30m"
+                  },
+                  {
+                    "type": "literal",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "OR",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_60m"
+                  },
+                  {
+                    "type": "literal",
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_hist_60m"
+                  },
+                  {
+                    "type": "literal",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "native_evaluator_ready": false,
+        "migration_status": "blocked_until_native_evaluator",
+        "native_contract": {
+          "schema_version": 1,
+          "contract_type": "entry_state_machine",
+          "source": {
+            "strategy_id": "cb_multi_tf_reversal_buy_v1",
+            "version": 1
+          },
+          "rule_mappings": [
+            {
+              "source_path": "design.multi_timeframe_reversal",
+              "source_value": "新建多周期反转语义；尚未完成 V1 同输入行为映射",
+              "status": "unsupported"
+            }
+          ],
+          "parity": {
+            "status": "not_proven",
+            "exact": 0,
+            "different": 0,
+            "unsupported": 0
+          },
+          "required_features": [
+            "macd_hist_5m",
+            "prev_macd_hist_5m",
+            "macd_dif_5m",
+            "macd_dea_5m",
+            "prev_macd_dif_5m",
+            "prev_macd_dea_5m",
+            "macd_hist_15m",
+            "prev_macd_hist_15m",
+            "macd_dif_15m",
+            "macd_dea_15m",
+            "macd_hist_30m",
+            "macd_dif_30m",
+            "macd_dea_30m",
+            "macd_hist_60m",
+            "macd_dif_60m",
+            "macd_dea_60m",
+            "volume_ratio_same_slot_5m",
+            "support_distance_pct_5m",
+            "resistance_distance_pct_5m",
+            "risk_reward_to_resistance_5m",
+            "support_price_5m",
+            "close_5m"
+          ],
+          "required_timeframes": [
+            "5m",
+            "15m",
+            "30m",
+            "60m"
+          ],
+          "execution_gate": {
+            "status": "blocked",
+            "reason": "等待定向测试、真实历史回放、V1/V2 parity 与风险审批"
+          },
+          "phases": [
+            "PRE",
+            "AT",
+            "POST"
+          ],
+          "timeframes": [
+            "5m",
+            "15m",
+            "30m",
+            "60m"
+          ],
+          "signal_bar_policy": "completed_bar_only",
+          "fill_policy": "next_executable_bar_only",
+          "parameters": {
+            "early_volume_ratio_min": 1.15,
+            "max_support_distance_pct": 1.5,
+            "min_resistance_space_pct": 1,
+            "min_reward_risk": 1.5,
+            "trial_exposure_pct": 20,
+            "confirmed_exposure_pct": 50,
+            "full_exposure_pct": 100
+          },
+          "tranches": [
+            [
+              0.2,
+              "试探仓"
+            ],
+            [
+              0.3,
+              "15m确认加仓"
+            ],
+            [
+              0.5,
+              "回踩确认加仓"
+            ]
+          ],
+          "multi_timeframe_reversal": {
+            "parameters": {
+              "early_volume_ratio_min": 1.15,
+              "max_support_distance_pct": 1.5,
+              "min_resistance_space_pct": 1,
+              "min_reward_risk": 1.5,
+              "trial_exposure_pct": 20,
+              "confirmed_exposure_pct": 50,
+              "full_exposure_pct": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "strategy_id": "cb_multi_tf_reversal_sell_v1",
+      "name": "可转债多周期反转分批卖出",
+      "strategy_type": "sell",
+      "description": "硬风险和结构支撑失守优先全退；15m反转失败全退；5m顶部死叉先减半，若减仓成交后再次触发则退出剩余仓位；MACD柱缩短先预警；阻力位附近盈利时可减仓。",
+      "expression": {
+        "type": "operator",
+        "op": "OR",
+        "args": [
+          {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dif_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dea_5m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_dif_5m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "macd_dea_5m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "AND",
+            "args": [
+              {
+                "type": "operator",
+                "op": "GTE",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dif_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "prev_macd_dea_15m"
+                  }
+                ]
+              },
+              {
+                "type": "operator",
+                "op": "LT",
+                "args": [
+                  {
+                    "type": "feature",
+                    "key": "macd_dif_15m"
+                  },
+                  {
+                    "type": "feature",
+                    "key": "macd_dea_15m"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "close_5m"
+              },
+              {
+                "type": "feature",
+                "key": "support_price_5m"
+              }
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "native_evaluator_ready": false,
+        "migration_status": "blocked_until_native_evaluator",
+        "native_contract": {
+          "schema_version": 1,
+          "contract_type": "exit_state_machine",
+          "source": {
+            "strategy_id": "cb_multi_tf_reversal_sell_v1",
+            "version": 1
+          },
+          "rule_mappings": [
+            {
+              "source_path": "design.multi_timeframe_reversal",
+              "source_value": "新建多周期反转语义；尚未完成 V1 同输入行为映射",
+              "status": "unsupported"
+            }
+          ],
+          "parity": {
+            "status": "not_proven",
+            "exact": 0,
+            "different": 0,
+            "unsupported": 0
+          },
+          "required_features": [
+            "macd_hist_5m",
+            "prev_macd_hist_5m",
+            "macd_dif_5m",
+            "macd_dea_5m",
+            "prev_macd_dif_5m",
+            "prev_macd_dea_5m",
+            "macd_hist_15m",
+            "prev_macd_hist_15m",
+            "macd_dif_15m",
+            "macd_dea_15m",
+            "prev_macd_dif_15m",
+            "prev_macd_dea_15m",
+            "support_price_5m",
+            "close_5m",
+            "resistance_distance_pct_5m"
+          ],
+          "required_timeframes": [
+            "5m",
+            "15m",
+            "30m"
+          ],
+          "execution_gate": {
+            "status": "blocked",
+            "reason": "等待定向测试、真实历史回放、V1/V2 parity 与风险审批"
+          },
+          "timeframes": [
+            "5m",
+            "15m",
+            "30m"
+          ],
+          "states": [
+            "HOLD",
+            "TOP_WARNING",
+            "FIRST_TRIM_PENDING",
+            "PARTIALLY_REDUCED",
+            "EXIT"
+          ],
+          "priority": [
+            "HARD_RISK_EXIT",
+            "SUPPORT_STRUCTURE_BROKEN",
+            "15M_REVERSAL_FAILED",
+            "5M_TOP_REVERSAL",
+            "MOMENTUM_WARNING",
+            "RESISTANCE_PROFIT_TRIM"
+          ],
+          "parameters": {
+            "max_trade_loss_pct": 2,
+            "first_exit_ratio": 0.5,
+            "resistance_trim_distance_pct": 0.3,
+            "resistance_trim_ratio": 0.3
+          },
+          "multi_timeframe_reversal": {
+            "parameters": {
+              "max_trade_loss_pct": 2,
+              "first_exit_ratio": 0.5,
+              "resistance_trim_distance_pct": 0.3,
+              "resistance_trim_ratio": 0.3
+            }
+          }
+        }
+      }
+    },
+    {
+      "strategy_id": "cb_multi_tf_reversal_risk_v1",
+      "name": "可转债多周期反转策略风控",
+      "strategy_type": "risk",
+      "description": "复用账户风控中心；单笔最大亏损2%、单债持仓30%、总敞口80%、成交参与率5%、日亏损3%。缺失/陈旧/不可信数据阻断新增风险，但始终允许降低风险。",
+      "expression": {
+        "type": "operator",
+        "op": "AND",
+        "args": [
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "risk_reward_to_resistance_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "LT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "support_distance_pct_5m"
+              },
+              {
+                "type": "literal",
+                "value": 1.5
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GT",
+            "args": [
+              {
+                "type": "feature",
+                "key": "volume_ratio_same_slot_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "native_evaluator_ready": false,
+        "migration_status": "blocked_until_native_evaluator",
+        "native_contract": {
+          "schema_version": 1,
+          "contract_type": "risk_policy",
+          "source": {
+            "strategy_id": "cb_multi_tf_reversal_risk_v1",
+            "version": 1
+          },
+          "rule_mappings": [
+            {
+              "source_path": "design.multi_timeframe_reversal",
+              "source_value": "新建多周期反转语义；尚未完成 V1 同输入行为映射",
+              "status": "unsupported"
+            }
+          ],
+          "parity": {
+            "status": "not_proven",
+            "exact": 0,
+            "different": 0,
+            "unsupported": 0
+          },
+          "required_features": [
+            "support_distance_pct_5m",
+            "risk_reward_to_resistance_5m",
+            "volume_ratio_same_slot_5m"
+          ],
+          "required_timeframes": [
+            "5m"
+          ],
+          "execution_gate": {
+            "status": "blocked",
+            "reason": "等待定向测试、真实历史回放、V1/V2 parity 与风险审批"
+          },
+          "limits": {
+            "max_trade_loss_pct": 2,
+            "max_single_position_pct": 30,
+            "max_total_exposure_pct": 80,
+            "max_participation": 0.05,
+            "max_daily_loss_pct": 3,
+            "order_valid_minutes": 5,
+            "lot_size": 10
+          },
+          "required_state_fields": [
+            "estimated_loss_pct",
+            "single_bond_position_pct",
+            "total_position_pct",
+            "participation_rate",
+            "daily_loss_pct",
+            "available_cash",
+            "stop_triggered"
+          ],
+          "missing_data_policy": "block_new_entry_allow_risk_reduction"
+        }
+      }
+    }
+  ]
 }
