@@ -604,6 +604,55 @@ class SQLitePaperAccountRepository:
             db.execute("COMMIT")
         return self.get_order(order_id)
 
+    def recover_open_orders(self, account_id: str, *, run_id: str | None = None) -> dict[str, Any]:
+        """Return restart-safe open orders after reconciling persisted partial fills.
+
+        This is intentionally read-only: it never invents a missing market Bar or
+        silently repairs a ledger. The next completed-Bar worker advances each
+        returned order using its persisted last_processed_bar_timestamp.
+        """
+        clauses = ["o.account_id=?", "o.status IN ('open','partial')"]
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            clauses.append("o.run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            account = db.execute(
+                "SELECT account_id FROM paper_accounts WHERE account_id=?", (account_id,)
+            ).fetchone()
+            if account is None:
+                raise AccountError("模拟账户不存在")
+            rows = db.execute(
+                """SELECT o.*,
+                   COALESCE((SELECT SUM(f.quantity) FROM paper_fills f
+                             WHERE f.order_id=o.order_id),0) AS persisted_filled_quantity,
+                   COALESCE((SELECT COUNT(*) FROM paper_fills f
+                             WHERE f.order_id=o.order_id),0) AS persisted_fill_count
+                   FROM paper_orders o WHERE """ + " AND ".join(clauses)
+                + " ORDER BY o.signal_timestamp,o.order_id", params,
+            ).fetchall()
+        orders = []
+        for row in rows:
+            item = dict(row)
+            expected_filled = int(item["quantity"]) - int(item["remaining_quantity"])
+            if int(item["persisted_filled_quantity"]) != expected_filled:
+                raise AccountError(
+                    "Paper order fill ledger does not reconcile during restart recovery: "
+                    + str(item["order_id"])
+                )
+            if item["status"] == "open" and expected_filled != 0:
+                raise AccountError("Paper open order has persisted fills but is not partial")
+            if item["status"] == "partial" and not 0 < expected_filled < int(item["quantity"]):
+                raise AccountError("Paper partial order fill quantity is inconsistent")
+            orders.append(item)
+        return {
+            "account_id": account_id,
+            "run_id": run_id,
+            "open_order_count": len(orders),
+            "orders": orders,
+            "recovery_mode": "resume_on_next_completed_bar",
+        }
+
     def list_open_orders(self, account_id: str, *, run_id: str | None = None,
                          symbol: str | None = None) -> list[dict[str, Any]]:
         """Return durable open/partial orders for recovery after process restart."""
