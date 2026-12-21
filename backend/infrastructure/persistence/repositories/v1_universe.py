@@ -90,6 +90,10 @@ class SQLiteV1UniverseRepository:
 
     def load_snapshot_as_of(self, as_of: str) -> dict | None:
         """Load the latest captured daily membership snapshot not after as_of."""
+        try:
+            cutoff_date = date.fromisoformat(str(as_of)[:10]).isoformat()
+        except ValueError as exc:
+            raise ValueError("as_of must begin with an ISO YYYY-MM-DD date") from exc
         with self._conn() as connection:
             try:
                 header = connection.execute(
@@ -97,7 +101,7 @@ class SQLiteV1UniverseRepository:
                               content_sha256,schema_version
                        FROM universe_snapshot_history
                        WHERE snapshot_date<=? ORDER BY snapshot_date DESC LIMIT 1""",
-                    (str(as_of)[:10],),
+                    (cutoff_date,),
                 ).fetchone()
             except sqlite3.OperationalError as exc:
                 if "no such table" in str(exc).lower():
@@ -142,7 +146,7 @@ class SQLiteV1UniverseRepository:
                 "stock_name": row[3], "industry": row[4],
                 "convert_price": row[5], "observed_at": row[6],
             } for row in members],
-            "is_exact_date": snapshot_date == str(as_of)[:10],
+            "is_exact_date": snapshot_date == cutoff_date,
             "historical_backfill_available": False,
         }
 
