@@ -280,6 +280,22 @@ def build_multi_timeframe_indicator_feature_specs(
         raise ValueError("unsupported_multi_timeframe_feature_timeframes")
     output: list[FeatureSpec] = []
     for timeframe in timeframes:
+        for raw_key in ("open", "high", "low", "close", "volume"):
+            output.append(FeatureSpec(
+                feature_id=f"{raw_key}_{timeframe}",
+                semantic_version="1.0.0",
+                asset_scope=("bond",),
+                input_fields=(raw_key, "bar_timestamp"),
+                input_timeframes=(timeframe,),
+                formula=f"latest completed {timeframe} bar {raw_key}",
+                parameters=(),
+                unit="volume" if raw_key == "volume" else "price",
+                warmup_bars=0,
+                window_semantics="Latest completed source-timeframe OHLCV bar; never read a forming bar.",
+                missing_policy="unknown",
+                implementation_version="v2-mtf-bar-fields-1",
+                unit_semantics="per-bar volume in provider-declared hand unit" if raw_key == "volume" else "source asset quoted price",
+            ))
         for spec in build_indicator_feature_specs():
             output.append(replace(
                 spec,
