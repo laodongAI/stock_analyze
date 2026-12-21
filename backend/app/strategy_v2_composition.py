@@ -243,6 +243,24 @@ def native_review_context_builder() -> Any:
     return V2NativeReviewContextBuilder()
 
 
+def candidate_universe_snapshot_builder(metadata_resolver: Any, *, top_n: int = 10) -> Any:
+    """Compose the real V1 MTF loader; metadata remains an explicit point-in-time port."""
+    from backend.strategy_v2.application.candidate_universe_snapshot import CandidateUniverseSnapshotBuilder
+    from backend.strategy_v2.infrastructure.v1_candidate_feature_loader import V1AlignedCandidateFeatureLoader
+    from backend.strategy_v2.infrastructure.v1_market_data_adapter import V1SQLiteMarketDataAdapter
+
+    index_code = os.getenv("STRATEGY_V2_MARKET_INDEX_CODE", "399006")
+    loader = V1AlignedCandidateFeatureLoader(
+        V1SQLiteMarketDataAdapter(market_database_path()),
+        index_code=index_code,
+    )
+    return CandidateUniverseSnapshotBuilder(
+        feature_loader=loader,
+        metadata_resolver=metadata_resolver,
+        top_n=top_n,
+    )
+
+
 def v1_paper_context_builder() -> Any:
     from backend.strategy_v2.infrastructure.v1_paper_context_builder import V1PaperContextBuilder
     return V1PaperContextBuilder(market_database_path())
@@ -299,6 +317,7 @@ __all__ = [
     "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "external_broker_evidence_ingestion_service", "backtest_review_parity_service", "backtest_run_replay_kline_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
-    "v1_paper_context_builder", "realtime_paper_adapter", "paper_decision_service",
+    "candidate_universe_snapshot_builder", "v1_paper_context_builder",
+    "realtime_paper_adapter", "paper_decision_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
