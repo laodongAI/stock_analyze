@@ -170,6 +170,114 @@ class V1SQLiteMarketDataAdapter:
                                      allow_nan=False).encode()).hexdigest()
         return LoadedMarketBars(asset, str(code), timeframe, tuple(bars), revision, metadata)
 
+
+    def load_many(self, *, asset: str, codes: Sequence[str], timeframe: str,
+                  as_of: datetime, start: datetime | None = None,
+                  limit: int = 5000) -> dict[str, LoadedMarketBars]:
+        """Read many symbols with one SQL query per asset/timeframe.
+
+        The returned revision is computed independently for each symbol from
+        exactly the rows included in its completed-Bar history.
+        """
+        unique_codes = tuple(sorted({str(code).strip() for code in codes if str(code).strip()}))
+        if asset not in {"bond", "stock", "index", "sector"} or not unique_codes:
+            raise ValueError("batch market query requires asset and symbols")
+        as_of_local = self._aware(as_of)
+        start_local = self._aware(start) if start is not None else None
+        limit = max(1, min(int(limit), 20000))
+        placeholders = ",".join("?" for _ in unique_codes)
+        grouped: dict[str, list[tuple[datetime, sqlite3.Row]]] = {code: [] for code in unique_codes}
+        with closing(self._connect()) as db:
+            if timeframe in {"1d", "daily"}:
+                clauses = [f"code IN ({placeholders})", "asset=?", "date<=?"]
+                params: list = [*unique_codes, asset, as_of_local.date().isoformat()]
+                if start_local is not None:
+                    clauses.append("date>=?")
+                    params.append(start_local.date().isoformat())
+                rows = db.execute(
+                    "SELECT code,date,open,high,low,close,volume FROM daily_bar WHERE "
+                    + " AND ".join(clauses) + " ORDER BY code,date DESC",
+                    tuple(params),
+                ).fetchall()
+                counts: dict[str, int] = {}
+                for row in rows:
+                    code = str(row["code"])
+                    if counts.get(code, 0) >= limit:
+                        continue
+                    stamp = datetime.fromisoformat(str(row["date"])[:10]).replace(
+                        hour=15, minute=0, second=0, tzinfo=EXCHANGE_TZ)
+                    if stamp <= as_of_local and (start_local is None or stamp >= start_local):
+                        grouped[code].append((stamp, row))
+                        counts[code] = counts.get(code, 0) + 1
+            else:
+                if timeframe not in _PERIODS:
+                    raise ValueError(f"unsupported V1 timeframe: {timeframe}")
+                period = _PERIODS[timeframe]
+                minutes = int(period)
+                clauses = [f"code IN ({placeholders})", "asset=?", "period=?",
+                           "substr(dt,1,10)<=?"]
+                params = [*unique_codes, asset, period, as_of_local.date().isoformat()]
+                if start_local is not None:
+                    clauses.append("substr(dt,1,10)>=?")
+                    params.append(start_local.date().isoformat())
+                rows = db.execute(
+                    """SELECT code,dt,open,high,low,close,volume,volume_source,
+                       volume_unit,volume_mode,volume_period FROM minute_bar WHERE """
+                    + " AND ".join(clauses) + " ORDER BY code,dt DESC", tuple(params),
+                ).fetchall()
+                counts: dict[str, int] = {}
+                for row in rows:
+                    code = str(row["code"])
+                    if counts.get(code, 0) >= limit:
+                        continue
+                    label = datetime.fromisoformat(str(row["dt"]))
+                    label = label.replace(tzinfo=EXCHANGE_TZ) if label.tzinfo is None else label.astimezone(EXCHANGE_TZ)
+                    close_time = label if self.minute_label == "close" else label + timedelta(minutes=minutes)
+                    if close_time <= as_of_local and (start_local is None or close_time >= start_local):
+                        grouped[code].append((close_time, row))
+                        counts[code] = counts.get(code, 0) + 1
+
+        result: dict[str, LoadedMarketBars] = {}
+        for code, pairs in grouped.items():
+            pairs.sort(key=lambda item: item[0])
+            bars = tuple(self._to_bar(stamp, row) for stamp, row in pairs)
+            if any(bars[i].timestamp >= bars[i + 1].timestamp for i in range(len(bars) - 1)):
+                raise ValueError(f"V1 market bars contain duplicate or unordered timestamps: {asset}:{code}:{timeframe}")
+            rows_for_revision = []
+            for _, row in pairs:
+                if timeframe in {"1d", "daily"}:
+                    rows_for_revision.append([str(row["date"]), row["open"], row["high"],
+                                              row["low"], row["close"], row["volume"]])
+                else:
+                    rows_for_revision.append([row["dt"], row["open"], row["high"], row["low"],
+                                              row["close"], row["volume"], row["volume_source"],
+                                              row["volume_unit"], row["volume_mode"], row["volume_period"]])
+            revision = sha256(json.dumps(
+                rows_for_revision, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode()).hexdigest()
+            metadata = {} if timeframe in {"1d", "daily"} else self._volume_metadata(
+                [row for _, row in pairs], _PERIODS[timeframe])
+            result[code] = LoadedMarketBars(
+                asset, code, timeframe, bars, revision, metadata,
+            )
+        return result
+
+    def indicator_requests(self, *, asset: str, codes: Sequence[str], timeframe: str,
+                           as_of: datetime, start: datetime | None = None,
+                           limit: int = 5000) -> dict[str, IndicatorRequest]:
+        """Build per-symbol indicator requests from a shared batch database read."""
+        loaded = self.load_many(asset=asset, codes=codes, timeframe=timeframe,
+                                as_of=as_of, start=start, limit=limit)
+        market = "CB" if asset == "bond" else "CN"
+        return {
+            code: IndicatorRequest(
+                symbol=code, market=market, timeframe=timeframe, bars=item.bars,
+                as_of=as_of, source=item.source, source_revision=item.source_revision,
+                price_basis=item.price_basis, volume_metadata=item.volume_metadata,
+            )
+            for code, item in loaded.items()
+        }
+
     def indicator_request(self, *, asset: str, code: str, timeframe: str,
                           as_of: datetime, start: datetime | None = None,
                           limit: int = 5000) -> IndicatorRequest:
