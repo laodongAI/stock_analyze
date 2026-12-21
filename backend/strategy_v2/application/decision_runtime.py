@@ -220,6 +220,14 @@ class StrategyRuntime:
 
         if not context.run_id or not context.snapshot_id or not context.symbol or not context.timeframe:
             return result(SignalType.BLOCKED, "CONTEXT_INCOMPLETE", "运行上下文缺少 run/snapshot/symbol/timeframe")
+        # A trusted account risk stop must remain actionable even when market
+        # feature snapshots are stale or unavailable. This path only reduces risk.
+        if context.position_quantity > 0 and context.risk_state.get("stop_triggered") is True:
+            return result(
+                SignalType.SELL, "RISK_EMERGENCY_EXIT_FEATURE_BYPASS",
+                "账户风控已触发强制退出；市场特征质量不得阻止风险降低",
+                evidence={"stop_triggered": True, "feature_snapshot_bypassed": True},
+            )
         if context.as_of.tzinfo is None or context.bar_timestamp.tzinfo is None:
             return result(SignalType.BLOCKED, "TIMEZONE_MISSING", "决策时间和 Bar 时间必须包含时区")
         if context.bar_timestamp > context.as_of:
