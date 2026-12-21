@@ -6,6 +6,7 @@ from typing import Any, Mapping, Sequence
 from .entry_exit_evaluators import evaluate_entry_state, evaluate_exit_state
 from .risk_policy import evaluate_risk_policy
 from .selection_scoring import rank_candidates
+from .multi_timeframe_reversal import evaluate_reversal_entry, evaluate_reversal_exit
 
 
 def evaluate_native_strategy_decision(
@@ -33,7 +34,12 @@ def evaluate_native_strategy_decision(
                 "action": "EXIT", "reason_code": "RISK_POLICY_EMERGENCY_EXIT",
                 "selection": None, "risk": risk, "exit": None, "entry": None,
             }
-        exit_result = evaluate_exit_state(contracts["sell"], features, state)
+        if isinstance(contracts["sell"].get("multi_timeframe_reversal"), Mapping):
+            exit_result = evaluate_reversal_exit(
+                contracts["sell"]["multi_timeframe_reversal"], features, state, risk_state,
+            )
+        else:
+            exit_result = evaluate_exit_state(contracts["sell"], features, state)
         if exit_result["action"] in {"EXIT", "REDUCE"}:
             return {
                 "action": exit_result["action"], "reason_code": exit_result["reason_code"],
@@ -64,7 +70,12 @@ def evaluate_native_strategy_decision(
             "action": "BLOCKED", "reason_code": "RISK_POLICY_BLOCKED",
             "selection": selection, "risk": risk, "exit": None, "entry": None,
         }
-    entry = evaluate_entry_state(contracts["buy"], features, state)
+    if isinstance(contracts["buy"].get("multi_timeframe_reversal"), Mapping):
+        entry = evaluate_reversal_entry(
+            contracts["buy"]["multi_timeframe_reversal"], features, state,
+        )
+    else:
+        entry = evaluate_entry_state(contracts["buy"], features, state)
     return {
         "action": entry["action"],
         "reason_code": entry.get("reason_code", "ENTRY_EVALUATION_UNKNOWN"),
