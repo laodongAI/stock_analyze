@@ -136,6 +136,8 @@ _MTF_INDICATOR_KEYS = (
     "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
     "rsi", "atr", "volume_sma", "volume_ratio", "volume_ratio_same_slot", "change_pct",
     "ma5", "ma10", "ma20", "ema12", "ema26",
+    "support_price", "resistance_price", "support_distance_pct", "resistance_distance_pct",
+    "support_touch_count", "resistance_touch_count", "risk_reward_to_resistance",
 )
 for _timeframe in ("5m", "15m", "30m", "60m"):
     for _key in _MTF_INDICATOR_KEYS:
