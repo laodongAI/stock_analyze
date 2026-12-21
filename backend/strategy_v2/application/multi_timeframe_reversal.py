@@ -125,11 +125,11 @@ def evaluate_reversal_entry(
         early_reversal = down_context and hist_improving and early_cross
         volume_ok = volume_ratio >= float(params.get("early_volume_ratio_min", 1.15))
         support_ok = (
-            0 <= support_distance <= float(params.get("max_support_distance_pct", 1.5))
+            0 <= support_distance <= float(params.get("max_support_distance_pct", 0.015))
             and 0 <= profile_support_distance <= float(params.get("max_support_distance_pct", 1.5))
         )
         space_ok = (
-            resistance_distance >= float(params.get("min_resistance_space_pct", 1.0))
+            resistance_distance >= float(params.get("min_resistance_space_pct", 0.01))
             and profile_resistance_distance >= float(params.get("min_resistance_space_pct", 1.0))
             and reward_risk >= float(params.get("min_reward_risk", 1.5))
         )
@@ -297,7 +297,7 @@ def evaluate_reversal_exit(
         if hist5 > 0 and hist5 < prev_hist5:
             return {"action": "HOLD", "reason_code": "5M_MOMENTUM_WARNING",
                     "exit_ratio": 0.0, "priority": 5, "warning": True}
-        if resistance_distance <= float(params.get("resistance_trim_distance_pct", 0.3)):
+        if resistance_distance <= float(params.get("resistance_trim_distance_pct", 0.003)):
             if risk_state.get("unrealized_pnl_pct", 0.0) > 0:
                 return {"action": "REDUCE", "reason_code": "RESISTANCE_PROFIT_TRIM",
                         "exit_ratio": float(params.get("resistance_trim_ratio", 0.3)), "priority": 6}
