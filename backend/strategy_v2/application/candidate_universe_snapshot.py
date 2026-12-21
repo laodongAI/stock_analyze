@@ -1,0 +1,269 @@
+"""Deterministic point-in-time full-universe candidate snapshot builder.
+
+The builder is application logic: storage, bond/stock/index feature calculation and
+cross-asset alignment are injected. Missing metadata or untrusted features exclude
+a candidate with an explicit reason; missing data is never replaced with zero.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from hashlib import sha256
+import json
+import math
+from typing import Any, Callable, Mapping, Sequence
+
+from backend.strategy_v2.application.multi_timeframe_reversal import (
+    reversal_selection_factors,
+)
+
+REQUIRED_TIMEFRAMES = ("5m", "15m", "30m", "60m")
+REQUIRED_ASSETS = ("bond", "stock", "index")
+
+
+class CandidateUniverseContractError(ValueError):
+    """The requested candidate snapshot identity or point-in-time contract is invalid."""
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _canonical_hash(value: Any) -> str:
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False, default=str,
+    ).encode("utf-8")
+    return sha256(encoded).hexdigest()
+
+
+class CandidateUniverseSnapshotBuilder:
+    """Build one complete, deterministic Top-N candidate view for one market snapshot.
+
+    feature_loader(member, as_of) must return an AlignedMultiTimeframeAssetSet
+    (or a structurally equivalent object) with groups for all four periods.
+    metadata_resolver(member, as_of) must provide amount, history_days and lifecycle
+    evidence from point-in-time sources. Both are deliberately required injections.
+    """
+
+    def __init__(
+        self,
+        *,
+        feature_loader: Callable[[Mapping[str, Any], datetime], Any],
+        metadata_resolver: Callable[[Mapping[str, Any], datetime], Mapping[str, Any]],
+        top_n: int = 10,
+    ) -> None:
+        if not callable(feature_loader) or not callable(metadata_resolver):
+            raise ValueError("candidate_universe_resolvers_required")
+        if top_n < 1 or top_n > 100:
+            raise ValueError("candidate_universe_top_n_out_of_range")
+        self.feature_loader = feature_loader
+        self.metadata_resolver = metadata_resolver
+        self.top_n = top_n
+
+    @staticmethod
+    def _alignment_features(aligned: Any) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        features: dict[str, Any] = {}
+        provenance: dict[str, Any] = {}
+        reasons: list[str] = []
+        groups = getattr(aligned, "groups", None)
+        if not isinstance(groups, Mapping) or set(groups) != set(REQUIRED_TIMEFRAMES):
+            return {}, {}, ["MTF_TIMEFRAME_COVERAGE_INCOMPLETE"]
+        for timeframe in REQUIRED_TIMEFRAMES:
+            group = groups[timeframe]
+            if getattr(group, "alignment_status", None) not in {"exact", "within_tolerance"}:
+                reasons.append(f"ASSET_ALIGNMENT_INVALID:{timeframe}")
+                continue
+            members = getattr(group, "members", None)
+            if not isinstance(members, Mapping) or set(members) != set(REQUIRED_ASSETS):
+                reasons.append(f"ASSET_COVERAGE_INCOMPLETE:{timeframe}")
+                continue
+            for asset in REQUIRED_ASSETS:
+                snapshot = members[asset]
+                if getattr(snapshot, "timeframe", None) != timeframe:
+                    reasons.append(f"TIMEFRAME_MISMATCH:{asset}:{timeframe}")
+                    continue
+                if getattr(snapshot, "closed_bar", False) is not True:
+                    reasons.append(f"UNCOMPLETED_BAR:{asset}:{timeframe}")
+                values = getattr(snapshot, "values", {})
+                validity = getattr(snapshot, "feature_validity", {})
+                freshness = getattr(snapshot, "feature_fresh", {})
+                warmup = getattr(snapshot, "feature_warmup_complete", {})
+                raw_provenance = getattr(snapshot, "feature_provenance", {})
+                if not isinstance(values, Mapping):
+                    reasons.append(f"FEATURE_VALUES_INVALID:{asset}:{timeframe}")
+                    continue
+                prefix = "" if asset == "bond" else f"{asset}_"
+                for key, value in values.items():
+                    output_key = f"{prefix}{key}_{timeframe}"
+                    numeric = _finite(value)
+                    features[output_key] = numeric if numeric is not None else value
+                    provenance[output_key] = {
+                        "asset": asset,
+                        "timeframe": timeframe,
+                        "as_of": getattr(snapshot, "as_of", None).isoformat()
+                        if getattr(snapshot, "as_of", None) else None,
+                        "bar_timestamp": getattr(snapshot, "bar_timestamp", None).isoformat()
+                        if getattr(snapshot, "bar_timestamp", None) else None,
+                        "source": getattr(snapshot, "source", None),
+                        "source_revision": getattr(snapshot, "source_revision", None),
+                        "price_basis": getattr(snapshot, "price_basis", None),
+                        "valid": bool(validity.get(key, False)),
+                        "fresh": bool(freshness.get(key, False)),
+                        "warmup_complete": bool(warmup.get(key, False)),
+                        "feature": dict(raw_provenance.get(key, {}))
+                        if isinstance(raw_provenance, Mapping)
+                        and isinstance(raw_provenance.get(key), Mapping) else {},
+                    }
+        return features, provenance, reasons
+
+    @staticmethod
+    def _stock_linkage(features: Mapping[str, Any]) -> dict[str, Any] | None:
+        bond_5 = _finite(features.get("macd_hist_5m"))
+        stock_5 = _finite(features.get("stock_macd_hist_5m"))
+        bond_15 = _finite(features.get("macd_hist_15m"))
+        stock_15 = _finite(features.get("stock_macd_hist_15m"))
+        if None in (bond_5, stock_5, bond_15, stock_15):
+            return None
+        agreements = int((bond_5 >= 0) == (stock_5 >= 0)) + int(
+            (bond_15 >= 0) == (stock_15 >= 0)
+        )
+        # Score measures direction agreement only; it is not a return correlation.
+        return {
+            "direction_agreement_5m": (bond_5 >= 0) == (stock_5 >= 0),
+            "direction_agreement_15m": (bond_15 >= 0) == (stock_15 >= 0),
+            "alignment_score": agreements / 2.0,
+            "method": "macd_histogram_sign_agreement",
+            "is_correlation": False,
+        }
+
+    def build(
+        self,
+        *,
+        universe_snapshot: Mapping[str, Any],
+        market_snapshot_id: str,
+        as_of: datetime,
+    ) -> dict[str, Any]:
+        if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise CandidateUniverseContractError("candidate_as_of_timezone_missing")
+        if not market_snapshot_id or not isinstance(market_snapshot_id, str):
+            raise CandidateUniverseContractError("market_snapshot_id_missing")
+        if not isinstance(universe_snapshot, Mapping):
+            raise CandidateUniverseContractError("universe_snapshot_invalid")
+        snapshot_date = str(universe_snapshot.get("snapshot_date") or "")
+        if not snapshot_date or snapshot_date > as_of.date().isoformat():
+            raise CandidateUniverseContractError("universe_snapshot_is_future_or_missing")
+        universe_id = str(universe_snapshot.get("snapshot_id") or "")
+        members = universe_snapshot.get("members")
+        if not universe_id or not isinstance(members, Sequence) or isinstance(members, (str, bytes)):
+            raise CandidateUniverseContractError("universe_snapshot_identity_or_members_missing")
+        if len(members) != int(universe_snapshot.get("member_count", -1)):
+            raise CandidateUniverseContractError("universe_snapshot_member_count_mismatch")
+
+        eligible: list[dict[str, Any]] = []
+        excluded: list[dict[str, Any]] = []
+        for raw_member in sorted(members, key=lambda item: str(item.get("code", ""))):
+            if not isinstance(raw_member, Mapping):
+                excluded.append({"symbol": None, "reasons": ["UNIVERSE_MEMBER_INVALID"]})
+                continue
+            symbol = str(raw_member.get("code") or "").strip()
+            reasons: list[str] = []
+            if not symbol:
+                reasons.append("BOND_CODE_MISSING")
+            stock_code = str(raw_member.get("stock_code") or "").strip()
+            if not stock_code:
+                reasons.append("ASOF_STOCK_MAPPING_MISSING")
+            try:
+                metadata = self.metadata_resolver(raw_member, as_of)
+            except Exception as exc:
+                metadata = {}
+                reasons.append(f"METADATA_UNAVAILABLE:{type(exc).__name__}")
+            amount = _finite(metadata.get("amount") if isinstance(metadata, Mapping) else None)
+            history_days = _finite(metadata.get("history_days") if isinstance(metadata, Mapping) else None)
+            lifecycle = str(metadata.get("lifecycle_status") or "UNKNOWN") if isinstance(metadata, Mapping) else "UNKNOWN"
+            if amount is None or amount <= 0:
+                reasons.append("AMOUNT_MISSING_OR_INVALID")
+            if history_days is None or history_days < 1:
+                reasons.append("HISTORY_DAYS_MISSING_OR_INVALID")
+            if lifecycle != "ACTIVE":
+                reasons.append(f"LIFECYCLE_NOT_ACTIVE:{lifecycle}")
+            if reasons:
+                excluded.append({"symbol": symbol or None, "reasons": sorted(set(reasons))})
+                continue
+            try:
+                aligned = self.feature_loader(raw_member, as_of)
+                features, provenance, feature_issues = self._alignment_features(aligned)
+                reasons.extend(feature_issues)
+                if getattr(aligned, "as_of", None) != as_of:
+                    reasons.append("ALIGNED_MARKET_ASOF_MISMATCH")
+                if not features.get("macd_hist_5m") is not None:
+                    reasons.append("BOND_5M_MACD_MISSING")
+                if features.get("volume_ratio_same_slot_5m") is None:
+                    reasons.append("SAME_SLOT_VOLUME_UNAVAILABLE")
+                stock_linkage = self._stock_linkage(features)
+                if stock_linkage is None:
+                    reasons.append("STOCK_LINKAGE_FEATURES_UNAVAILABLE")
+            except Exception as exc:
+                features, provenance, stock_linkage = {}, {}, None
+                reasons.append(f"MTF_FEATURES_UNAVAILABLE:{type(exc).__name__}")
+            if reasons:
+                excluded.append({"symbol": symbol, "reasons": sorted(set(reasons))})
+                continue
+            factors = reversal_selection_factors(features)
+            factors["stock_linkage_alignment"] = stock_linkage["alignment_score"]
+            eligible.append({
+                "symbol": symbol,
+                "name": str(raw_member.get("name") or ""),
+                "stock_code": stock_code,
+                "stock_name": str(raw_member.get("stock_name") or ""),
+                "amount": amount,
+                "history_days": int(history_days),
+                "lifecycle_status": lifecycle,
+                "industry": raw_member.get("industry"),
+                "stock_linkage": stock_linkage,
+                "reversal_features": features,
+                "factor_values": factors,
+                "feature_provenance": provenance,
+                "market_snapshot_id": market_snapshot_id,
+                "universe_snapshot_id": universe_id,
+                "as_of": as_of.isoformat(),
+            })
+        # Stable deterministic ordering; missing factors sort behind valid values.
+        ranked = sorted(
+            eligible,
+            key=lambda item: (
+                -sum(_finite(value) or 0.0 for value in item["factor_values"].values()),
+                item["symbol"],
+            ),
+        )
+        selected = ranked[:self.top_n]
+        payload = {
+            "market_snapshot_id": market_snapshot_id,
+            "universe_snapshot_id": universe_id,
+            "as_of": as_of.isoformat(),
+            "top_n": self.top_n,
+            "universe_member_count": len(members),
+            "eligible_count": len(eligible),
+            "excluded_count": len(excluded),
+            "candidates": selected,
+            "excluded": sorted(excluded, key=lambda item: str(item["symbol"])),
+        }
+        return {
+            **payload,
+            "candidate_universe_snapshot_id": _canonical_hash(payload),
+            "content_sha256": _canonical_hash(payload),
+            "complete": True,
+            "entry_authorized": bool(selected),
+            "exclusion_reason_counts": {
+                reason: sum(reason in item["reasons"] for item in excluded)
+                for reason in sorted({reason for item in excluded for reason in item["reasons"]})
+            },
+        }
+
+
+__all__ = ["CandidateUniverseContractError", "CandidateUniverseSnapshotBuilder"]
