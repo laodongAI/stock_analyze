@@ -366,6 +366,22 @@ def test_default_order_sizing_obeys_position_risk_cash_and_cb_lot_caps():
     assert cash_limited["max_quantity"] == 0  # insufficient for one 10-bond lot including fees
 
 
+def test_default_order_sizing_allows_staged_addons_only_within_remaining_position_cap():
+    sized = BacktestRunner._buy_sizing(
+        account_state={"cash": 90000.0, "frozen_cash": 0.0},
+        current_position={"quantity": 100, "average_price": 100.0},
+        equity=100000.0, market_value=10000.0, current_mark=100.0,
+        risk_policy={
+            "max_trade_loss_pct": 2.0, "stop_loss_pct": 1.5,
+            "max_single_bond_position_pct": 30.0, "max_total_position_pct": 70.0,
+        },
+        fee_rate=0.0005, slippage_bps=5,
+    )
+    assert sized["max_quantity"] > 0
+    assert sized["quantity_caps"]["single_bond"] < 300
+    assert sized["quantity_caps"]["portfolio"] > 0
+
+
 def test_risk_review_blocks_backtest_without_account_state_equity_or_fifo_evidence(tmp_path):
     _, suites, _, _, suite = _setup(str(tmp_path / "risk-review-evidence.db"))
     loader = lambda report_id: {
