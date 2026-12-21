@@ -103,8 +103,13 @@ def evaluate_reversal_entry(
         dea15 = _number(features, "macd_dea_15m")
         volume_ratio = _number(features, "volume_ratio_same_slot_5m")
         support_distance = _number(features, "support_distance_pct_5m")
-        resistance_distance = _number(features, "resistance_distance_pct_5m")
+        resistance_distance = min(
+            _number(features, "resistance_distance_pct_5m"),
+            _number(features, "volume_profile_resistance_distance_pct_5m"),
+        )
         reward_risk = _number(features, "risk_reward_to_resistance_5m")
+        profile_support_distance = _number(features, "volume_profile_support_distance_pct_5m")
+        profile_resistance_distance = _number(features, "volume_profile_resistance_distance_pct_5m")
         trend, trend_cap = _trend_grade(features)
 
         down_context = hist15 < 0
@@ -112,9 +117,13 @@ def evaluate_reversal_entry(
         early_cross = _macd_cross_up(features, "5m")
         early_reversal = down_context and hist_improving and early_cross
         volume_ok = volume_ratio >= float(params.get("early_volume_ratio_min", 1.15))
-        support_ok = 0 <= support_distance <= float(params.get("max_support_distance_pct", 1.5))
+        support_ok = (
+            0 <= support_distance <= float(params.get("max_support_distance_pct", 1.5))
+            and 0 <= profile_support_distance <= float(params.get("max_support_distance_pct", 1.5))
+        )
         space_ok = (
             resistance_distance >= float(params.get("min_resistance_space_pct", 1.0))
+            and profile_resistance_distance >= float(params.get("min_resistance_space_pct", 1.0))
             and reward_risk >= float(params.get("min_reward_risk", 1.5))
         )
         confirmation = (
@@ -221,7 +230,10 @@ def evaluate_reversal_exit(
             return {"action": "EXIT", "reason_code": "HARD_RISK_EXIT", "exit_ratio": 1.0, "priority": 1}
         _bar_quality(features)
         close5 = _number(features, "close_5m")
-        support = _number(features, "support_price_5m")
+        support = max(
+            _number(features, "support_price_5m"),
+            _number(features, "volume_profile_support_5m"),
+        )
         hist5 = _number(features, "macd_hist_5m")
         prev_hist5 = _number(features, "prev_macd_hist_5m")
         dif5 = _number(features, "macd_dif_5m")
@@ -301,6 +313,8 @@ def reversal_selection_factors(features: Mapping[str, Any]) -> dict[str, float |
         "support_proximity_5m": ("support_distance_pct_5m", -1.0),
         "upside_space_5m": ("resistance_distance_pct_5m", 1.0),
         "reward_risk_5m": ("risk_reward_to_resistance_5m", 1.0),
+        "volume_profile_support_proximity_5m": ("volume_profile_support_distance_pct_5m", -1.0),
+        "volume_profile_resistance_space_5m": ("volume_profile_resistance_distance_pct_5m", 1.0),
     }
     result: dict[str, float | None] = {}
     for factor, (key, direction) in factor_map.items():
