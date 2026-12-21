@@ -49,6 +49,8 @@ def build_direct_evaluator_feature_view(
             require_same_as_of=True,
         ),
         primary_timeframe="5m",
+        primary_asset_type="bond" if symbols.get("bond") else None,
+        primary_symbol=symbols.get("bond"),
     )
 
 
