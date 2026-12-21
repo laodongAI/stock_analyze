@@ -304,6 +304,7 @@ def paper_decision_service() -> Any:
     return PaperDecisionService(
         context_builder=v1_paper_context_builder(),
         paper_adapter=realtime_paper_adapter(),
+        candidate_snapshot_repository=market_snapshot_repository(),
     )
 
 
