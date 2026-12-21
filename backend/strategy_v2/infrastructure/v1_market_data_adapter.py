@@ -47,6 +47,7 @@ class V1SQLiteMarketDataAdapter:
             raise ValueError("minute_label must be open or close")
         self.minute_label = minute_label
         self.database_path = str(Path(database_path).expanduser().resolve())
+        self._indicator_request_cache: dict[tuple, IndicatorRequest] = {}
 
     def _connect(self) -> sqlite3.Connection:
         if not Path(self.database_path).is_file():
@@ -278,9 +279,31 @@ class V1SQLiteMarketDataAdapter:
             for code, item in loaded.items()
         }
 
+    def prefetch_indicator_requests(self, *, asset: str, codes: Sequence[str],
+                                    timeframes: Sequence[str], as_of: datetime,
+                                    limit: int = 5000) -> None:
+        """Prime revision-scoped request cache with one SQL read per asset/period."""
+        market = "CB" if asset == "bond" else "CN"
+        for timeframe in tuple(timeframes):
+            batch = self.load_many(
+                asset=asset, codes=codes, timeframe=timeframe, as_of=as_of, limit=limit,
+            )
+            for code, item in batch.items():
+                key = (asset, code, timeframe, as_of.isoformat(), None, int(limit))
+                self._indicator_request_cache[key] = IndicatorRequest(
+                    symbol=code, market=market, timeframe=timeframe, bars=item.bars,
+                    as_of=as_of, source=item.source, source_revision=item.source_revision,
+                    price_basis=item.price_basis, volume_metadata=item.volume_metadata,
+                )
+
     def indicator_request(self, *, asset: str, code: str, timeframe: str,
                           as_of: datetime, start: datetime | None = None,
                           limit: int = 5000) -> IndicatorRequest:
+        key = (asset, str(code), timeframe, as_of.isoformat(),
+               start.isoformat() if start is not None else None, int(limit))
+        cached = self._indicator_request_cache.get(key)
+        if cached is not None:
+            return cached
         loaded = self.load(asset=asset, code=code, timeframe=timeframe,
                            as_of=as_of, start=start, limit=limit)
         market = "CB" if asset == "bond" else "CN"
