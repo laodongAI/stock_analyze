@@ -257,7 +257,7 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - [x] 暴露 Composition Root 工厂。
 - [x] Candidate Builder 强制执行 fail-closed 硬过滤并保留字段来源证据。
 - [ ] 为剩余规模、premium 单位、ST/退市/停牌、重定价失败建立真实历史采集、observed_at/effective_at、source revision 和完整性状态。
-- [ ] 建立统一 market snapshot/candidate snapshot 持久化与回放。
+- [~] 新增 Strategy V2 不可变 market/candidate snapshot Repository（哈希、同 ID 幂等、冲突检测、as_of 绑定、只读回放）；尚未由 Candidate/Paper 构建流程端到端调用，也尚未实现统一 market snapshot assembler。
 - [ ] 批量加载全市场 MTF 和元数据，完成可复现 Top-10。
 - [ ] 新增 V2 Paper Worker、账户/标的/Bar 唯一执行键、租约、心跳、fencing token 和故障恢复。
 - [ ] 完成 Paper 部分成交阶段推进、撤单/成交竞态与重启恢复对照。
@@ -265,3 +265,12 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - [ ] 用户本机 dry-run、历史回测和 V1/V2 同输入对照；助手不代跑本机命令。
 
 本轮提交均直接进入 `main` 并带 `[skip ci]`。未运行 GitHub Actions、pytest、构建、dry-run、正式导入或回测。
+
+
+### 统一快照持久化增量
+
+- 新增 `backend/strategy_v2/infrastructure/market_snapshot_repository.py`，在 Strategy V2 数据库新增不可变 market snapshot 与 candidate snapshot 表。
+- Market snapshot 要求 market_snapshot_id、as_of、Universe snapshot ID、非空 source revision 集合、Feature Contract 和 payload；候选快照必须引用已持久化且 as_of 一致的 market snapshot。
+- 同一 snapshot ID + 同一内容哈希为幂等重放；同一 ID 不同内容抛出冲突；表级触发器禁止更新/删除；读取时重新校验内容哈希。
+- Composition Root 已暴露 `market_snapshot_repository()`。
+- 尚未完成：从真实 V1行情/档案/映射/Universe 统一组装 market snapshot、Candidate Builder 端到端持久化调用、批量候选计算与回放执行入口。不能把 Repository 存在等同于全流程已接通。
