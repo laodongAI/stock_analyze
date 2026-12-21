@@ -75,3 +75,85 @@
 4. 所有正式决策使用已完成 Bar；形成中的 Bar 只能输出非执行预警。
 5. 缺失、陈旧、未预热、来源/单位不可信、跨周期 as_of 不一致，均不能被当成 0 或自动填充。
 6. 策略配置导入成功不等于策略已具备可执行性，更不代表策略盈利；回测、同输入 parity 和执行门禁是独立验收项。
+
+## 后续未完成工作拆解（2026-12-21 晚间续作）
+
+本节是执行清单，不代表以下任务已经验收。P0 必须形成同一时点的实时决策闭环；P1 必须在 P0 的数据契约稳定后再进行性能和历史验证。
+
+### P0：全市场候选池、正股联动和统一快照
+
+**当前状态：未完成，设计门禁已明确。**
+
+1. 新增只读 V1MarketUniverseSnapshotProvider（建议放在 backend/strategy_v2/infrastructure/），不得让 Application 层直接查询 SQLite。
+2. Universe 输入必须包含：债券代码/名称、正股代码/名称、上市/退市/强赎/停牌状态、剩余规模、成交额/流动性、行业、数据来源、来源修订号和观测时间。每个字段都要有字段级质量证据。
+3. 当前 V1 universe 是可变的最新清单，universe_snapshot 只有日期和数量，不包含历史成分明细；不能将它伪装成历史 point-in-time universe。实时模式可使用同一 as_of 下已验证的当前快照；历史回测必须先有可重放的历史成分快照，否则明确阻断，不允许用今天的债券池回填过去。
+4. 新增应用层 CandidateUniverseSnapshotBuilder：输入 market_snapshot_id、as_of、债券 Universe、债券/正股多周期快照、行业/指数上下文；输出完整候选集及快照摘要。候选记录至少包含 symbol、stock_code、amount、history_days、生命周期状态、stock_linkage、reversal_features、factor_values、逐字段 provenance/validity/freshness/warmup。
+5. 正股联动从硬过滤升级为明确因子：正股 5m/15m 趋势方向、短周期收益/相对强弱、MACD 动能、债券与正股同向性/背离；债券与正股映射必须是 as-of 有效映射。缺映射或行情不可信为 UNKNOWN 并排除候选，不能按 0 分。
+6. 全市场候选统一使用同一个 market_snapshot_id，并保存 universe revision、行情源 revision、映射 revision、特征版本、as_of、候选数、排除原因统计和内容哈希。候选池排序后 Top-10 必须可重放。
+7. DecisionRuntime 已有 candidate_universe_snapshot_id == market_snapshot_id 门禁，必须继续保留；不允许以“只有当前债券的单条特征”冒充全市场候选池。
+
+验收：同一输入重复构建哈希一致；缺字段/过期/跨时点/正股映射冲突全部产生明确排除原因；历史 universe 缺档时回测 blocked；Top-10 可复现；所有候选共享唯一 market snapshot。
+
+### P0：Paper 5m/15m/30m/60m Context Builder
+
+**当前状态：未完成。** V1BacktestContextBuilder 已能为历史 5m 主 Bar 组装 MTF 特征，但 Paper 实时入口尚未接入；不得将 Backtest Builder 直接当作 Paper Builder 使用。
+
+1. 新增 V1PaperContextBuilder（Infrastructure），复用只读 V1SQLiteMarketDataAdapter、NativeMarketFeatureProvider 和 build_strategy_suite_feature_view，但显式接收实时 as_of、已完成 5m 决策 Bar、冻结四类策略表达式、市场快照 ID 和数据源证据。
+2. 一次构建同时读取债券、正股、指数的 5m/15m/30m/60m（以及策略合同声明的日线）数据；周期必须各自独立计算 EMA/MACD、预热和质量，不得将 5m 指标复制到其他周期。
+3. 对齐规则：5m 已完成 Bar 是主决策锚；15m/30m/60m 只允许使用不晚于主 Bar 的最近已完成 Bar；所有快照 as_of 一致；校验最大市场年龄、交易时段/午休、未来 Bar、源修订号、价格复权口径、成交量单位。
+4. Context 的 features.__meta__ 必须提供 market_snapshot_id、as_of、主 Bar 时间、各周期/各资产 source revision、逐特征 provenance/validity/freshness/warmup、closed_bar 和候选池 snapshot ID。
+5. Context Builder 只负责只读行情和特征，不读取账户余额、不计算交易仓位、不提交订单；账户和 FIFO 证据仍由 UnifiedExecutionEngine.prepare_account_context 从 Paper Ledger 装配。
+6. 已有持仓风险退出可在必要行情特征缺失时走风险专用路径；缺失 MTF 特征不得授权新开仓或加仓。
+
+验收：与历史 Builder 使用同一 FeatureSpec/特征实现版本；固定 as_of 重复构建一致；未来/未完成/陈旧/跨周期错位均阻断；Paper 每个已完成 5m Bar 只评估一次；无未完成 Bar 执行。
+
+### P0：Paper 分批成交状态、恢复和并发
+
+**当前状态：部分实现。** 2026-12-21 新增 paper_orders.decision_reason_code（兼容旧库迁移）并在订单提交时保存策略决策原因；新增 SQLitePaperAccountRepository.get_reversal_fill_state()，从不可变 paper_fills + paper_orders 重建 first_exit_filled，并与 paper_positions 数量核对。UnifiedExecutionEngine.prepare_account_context() 将恢复状态传入风险/决策上下文。对于旧订单缺少决策原因、成交账本与持仓不一致、数据库不可读等情况，返回 UNKNOWN；5m 顶部退出状态未知时阻断该分批退出，避免重复执行第一次减仓。新增测试覆盖部分成交后重启恢复和清仓重置，尚未运行。
+
+后续仍需：
+1. 将 requested_stage、decision_reason_code、冻结 suite/snapshot hash、信号 Bar、订单幂等键与成交关联作为订单审计证据；禁止仅凭“订单已提交”推进阶段。
+2. 阶段推进必须以真实成交数量为依据。部分成交不得将 10%/20%/30% 阶段直接跳满；加仓阶段需同时检查实际敞口和该阶段剩余目标。
+3. 当前 first_exit_filled 是从不可变成交账本派生的恢复状态，不是独立可编辑状态表；继续以成交账本作为唯一事实源。若后续引入状态快照，必须可从 fills 重建并通过 revision/CAS 或同一事务保证并发安全。
+4. 核对并发 Bar Worker：同账户/同债券相同 Bar 只能有一个决策/推进者；成交记录、FIFO lot、订单剩余量、冻结资金/持仓更新必须保持同一事务边界和幂等性。
+5. 对“成交已提交、订单 Bar 进度未提交”“成交回执重复”“进程在部分成交后重启”“两 Worker 同时推进同一 Bar”“撤单与成交竞态”逐项做故障注入。
+6. get_reversal_fill_state 必须继续核对重建数量与当前持仓；历史旧订单的卖出原因不明时保持 UNKNOWN，不能猜测为首次顶部减仓。
+
+验收：重启前后状态相同；相同成交重复提交不重复记账；并发推进不重复成交；FIFO 与持仓、现金、冻结量核对一致；未知状态不允许重复顶部减仓，但硬风险退出仍可用。
+
+### P1：历史 MTF 计算性能
+
+**当前状态：未完成。**
+
+- 当前 V1BacktestContextBuilder 在每根 5m Bar 上调用 Provider，反复读取 5m/15m/30m/60m 历史。先建立性能基线和 SQL 读取计数，再优化。
+- 首选按回测窗口批量读取每个资产/周期的 OHLCV，一次加载后在内存中按 as_of 游标增量推进指标状态；高周期只在其 Bar 完成时更新一次。
+- 缓存键必须包含数据库/数据源 revision、asset、symbol、timeframe、price_basis、FeatureSpec/indicator semantic version 和历史窗口边界；缓存不得跨不同 as_of 泄漏未来 Bar。
+- 增量 MACD/EMA 必须与当前完整历史计算逐 Bar 对照，warmup 起点、午休聚合、跨交易日和缺失 Bar 规则保持一致。
+- 不允许用全窗口预计算的未来高周期值回填较早的 5m 决策时点。
+
+验收：相同历史输入下逐 Bar 特征值和 provenance 与基线一致；数据库读取次数显著下降；内存有上限；缓存失效和源修订号变化能正确重建。
+
+### P1：真实数据库策略文件 dry-run
+
+**当前状态：待用户本机执行。** 助手不连接用户本地 SQLite，也不执行 dry-run 或正式导入。
+
+本地命令（仅 dry-run）：
+```powershell
+python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json --v2-db data_cache/strategy_v2.db --dry-run
+```
+
+需要保存完整日志和摘要，核对文件 SHA256、四类策略数量、FeatureSpec/Node 合同、版本追加/重复导入计划、别名、unsupported 项、parity 和 execution gate。dry-run 成功也不代表可执行；在 native evaluator/parity/execution gate 仍 blocked 时不得正式导入生产版本或启动 Paper。
+
+### P1：历史回测、费用滑点、MFE/MAE 和 V1/V2 同输入 parity
+
+**当前状态：未完成，依赖 P0 候选池和历史 universe。**
+
+1. 先建立可重放的历史 universe 和同一 market_snapshot_id 的完整候选池，再执行多标的回测；缺少历史成分快照时必须 blocked。
+2. 同一输入数据、同一 as_of、同一正股映射、同一策略冻结版本分别进入 V1/V2；保存输入哈希和逐 Bar 决策 trace。
+3. 对照基线：原策略、5m 先行反转、15m 确认、30m/60m 过滤、同槽量比、摆动支撑阻力、Bar 级成交量代理、提前顶部退出；逐项 ablation，避免无法解释的多条件叠加。
+4. 统一使用下一根已完成可执行 Bar 成交模型，纳入手续费、滑点、涨跌停/停牌、参与率、最小 10 张手数、部分成交、撤单/过期和 FIFO lot。
+5. 报告：交易数、胜率、平均盈亏、盈亏比、期望值、最大回撤、净值曲线、MFE/MAE、持有时间、费用/滑点占比、分市场环境/流动性/正股联动状态的表现，以及未成交/被阻断订单统计。
+6. V1/V2 parity 不只比较最终收益，必须比较候选 Top-N、信号方向、触发原因、目标仓位、订单、成交数量/价格、FIFO lot 分配、退出原因和风险门禁；差异逐项归因。
+7. 所有统计必须使用样本外时间段和冻结版本；参数搜索需控制多重试验和过拟合风险。
+
+验收：回测数据完整性通过、无未来数据、费用滑点已计、账本对账通过、同输入 parity 差异可解释并达到审批门槛；否则 execution_ready 继续为 false。
