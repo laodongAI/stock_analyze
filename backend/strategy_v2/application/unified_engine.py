@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 import math
+from zoneinfo import ZoneInfo
 from typing import Sequence
 
 from backend.domains.trading.account_risk import v2_exposure
@@ -127,13 +128,44 @@ class UnifiedExecutionEngine:
             account_snapshot = None
         risk_state = dict(context.risk_state)
         risk_state["portfolio_drawdown_pct"] = drawdown
+        risk_state["daily_loss_pct"] = None
         if curve is not None and curve.get("equity") is not None and float(curve["equity"]) > 0:
             symbol_value = (current_quantity * float(marks[context.symbol]["price"])
                             if context.symbol in marks else (None if current_quantity else 0))
             risk_state.update(v2_exposure(account, context.symbol, curve.get("market_value"), symbol_value))
+            try:
+                local_date = context.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
+                session_rows = []
+                for row in self.accounts.list_equity_snapshots(account_id, limit=10000):
+                    stamp = datetime.fromisoformat(str(row["as_of"]).replace("Z", "+00:00"))
+                    if stamp.astimezone(ZoneInfo("Asia/Shanghai")).date() == local_date:
+                        session_rows.append((stamp, row))
+                if session_rows:
+                    session_start = min(session_rows, key=lambda item: item[0])[1].get("equity")
+                    current_equity = float(curve["equity"])
+                    if isinstance(session_start, (int, float)) and float(session_start) > 0:
+                        risk_state["daily_loss_pct"] = max(
+                            0.0, (float(session_start) - current_equity) / float(session_start) * 100.0,
+                        )
+            except (TypeError, ValueError, KeyError):
+                risk_state["daily_loss_pct"] = None
         else:
             risk_state["single_bond_position_pct"] = None
             risk_state["total_position_pct"] = None
+        if current_quantity <= 0:
+            risk_state["estimated_loss_pct"] = 0.0
+            risk_state.setdefault("stop_triggered", False)
+        elif current_mark is not None:
+            held = next((item for item in account["positions"] if item["symbol"] == context.symbol), None)
+            average_price = float(held["average_price"]) if held is not None else 0.0
+            risk_state["estimated_loss_pct"] = (
+                max(0.0, (average_price - current_mark) / average_price * 100.0)
+                if average_price > 0 else None
+            )
+            risk_state.setdefault("stop_triggered", False)
+        else:
+            risk_state["estimated_loss_pct"] = None
+            risk_state["stop_triggered"] = None
         return replace(
             context, account_id=account_id, account_state_snapshot=account_snapshot,
             position_quantity=current_quantity,
