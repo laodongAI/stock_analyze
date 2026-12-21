@@ -622,12 +622,14 @@ class SQLitePaperAccountRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def mark_order_bar_processed(self, order_id: str, timestamp: datetime) -> dict[str, Any]:
+    def mark_order_bar_processed(self, order_id: str, timestamp: datetime, *,
+                                 worker_fence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Advance an order's durable wait counter once per completed market Bar."""
         if not isinstance(timestamp, datetime) or timestamp.tzinfo is None:
             raise ValueError("processed Bar timestamp must be timezone-aware")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            self._assert_worker_fence(db, worker_fence)
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
             if order is None:
                 raise AccountError("订单不存在")
