@@ -145,6 +145,20 @@ def rank_candidates(
         raw = row.get("factor_values")
         if not isinstance(raw, Mapping):
             raw = {}
+        required_factor_evidence = contract.get("required_factor_evidence", [])
+        if (not isinstance(required_factor_evidence, list)
+                or any(not isinstance(item, str) or not item for item in required_factor_evidence)):
+            raise SelectionScoringError("required_factor_evidence 必须是字符串数组")
+        missing_factors = [
+            factor for factor in required_factor_evidence
+            if _finite(raw.get(factor)) is None
+        ]
+        if missing_factors:
+            excluded.append({
+                "symbol": symbol,
+                "reasons": ["factor_evidence_missing:" + ",".join(missing_factors)],
+            })
+            continue
         eligible.append({
             "symbol": symbol, "amount": amount, "history_days": history_days,
             "raw_factor_values": {factor: _finite(raw.get(factor)) for factor in weights},
