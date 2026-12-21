@@ -90,7 +90,8 @@ def test_candidate_builder_is_deterministic_and_binds_one_market_snapshot():
         feature_loader=_aligned, metadata_resolver=_metadata, top_n=1,
     )
     universe = {
-        "snapshot_date": "2026-12-21", "snapshot_id": "universe-rev-1",
+        "snapshot_date": "2026-12-21", "captured_at": "2026-12-21T01:00:00+00:00",
+        "snapshot_id": "universe-rev-1",
         "member_count": 1, "members": [member],
     }
     first = builder.build(
@@ -120,7 +121,8 @@ def test_candidate_builder_excludes_missing_stock_mapping_and_missing_metadata()
         feature_loader=_aligned, metadata_resolver=metadata, top_n=1,
     )
     result = builder.build(
-        universe_snapshot={"snapshot_date": "2026-12-21", "snapshot_id": "u1",
+        universe_snapshot={"snapshot_date": "2026-12-21", "captured_at": "2026-12-21T01:00:00+00:00",
+                           "snapshot_id": "u1",
                            "member_count": 2, "members": members},
         market_snapshot_id="m1", as_of=STAMP,
         selection_contract=_selection_contract(),
