@@ -338,6 +338,6 @@ __all__ = [
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
-    "realtime_paper_adapter", "paper_decision_service",
+    "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
     "review_parity_service", "strategy_evidence_query_service",
 ]
