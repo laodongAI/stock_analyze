@@ -362,7 +362,8 @@ class SQLitePaperAccountRepository:
                         and existing["strategy_version"] == strategy_version
                         and existing["participation_rate"] == participation_rate
                         and existing["slippage_bps"] == slippage_bps
-                        and existing["max_wait_bars"] == max_wait_bars)
+                        and existing["max_wait_bars"] == max_wait_bars
+                        and existing["decision_reason_code"] == decision_reason_code.strip())
                 if not same:
                     raise IdempotencyConflict("订单幂等键已被不同订单参数占用")
                 db.execute("COMMIT")
@@ -922,6 +923,11 @@ class SQLitePaperAccountRepository:
                    ORDER BY f.execution_sequence,f.timestamp,f.fill_id""",
                 (account_id, symbol),
             ).fetchall()
+            position = db.execute(
+                "SELECT quantity FROM paper_positions WHERE account_id=? AND symbol=?",
+                (account_id, symbol),
+            ).fetchone()
+        actual_quantity = int(position["quantity"]) if position is not None else 0
         quantity = 0
         first_exit_filled = False
         recovery_complete = True
@@ -945,11 +951,12 @@ class SQLitePaperAccountRepository:
                     recovery_complete = True
             else:
                 raise AccountError("成交账本包含未知方向，反转状态不可恢复")
+        recovery_complete = recovery_complete and quantity == actual_quantity
         return {
             "position_quantity_from_fills": quantity,
             "first_exit_filled": (
                 first_exit_filled if quantity > 0 and recovery_complete
-                else False if quantity == 0 else None
+                else False if quantity == 0 and recovery_complete else None
             ),
             "recovered_from_immutable_fills": recovery_complete,
         }
