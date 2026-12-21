@@ -78,7 +78,7 @@ class NativeMarketFeatureProvider:
     ) -> None:
         self.market_data = market_data
         self.indicator_service = indicator_service or IndicatorService()
-        self.max_age = dict(max_age or DEFAULT_MAX_AGE)
+        self.max_age = {**DEFAULT_MAX_AGE, **dict(max_age or {})}
         self.history_limit = max(40, min(int(history_limit), 20000))
         if set(self.max_age) - set(SUPPORTED_TIMEFRAMES):
             raise ValueError("unsupported_max_age_timeframe")
