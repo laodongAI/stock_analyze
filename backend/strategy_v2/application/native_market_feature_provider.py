@@ -197,15 +197,15 @@ def _bar_volume_profile(
             "bar_count": valid_bars, "method": "completed_bar_hlc3_volume_proxy",
         }
     poc_index = max(histogram, key=lambda index: (histogram[index], -index))
-    indices = sorted(histogram)
-    position = indices.index(poc_index)
+    indices = list(range(min(histogram), max(histogram) + 1))
+    position = poc_index - indices[0]
     selected = {poc_index}
     accumulated = histogram[poc_index]
     left, right = position - 1, position + 1
     target = total_volume * value_area_ratio
     while accumulated < target and (left >= 0 or right < len(indices)):
-        left_volume = histogram[indices[left]] if left >= 0 else -1.0
-        right_volume = histogram[indices[right]] if right < len(indices) else -1.0
+        left_volume = histogram.get(indices[left], 0.0) if left >= 0 else -1.0
+        right_volume = histogram.get(indices[right], 0.0) if right < len(indices) else -1.0
         if right_volume > left_volume:
             selected.add(indices[right]); accumulated += right_volume; right += 1
         else:
