@@ -268,6 +268,8 @@ class BacktestRunner:
                 session_date = context.bar_timestamp.astimezone(ZoneInfo("Asia/Shanghai")).date()
                 if session_date != current_session_date:
                     current_session_date = session_date
+                    session_start_equity = None
+                if session_start_equity is None and not missing_position_marks and current_bar_mark is not None:
                     session_start_equity = equity_before
                 # Never trust client/context estimates for account-dependent risk.
                 # Derive exposure, drawdown, and stop-loss risk from the evolving paper
@@ -275,7 +277,8 @@ class BacktestRunner:
                 risk_state = dict(context.risk_state)
                 risk_state["daily_loss_pct"] = (
                     max(0.0, (float(session_start_equity) - equity_before) / float(session_start_equity) * 100.0)
-                    if session_start_equity is not None and float(session_start_equity) > 0 else None
+                    if (session_start_equity is not None and float(session_start_equity) > 0
+                        and not missing_position_marks and current_bar_mark is not None) else None
                 )
                 risk_state["participation_rate"] = float(participation_rate)
                 current_mark = current_bar_mark
