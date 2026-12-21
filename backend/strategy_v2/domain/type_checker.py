@@ -73,6 +73,10 @@ _MTF_DERIVED_FEATURE_KEYS = (
     "volume_ratio_same_slot", "support_price", "resistance_price",
     "support_distance_pct", "resistance_distance_pct",
     "support_touch_count", "resistance_touch_count", "risk_reward_to_resistance",
+    "volume_profile_poc", "volume_area_high", "volume_area_low",
+    "volume_node_above", "volume_node_below", "volume_profile_support",
+    "volume_profile_resistance", "volume_profile_support_distance_pct",
+    "volume_profile_resistance_distance_pct", "volume_profile_coverage",
 )
 _MTF_FEATURE_TIMEFRAMES: dict[str, str] = {}
 for _timeframe in ("5m", "15m", "30m", "60m"):
