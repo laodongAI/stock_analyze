@@ -77,7 +77,6 @@ def _confirmed_swing_structure(
     resistance_pivots = []
     for index in range(left_bars, latest_index - right_bars + 1):
         confirmation_index = index + right_bars
-        window = rows[index - left_bars:index + right_bars + 1]
         pivot = rows[index]
         left = rows[index - left_bars:index]
         right = rows[index + 1:index + right_bars + 1]
@@ -91,7 +90,7 @@ def _confirmed_swing_structure(
     support = max(supports, key=lambda item: (item[0], item[2])) if supports else None
     resistance = min(resistances, key=lambda item: (item[0], -item[2].timestamp())) if resistances else None
 
-    def touches(level, *, is_support):
+    def touches(level):
         if level is None:
             return None
         price = level[0]
@@ -122,8 +121,8 @@ def _confirmed_swing_structure(
         "resistance_price": resistance[0] if resistance else None,
         "support_distance_pct": support_distance,
         "resistance_distance_pct": resistance_distance,
-        "support_touch_count": touches(support, is_support=True),
-        "resistance_touch_count": touches(resistance, is_support=False),
+        "support_touch_count": touches(support),
+        "resistance_touch_count": touches(resistance),
         "risk_reward_to_resistance": risk_reward,
     }
     evidence = {
