@@ -355,6 +355,46 @@ def apply_reversal_fill(
     return result
 
 
+def scale_reversal_entry_quantity(
+    max_quantity: int, *, requested_add_exposure_pct: float,
+    current_exposure_pct: float, single_bond_limit_pct: float, lot_size: int = 10,
+) -> int:
+    """Scale a caller's risk-budget ceiling to the remaining requested tranche."""
+    if not isinstance(max_quantity, int) or isinstance(max_quantity, bool) or max_quantity <= 0:
+        return 0
+    if not isinstance(lot_size, int) or isinstance(lot_size, bool) or lot_size <= 0:
+        return 0
+    numbers = (requested_add_exposure_pct, current_exposure_pct, single_bond_limit_pct)
+    if any(
+        not isinstance(value, (int, float)) or isinstance(value, bool)
+        or not math.isfinite(float(value)) for value in numbers
+    ):
+        return 0
+    remaining = float(single_bond_limit_pct) - float(current_exposure_pct)
+    requested = float(requested_add_exposure_pct)
+    if remaining <= 0 or requested <= 0 or requested > remaining + 1e-9:
+        return 0
+    ratio = min(1.0, requested / remaining)
+    return (int(max_quantity * ratio) // lot_size) * lot_size
+
+
+def reversal_exit_quantity(position_quantity: int, *, exit_ratio: float, lot_size: int = 10) -> int:
+    """Convert a proportional exit into exchange-lot quantity; tiny positions exit whole."""
+    if not isinstance(position_quantity, int) or isinstance(position_quantity, bool) or position_quantity <= 0:
+        return 0
+    if not isinstance(lot_size, int) or isinstance(lot_size, bool) or lot_size <= 0:
+        return 0
+    if (
+        not isinstance(exit_ratio, (int, float)) or isinstance(exit_ratio, bool)
+        or not math.isfinite(float(exit_ratio)) or not 0 < float(exit_ratio) <= 1
+    ):
+        return 0
+    if position_quantity <= lot_size:
+        return position_quantity
+    requested = int(position_quantity * float(exit_ratio))
+    return min(position_quantity, max(lot_size, (requested // lot_size) * lot_size))
+
+
 def reversal_selection_factors(features: Mapping[str, Any]) -> dict[str, float | None]:
     """Produce raw, unit-aware ranking inputs; rank_candidates applies cross-universe percentiles."""
     factor_map = {
@@ -379,4 +419,5 @@ def reversal_selection_factors(features: Mapping[str, Any]) -> dict[str, float |
 __all__ = [
     "ReversalInputError", "evaluate_reversal_entry", "evaluate_reversal_exit",
     "apply_reversal_fill", "reversal_selection_factors",
+    "scale_reversal_entry_quantity", "reversal_exit_quantity",
 ]
