@@ -371,3 +371,11 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - [ ] Worker supervisor/lifespan 长期运行接入与停止/排空恢复。
 - [ ] MTF rolling incremental cache 与逐 Bar parity。
 - [ ] 用户本机定向测试、完整回归和策略历史回测。
+
+
+### Worker 生命周期接入补充
+
+- backend/app/worker_supervisor.py 已增加 V2 Paper Worker 的受控启动/停止：只有环境变量 SA_V2_PAPER_WORKER_ENABLED=1/true/yes 时才启动；默认关闭，避免未完成数据/策略门禁验收时意外运行。
+- Worker 线程由现有进程级 supervisor 统一持有；stop 时设置 stop_event 并 join，停止超时会在后台服务停止结果中体现，不伪报已停止。
+- 可通过 SA_V2_PAPER_WORKER_ID 指定稳定 worker ID；未指定时使用进程 ID + 随机后缀，避免多进程误用相同 owner。
+- 该开关仅控制模拟 Paper worker，不代表实盘权限。当前策略 execution_gate 仍 blocked；新开仓仍必须由策略执行门禁明确批准。
