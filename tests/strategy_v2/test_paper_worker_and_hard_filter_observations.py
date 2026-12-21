@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 import pytest
+
+from backend.strategy_v2.application.errors import AccountError
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 
 from backend.strategy_v2.infrastructure.paper_worker_repository import (
     PaperWorkerConflict, PaperWorkerRepository,
@@ -82,3 +86,70 @@ def test_hard_filter_observation_requires_explicit_unit_and_timezone(tmp_path):
             "effective_at": datetime.now(), "source": "provider",
             "source_revision": "rev-1",
         }])
+
+
+
+def test_paper_ledger_rejects_stale_worker_fence_and_recovers_partial_order(tmp_path):
+    database = str(tmp_path / "shared-strategy.db")
+    workers = PaperWorkerRepository(database)
+    accounts = SQLitePaperAccountRepository(database)
+    account = accounts.create_account("fenced-paper", 10000)
+    account_id = account["account_id"]
+    signal_time = datetime(2026, 12, 21, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    task = workers.enqueue(
+        account_id=account_id, symbol="123001",
+        bar_timestamp=signal_time.isoformat(), run_id="run-fence",
+        market_snapshot_id="market-fence", strategy_snapshot_id="suite-fence",
+        payload={"bar": {"timestamp": signal_time.isoformat()}},
+    )
+    first = workers.claim_next(worker_id="worker-old", lease_seconds=5)
+    old_fence = {
+        "task_id": task["task_id"], "worker_id": "worker-old",
+        "fencing_token": first["fencing_token"],
+    }
+    order = accounts.submit_order(
+        account_id=account_id, run_id="run-fence", snapshot_id="market-fence",
+        symbol="123001", side="BUY", quantity=20, limit_price=100,
+        fee_rate=0.0005, idempotency_key="fenced-order-1",
+        signal_timestamp=signal_time, strategy_version="buy@v1",
+        worker_fence=old_fence,
+    )
+
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE strategy_paper_worker_tasks SET lease_expires_at=? WHERE task_id=?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"]),
+        )
+    second = workers.claim_next(worker_id="worker-new", lease_seconds=30)
+    new_fence = {
+        "task_id": task["task_id"], "worker_id": "worker-new",
+        "fencing_token": second["fencing_token"],
+    }
+    assert second["fencing_token"] > first["fencing_token"]
+
+    with pytest.raises(AccountError, match="stale worker fencing|expired worker"):
+        accounts.record_fill(
+            order_id=order["order_id"],
+            timestamp=signal_time + timedelta(minutes=5),
+            quantity=10, price=99, fee=0.1,
+            idempotency_key="stale-fill",
+            worker_fence=old_fence,
+        )
+
+    accounts.record_fill(
+        order_id=order["order_id"],
+        timestamp=signal_time + timedelta(minutes=5),
+        quantity=10, price=99, fee=0.1,
+        idempotency_key="valid-fill",
+        worker_fence=new_fence,
+    )
+    recovered = accounts.recover_open_orders(account_id)
+    assert recovered["open_order_count"] == 1
+    assert recovered["orders"][0]["status"] == "partial"
+    assert recovered["orders"][0]["persisted_filled_quantity"] == 10
+    cancelled = accounts.cancel_order(
+        order["order_id"], idempotency_key="cancel-rest",
+        worker_fence=new_fence,
+    )
+    assert cancelled["status"] == "cancelled"
+    assert accounts.get_account(account_id)["positions"][0]["quantity"] == 10
