@@ -95,6 +95,28 @@ def test_legacy_selection_contract_retains_exact_target_semantics():
     assert contract["target_count"] == 10
 
 
+def test_required_factor_evidence_excludes_missing_reversal_candidate_instead_of_scoring_zero():
+    contract = {
+        "target_count": 1, "min_count": 1, "max_count": 1,
+        "filters": {"min_amount": 1, "min_hist_days": 1},
+        "score_factors": [
+            {"factor": "early_momentum_5m", "weight": 1.0},
+            {"factor": "same_slot_volume_5m", "weight": 1.0},
+        ],
+        "required_factor_evidence": ["early_momentum_5m", "same_slot_volume_5m"],
+    }
+    rows = [
+        {"symbol": "123001", "amount": 100, "history_days": 10,
+         "factor_values": {"early_momentum_5m": 0.8, "same_slot_volume_5m": 1.5}},
+        {"symbol": "123002", "amount": 1000, "history_days": 10,
+         "factor_values": {"early_momentum_5m": 0.9, "same_slot_volume_5m": None}},
+    ]
+    result = rank_candidates(contract, rows, snapshot_id="reversal")
+    assert [item["symbol"] for item in result.selected] == ["123001"]
+    assert result.excluded[0]["symbol"] == "123002"
+    assert "factor_evidence_missing:same_slot_volume_5m" in result.excluded[0]["reasons"]
+
+
 def test_percentile_rank_matches_average_ties_and_missing_zero():
     assert _percentile_ranks({"a": 10.0, "b": 10.0, "c": 20.0, "missing": None}) == {
         "a": 0.5, "b": 0.5, "c": 1.0, "missing": 0.0}
