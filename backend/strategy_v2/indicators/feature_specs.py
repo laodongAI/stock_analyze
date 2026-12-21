@@ -339,6 +339,41 @@ def build_multi_timeframe_indicator_feature_specs(
                     "dimensionless decimal fraction; 0.01 represents 1%"
                 ),
             ))
+        for feature_id, unit, formula in (
+            ("volume_profile_poc", "price", "price bin with the highest HLC3-assigned completed-bar volume"),
+            ("volume_area_high", "price", "upper boundary of contiguous 70% completed-bar volume area"),
+            ("volume_area_low", "price", "lower boundary of contiguous 70% completed-bar volume area"),
+            ("volume_node_above", "price", "highest-volume price bin above latest completed close"),
+            ("volume_node_below", "price", "highest-volume price bin below latest completed close"),
+            ("volume_profile_support", "price", "nearest volume-area/node support below latest completed close"),
+            ("volume_profile_resistance", "price", "nearest volume-area/node resistance above latest completed close"),
+            ("volume_profile_support_distance_pct", "ratio", "(close - volume_profile_support) / close"),
+            ("volume_profile_resistance_distance_pct", "ratio", "(volume_profile_resistance - close) / close"),
+            ("volume_profile_coverage", "ratio", "valid positive-volume completed bars / profile lookback bars"),
+        ):
+            output.append(FeatureSpec(
+                feature_id=f"{feature_id}_{timeframe}",
+                semantic_version="1.0.0",
+                asset_scope=("bond",),
+                input_fields=("high", "low", "close", "volume", "bar_timestamp"),
+                input_timeframes=(timeframe,),
+                formula=formula,
+                parameters=(("lookback_bars", 120), ("value_area_ratio", 0.70), ("bin_width_ratio", 0.001)),
+                unit=unit,
+                warmup_bars=20,
+                window_semantics=(
+                    "Completed OHLCV bars only. Per-bar volume is assigned to HLC3 typical-price bins; "
+                    "this is an explicit bar-volume proxy, not tick-level volume-at-price. "
+                    "Only trusted per-bar volume in hands is accepted."
+                ),
+                missing_policy="unknown_if_untrusted",
+                required_metadata=("volume_source", "volume_unit=手", "volume_mode=per_bar", "volume_period"),
+                implementation_version="v2-mtf-volume-profile-proxy-1",
+                unit_semantics=(
+                    "source asset quoted price" if unit == "price" else
+                    "dimensionless fraction; coverage is valid bars divided by lookback bars"
+                ),
+            ))
         output.append(FeatureSpec(
             feature_id=f"volume_ratio_same_slot_{timeframe}",
             semantic_version="1.0.0",
