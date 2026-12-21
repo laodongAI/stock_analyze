@@ -1168,3 +1168,49 @@ def test_corrupt_buy_reservation_rejects_new_risk(tmp_path, corrupt):
     assert error.value.code == "DATA_UNAVAILABLE"
     assert db.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 1
     db.close()
+
+
+
+def test_paper_reversal_exit_state_recovers_from_immutable_partial_sell_fills(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper-reversal.db"))
+    account = repo.create_account("paper", 100000)
+    account_id = account["account_id"]
+    buy = repo.submit_order(
+        account_id=account_id, run_id="r", snapshot_id="s", symbol="123001",
+        side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="reversal-buy", signal_timestamp=_time(0),
+        strategy_version="buy@1",
+    )
+    repo.record_fill(
+        order_id=buy["order_id"], timestamp=_time(1), quantity=20,
+        price=100, fee=0, idempotency_key="reversal-buy-fill",
+    )
+    trim = repo.submit_order(
+        account_id=account_id, run_id="r", snapshot_id="s", symbol="123001",
+        side="SELL", quantity=10, limit_price=0.01, fee_rate=0,
+        idempotency_key="reversal-trim", signal_timestamp=_time(2),
+        strategy_version="sell@1", decision_reason_code="5M_TOP_REVERSAL_TRIM",
+    )
+    repo.record_fill(
+        order_id=trim["order_id"], timestamp=_time(3), quantity=4,
+        price=101, fee=0, idempotency_key="reversal-trim-fill-1",
+    )
+    # A partial first trim is already a real fill and must survive process restart.
+    recovered_repo = SQLitePaperAccountRepository(str(tmp_path / "paper-reversal.db"))
+    state = recovered_repo.get_reversal_fill_state(account_id, "123001")
+    assert state["position_quantity_from_fills"] == 16
+    assert state["first_exit_filled"] is True
+    assert state["recovered_from_immutable_fills"] is True
+
+    final = recovered_repo.submit_order(
+        account_id=account_id, run_id="r", snapshot_id="s", symbol="123001",
+        side="SELL", quantity=16, limit_price=0.01, fee_rate=0,
+        idempotency_key="reversal-flat", signal_timestamp=_time(4),
+        strategy_version="sell@1", decision_reason_code="5M_TOP_REVERSAL_EXIT",
+    )
+    recovered_repo.record_fill(
+        order_id=final["order_id"], timestamp=_time(5), quantity=16,
+        price=102, fee=0, idempotency_key="reversal-flat-fill",
+    )
+    assert recovered_repo.get_reversal_fill_state(account_id, "123001")["first_exit_filled"] is False
+    assert recovered_repo.reconcile_account(account_id)["balanced"] is True
