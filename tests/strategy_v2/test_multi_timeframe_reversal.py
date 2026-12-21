@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from backend.strategy_v2.application.multi_timeframe_reversal import (
+    apply_reversal_fill,
+    evaluate_reversal_entry,
+    evaluate_reversal_exit,
+    reversal_selection_factors,
+)
+
+
+def _features(**overrides):
+    values = {
+        "macd_hist_5m": -0.02, "prev_macd_hist_5m": -0.08,
+        "macd_dif_5m": -0.01, "macd_dea_5m": -0.03,
+        "prev_macd_dif_5m": -0.05, "prev_macd_dea_5m": -0.04,
+        "macd_hist_15m": -0.10, "prev_macd_hist_15m": -0.15,
+        "macd_dif_15m": -0.08, "macd_dea_15m": -0.10,
+        "prev_macd_dif_15m": -0.12, "prev_macd_dea_15m": -0.11,
+        "macd_hist_30m": -0.05, "macd_dif_30m": -0.04, "macd_dea_30m": -0.03,
+        "macd_hist_60m": 0.03, "macd_dif_60m": 0.05, "macd_dea_60m": 0.02,
+        "volume_ratio_same_slot_5m": 1.6,
+        "support_distance_pct_5m": 0.6,
+        "resistance_distance_pct_5m": 2.5,
+        "risk_reward_to_resistance_5m": 2.2,
+        "support_price_5m": 100.0,
+        "close": 101.0,
+    }
+    values.update(overrides)
+    stamp = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc).isoformat()
+    values["__meta__"] = {
+        "closed_bar": True, "fresh": True, "validity": "valid",
+        "warmup_complete": True, "source": "test-provider",
+        "source_revision": "fixture-r1", "price_basis": "raw",
+        "timeframe": "5m", "bar_timestamp": stamp, "as_of": stamp,
+        "feature_validity": {key: True for key in values if key != "__meta__"},
+        "feature_fresh": {key: True for key in values if key != "__meta__"},
+        "feature_warmup_complete": {key: True for key in values if key != "__meta__"},
+    }
+    return values
+
+
+def _buy_contract():
+    return {"parameters": {
+        "early_volume_ratio_min": 1.15,
+        "max_support_distance_pct": 1.5,
+        "min_resistance_space_pct": 1.0,
+        "min_reward_risk": 1.5,
+        "trial_exposure_pct": 20.0,
+        "confirmed_exposure_pct": 50.0,
+        "full_exposure_pct": 100.0,
+    }}
+
+
+def test_5m_early_reversal_opens_only_small_trial_even_when_30m_is_headwind():
+    features = _features(
+        macd_hist_30m=-0.1, macd_dif_30m=-0.2, macd_dea_30m=-0.1,
+        macd_hist_60m=-0.2, macd_dif_60m=-0.3, macd_dea_60m=-0.1,
+    )
+    result = evaluate_reversal_entry(_buy_contract(), features, {"filled_stage": 0})
+    assert result["action"] == "BUY"
+    assert result["phase"] == "EARLY_REVERSAL"
+    assert result["target_exposure_pct"] == 20.0
+    assert result["requested_stage"] == 1
+    assert result["trend_grade"] == "HEADWIND"
+
+
+def test_15m_confirmation_allows_second_tranche_but_does_not_mark_it_filled():
+    features = _features(
+        macd_hist_15m=0.03, prev_macd_hist_15m=-0.01,
+        macd_dif_15m=0.05, macd_dea_15m=0.02,
+    )
+    result = evaluate_reversal_entry(
+        _buy_contract(), features,
+        {"filled_stage": 1, "filled_exposure_pct": 20.0},
+    )
+    assert result["action"] == "BUY"
+    assert result["phase"] == "CONFIRMED_15M"
+    assert result["target_exposure_pct"] == 50.0
+    assert result["requested_add_exposure_pct"] == 30.0
+    assert result["requested_stage"] == 2
+
+
+def test_15m_confirmation_waits_if_histogram_is_still_negative():
+    result = evaluate_reversal_entry(
+        _buy_contract(), _features(),
+        {"filled_stage": 1, "filled_exposure_pct": 20.0},
+    )
+    assert result["action"] == "HOLD"
+    assert result["reason_code"] == "WAIT_15M_CONFIRMATION"
+
+
+def test_missing_volume_evidence_blocks_new_entry_instead_of_becoming_zero():
+    features = _features()
+    features["__meta__"]["feature_validity"]["volume_ratio_same_slot_5m"] = False
+    result = evaluate_reversal_entry(_buy_contract(), features, {"filled_stage": 0})
+    assert result["action"] == "BLOCKED"
+    assert result["reason_code"] == "REVERSAL_ENTRY_DATA_BLOCKED"
+
+
+def test_reversal_lifecycle_advances_only_after_confirmed_fill():
+    state = {"filled_stage": 0, "filled_exposure_pct": 0.0}
+    partial = apply_reversal_fill(state, side="BUY", filled_exposure_pct=10.0, requested_stage=1)
+    assert partial["filled_stage"] == 0
+    assert partial["filled_exposure_pct"] == 10.0
+    complete = apply_reversal_fill(partial, side="BUY", filled_exposure_pct=10.0, requested_stage=1)
+    assert complete["filled_stage"] == 1
+    assert complete["filled_exposure_pct"] == 20.0
+    with pytest.raises(ValueError, match="next lifecycle stage"):
+        apply_reversal_fill(complete, side="BUY", filled_exposure_pct=30.0, requested_stage=3)
+
+
+def test_hard_risk_exit_precedes_missing_market_features():
+    result = evaluate_reversal_exit(
+        {"parameters": {"max_trade_loss_pct": 2.0}}, {},
+        {"has_position": True}, {"stop_triggered": True},
+    )
+    assert result["action"] == "EXIT"
+    assert result["priority"] == 1
+
+
+def test_support_break_exits_before_discretionary_macd_logic():
+    features = _features(close=99.0)
+    result = evaluate_reversal_exit(
+        {"parameters": {}}, features, {"has_position": True},
+        {"unrealized_pnl_pct": -0.2},
+    )
+    assert result["action"] == "EXIT"
+    assert result["reason_code"] == "SUPPORT_STRUCTURE_BROKEN"
+    assert result["priority"] == 2
+
+
+def test_5m_dead_cross_trims_first_and_exits_after_first_trim_fill():
+    features = _features(
+        macd_dif_5m=-0.05, macd_dea_5m=-0.02,
+        prev_macd_dif_5m=-0.01, prev_macd_dea_5m=-0.03,
+    )
+    contract = {"parameters": {"first_exit_ratio": 0.5}}
+    first = evaluate_reversal_exit(contract, features, {"has_position": True}, {})
+    assert first["action"] == "REDUCE"
+    assert first["exit_ratio"] == 0.5
+    second = evaluate_reversal_exit(
+        contract, features, {"has_position": True, "first_exit_filled": True}, {},
+    )
+    assert second["action"] == "EXIT"
+    assert second["exit_ratio"] == 1.0
+
+
+def test_selection_factor_extraction_keeps_missing_evidence_as_none():
+    factors = reversal_selection_factors(_features())
+    assert factors["same_slot_volume_5m"] == 1.6
+    assert factors["support_proximity_5m"] == -0.6
+    features = _features()
+    features["__meta__"]["feature_fresh"]["volume_ratio_same_slot_5m"] = False
+    assert reversal_selection_factors(features)["same_slot_volume_5m"] is None
