@@ -17,6 +17,7 @@ from backend.strategy_v2.application.multi_timeframe_reversal import (
     reversal_selection_factors,
 )
 from backend.strategy_v2.application.selection_scoring import rank_candidates
+from backend.strategy_v2.application.selection_hard_filters import evaluate_hard_filters
 
 REQUIRED_TIMEFRAMES = ("5m", "15m", "30m", "60m")
 REQUIRED_ASSETS = ("bond", "stock", "index")
@@ -249,6 +250,35 @@ class CandidateUniverseSnapshotBuilder:
             except Exception as exc:
                 features, provenance, stock_linkage = {}, {}, None
                 reasons.append(f"MTF_FEATURES_UNAVAILABLE:{type(exc).__name__}")
+            hard_filter_config = contract_hard_filters = selection_contract.get("hard_filters")
+            if isinstance(contract_hard_filters, Mapping):
+                hard_filter_config = {
+                    key: value for key, value in contract_hard_filters.items()
+                    if key != "enabled"
+                }
+            else:
+                hard_filter_config = None
+            hard_filter_candidate = {
+                "is_redeem_announced": metadata.get("is_redeem_announced"),
+                "redeem_days_remaining": metadata.get("redeem_days_remaining"),
+                "avg_amount_5d": metadata.get("avg_amount_5d"),
+                "remaining_size": metadata.get("remaining_size"),
+                "price": _finite(features.get("close_5m")),
+                "premium_pct": metadata.get("premium_pct"),
+                "is_stock_st": metadata.get("is_stock_st"),
+                "credit_rating": metadata.get("credit_rating"),
+                "delisting_risk": metadata.get("delisting_risk"),
+                "is_suspended": metadata.get("is_suspended"),
+                "months_to_maturity": metadata.get("months_to_maturity"),
+                "failed_repricing_consecutive_limit_down": metadata.get(
+                    "failed_repricing_consecutive_limit_down"
+                ),
+            }
+            hard_filter_evidence = evaluate_hard_filters(
+                hard_filter_candidate, hard_filter_config,
+            )
+            if not hard_filter_evidence["passed"]:
+                reasons.extend(hard_filter_evidence["reasons"])
             if reasons:
                 excluded.append({"symbol": symbol, "reasons": sorted(set(reasons))})
                 continue
@@ -276,6 +306,9 @@ class CandidateUniverseSnapshotBuilder:
                     metadata.get("failed_repricing_consecutive_limit_down")
                 ),
                 "lifecycle_status": lifecycle,
+                "hard_filter_evidence": hard_filter_evidence,
+                "metadata_provenance": dict(metadata.get("metadata_provenance") or {}),
+                "metadata_unavailable_reasons": dict(metadata.get("metadata_unavailable_reasons") or {}),
                 "industry": raw_member.get("industry"),
                 "stock_linkage": stock_linkage,
                 "reversal_features": features,
