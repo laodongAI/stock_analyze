@@ -47,6 +47,42 @@ def evaluate_native_strategy_decision(
                 "action": exit_result["action"], "reason_code": exit_result["reason_code"],
                 "selection": None, "risk": risk, "exit": exit_result, "entry": None,
             }
+        if (
+            exit_result["action"] == "HOLD"
+            and isinstance(contracts["buy"].get("multi_timeframe_reversal"), Mapping)
+        ):
+            selection_candidates = []
+            for candidate in candidates:
+                row = dict(candidate)
+                reversal_features = row.get("reversal_features")
+                if isinstance(reversal_features, Mapping):
+                    factor_values = dict(row.get("factor_values") or {})
+                    factor_values.update(reversal_selection_factors(reversal_features))
+                    row["factor_values"] = factor_values
+                selection_candidates.append(row)
+            selection = rank_candidates(
+                contracts["selection"], selection_candidates, snapshot_id=snapshot_id,
+            ).as_dict()
+            selected = {item["symbol"] for item in selection["selected"]}
+            if (
+                selection["status"] == "ready" and symbol in selected
+                and risk["approved_for_entry"]
+            ):
+                entry = evaluate_reversal_entry(
+                    contracts["buy"]["multi_timeframe_reversal"], features, state,
+                )
+                if entry["action"] == "BUY":
+                    return {
+                        "action": "BUY", "reason_code": entry["reason_code"],
+                        "selection": selection, "risk": risk,
+                        "exit": exit_result, "entry": entry,
+                    }
+                return {
+                    "action": "HOLD" if entry["action"] == "HOLD" else "BLOCKED",
+                    "reason_code": entry.get("reason_code", "REVERSAL_ADDON_NOT_READY"),
+                    "selection": selection, "risk": risk,
+                    "exit": exit_result, "entry": entry,
+                }
         return {
             "action": "HOLD" if exit_result["action"] == "HOLD" else "BLOCKED",
             "reason_code": exit_result.get("reason_code", "EXIT_EVALUATION_BLOCKED"),
