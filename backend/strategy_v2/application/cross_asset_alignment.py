@@ -17,6 +17,7 @@ from backend.strategy_v2.application.multi_timeframe_features import (
     FeatureAssemblyError,
     FeatureSnapshot,
     SUPPORTED_TIMEFRAMES,
+    elapsed_market_age,
 )
 
 
@@ -115,7 +116,7 @@ def align_cross_asset_snapshots(
             raise FeatureAssemblyError(f"cross_asset_as_of_mismatch:{asset}:{symbol}")
         if snapshot.bar_timestamp > as_of:
             raise FeatureAssemblyError(f"cross_asset_future_bar:{asset}:{symbol}")
-        age = as_of - snapshot.bar_timestamp
+        age = elapsed_market_age(as_of, snapshot.bar_timestamp, snapshot.timeframe)
         if age < timedelta(0) or age > policy.max_age:
             raise FeatureAssemblyError(f"cross_asset_bar_stale:{asset}:{symbol}")
         if policy.require_closed_bars and not snapshot.closed_bar:
@@ -140,7 +141,7 @@ def align_cross_asset_snapshots(
                 raise FeatureAssemblyError(f"cross_asset_feature_timestamp_invalid:{asset}:{feature}")
             if feature_stamp.tzinfo is None or feature_stamp.utcoffset() is None or feature_stamp > as_of:
                 raise FeatureAssemblyError(f"cross_asset_feature_timestamp_not_point_in_time:{asset}:{feature}")
-            if as_of - feature_stamp > policy.max_age:
+            if elapsed_market_age(as_of, feature_stamp, snapshot.timeframe) > policy.max_age:
                 raise FeatureAssemblyError(f"cross_asset_feature_stale:{asset}:{feature}")
         members[asset] = snapshot
         timestamps[asset] = snapshot.bar_timestamp
