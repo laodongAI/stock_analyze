@@ -18,6 +18,17 @@ def _repository():
             industry TEXT, convert_price REAL, updated_at TEXT
         );
         CREATE TABLE universe_snapshot(snapshot_date TEXT PRIMARY KEY, count INTEGER);
+        CREATE TABLE universe_snapshot_history(
+            snapshot_date TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL UNIQUE,
+            captured_at TEXT NOT NULL, member_count INTEGER NOT NULL,
+            content_sha256 TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE universe_member_snapshot(
+            snapshot_date TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL,
+            stock_code TEXT NOT NULL, stock_name TEXT NOT NULL, industry TEXT,
+            convert_price REAL, observed_at TEXT NOT NULL,
+            PRIMARY KEY(snapshot_date, code)
+        );
     """)
     return connection, SQLiteV1UniverseRepository(lambda: connection)
 
