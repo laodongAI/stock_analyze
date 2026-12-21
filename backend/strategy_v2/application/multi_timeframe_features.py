@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 
 
-SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "1d")
+SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "60m", "1d")
 
 
 class FeatureAssemblyError(ValueError):
