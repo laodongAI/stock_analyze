@@ -368,7 +368,7 @@ python scripts/import_strategy_data.py --file strategy_data/v2/strategies.json -
 - [x] Paper Worker 真实策略套装/版本加载与 PaperDecisionService 调用链。
 - [x] Worker fencing 传递至 Paper 订单、成交、撤单、过期和 Bar 状态事务。
 - [~] Paper 部分成交、撤单/成交并发、重启恢复：事务机制和只读恢复入口已覆盖，仍需并发故障注入、进程重启和 FIFO 账本完整性本机验收。
-- [ ] Worker supervisor/lifespan 长期运行接入与停止/排空恢复。
+- [~] Worker supervisor 已支持环境变量显式启停及 join 超时报告；任务生产调度、队列入队来源、优雅排空/故障监控仍待完成。
 - [ ] MTF rolling incremental cache 与逐 Bar parity。
 - [ ] 用户本机定向测试、完整回归和策略历史回测。
 
