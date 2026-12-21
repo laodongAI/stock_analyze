@@ -14,6 +14,7 @@ import { amount, type RiskReport } from "@/api/risk";
 import { minuteStructure, paramsForPeriod, type MinutePeriod } from "@/utils/swing";
 import { interpretMinute, mergeMinutes, turningPoints, volumeText, type MinuteData, type Tick } from "@/utils/intraday";
 import { protection, advanceProtection, type Protection } from "@/utils/structureStrategy";
+import TAdvisor from "./TAdvisor.vue";
 import MinuteChart from "./MinuteChart.vue";
 import TurnPanel from "./TurnPanel.vue";
 
@@ -168,6 +169,8 @@ async function compare(data:MinuteData) {
 const interval = paramsForPeriod(props.period);
 const fmt = (v?:number|null)=>amount(v,3);
 let timer = 0, clock = 0, disposed = false, running = false, round = 0;
+const nextRefresh=ref(0), refreshed=ref(0);
+let began=0;
 let socket:WebSocket | undefined;
 function disconnect() {
   lastEligible=0;
@@ -237,17 +240,21 @@ async function collect() {
 }
 function schedule() {
   window.clearTimeout(timer);
-  if (!disposed && props.monitor && !document.hidden)
-    timer=window.setTimeout(()=>refresh(true),data.value?.active===false ? 60000 : 10000);
+  nextRefresh.value=0;
+  if (!disposed && props.monitor && !document.hidden) {
+    const interval=inWindow()?10000:60000;
+    nextRefresh.value=Math.max(Date.now()+100,began+interval);
+    timer=window.setTimeout(()=>refresh(true),nextRefresh.value-Date.now());
+  }
 }
 async function refresh(poll=false) {
   if (running || disposed) return;
-  running=true;
+  running=true; began=Date.now(); nextRefresh.value=0;
   try {
     const old=data.value;
     // The previous bar expires on the boundary just before the next poll.
     const priorSocket=socket, armed=eligible.value || (Date.now()-lastEligible<20000 && streaming.value && !issue.value && !sync.value);
-    if (poll && props.monitor && (old?.active || (!old && inWindow()))) await collect();
+    if (props.monitor && inWindow()) await collect();
     if (disposed) return;
     const since = poll && old && ++round%20!==0 ? "&since="+encodeURIComponent(old.as_of) : "";
     const result=await apiGet<MinuteData>("/api/v1/risk/structure/"+props.asset+"/"+props.code+"/intraday?period="+props.period+since);
@@ -270,7 +277,7 @@ async function refresh(poll=false) {
     if (old && next.as_of!==old.as_of) {
       carry.value=previousInUpdate?.time===old.as_of && !next.pending && !old.pending && props.monitor ? guard.value?.plan : undefined;
     }
-    data.value=next;
+    data.value=next; refreshed.value=Date.now();
     if (!streaming.value || !tick.value || !next.tick || tick.value.ts<=next.tick.ts) tick.value=next.tick;
     issue.value="";
     connect();
@@ -341,7 +348,7 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
           <strong>{{ data.profile?.name }} {{ code }}</strong>
           <span :title="data.as_of" :class="{aged:closeAge.stale}">{{ period }} 分收 {{ fmt(latest.ohlc[1]) }} · {{ data.as_of.slice(5,16) }}（{{ closeAge.text }}{{ closeAge.age!=null?'前':'' }}）</span>
           <el-button v-if="data.profile" link type="primary" @click="emit('stock',data.profile.stock_code)">{{ data.profile.stock_name }} {{ data.profile.stock_code }}</el-button>
-          <span v-if="monitor">{{ data.checked.slice(11) }} · {{ streaming?'推送已连':'轮询模式' }}</span>
+          <span v-if="monitor">{{ data.checked.slice(11) }} · {{ streaming?'推送已连':'轮询模式' }} · {{ nextRefresh ? '下次 '+Math.max(0,Math.ceil((nextRefresh-now)/1000))+' 秒' : '同步中' }} · 末次成功 {{ refreshed?new Date(refreshed).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai'}):'—' }}</span>
         </div>
         <div class="ticker quote" v-if="data.profile" :class="{aged:quoteAge.stale}" :title="tick?.ts">
           <span>快照 <b :key="tick?.price" :class="{flash:effects && eligible}">{{ fmt(tick?.price) }}</b></span>
@@ -376,6 +383,9 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
           <span v-else>{{ gate.blocked ? '仅限只读预览' : '只读推演' }}</span>
           <el-button link size="small" @click="details=true">门禁依据与指标口径 ›</el-button>
         </div>
+        <TAdvisor v-if="asset==='bond' && data.t_strategy" :key="(report?.ledger_type??'none')+'/'+(report?.account_id??'none')+'/'+code"
+          :series="data.t_strategy" :now="now" :gate="memory.action" :evidence="!gate.blocked && !issue && !sync && monitor && streaming && !gate.codes.some(c=>c.level==='WARN' && c.code!=='RESONANCE_TIGHTEN')"
+          :position="position" :cash="report?.metrics.available_cash??0" :tick="tick" :book="depth?.bond" :code="code" :account="(report?.ledger_type??'none')+'/'+(report?.account_id??'none')" @focus="chart?.focus(data.bars.filter(b=>b.time<=$event).at(-1)?.time??data.as_of)" />
         <div class="technical">
         <strong :class="{pulse:effects && gate.canPulse && pulse}">{{ issue ? '行情更新失败' : plan.title }}</strong> · {{ plan.state }}
         <p>{{ plan.action }}</p><b v-if="confluence">{{ confluence }}</b>
@@ -421,7 +431,7 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
     <details class="method"><summary>价区、量能与指标口径 · 仅供复核</summary>
       <p>本周期前 125 根内，峰谷左右各 {{ interval.lookbackRight }} 根确认，间隔至少 {{ interval.minDistance }} 根，合并前 20 根极值。半宽为前 14 根 ATR 的 15%（前收的 0.03% 至 0.5%）。评分按锚点 45、时效 20、极值 10、两根反应 25，70 起强、45 起中。色带是当前价区回覆历史，不能作为历史信号。</p>
       <p>三角标在拐点根，红绿为量价确认，金色为候选或仅价格确认。确认时间见悬停。MACD 12/26/9 双倍柱，KDJ 9/3/3，RSI 14（沿用项目无损失时取 50），只描述状态。均线按根数计算。</p>
-      <p>最新量源 {{ latest.provider || '未知' }} · {{ latest.base }} 分钟。量柱仅显示与末根同源同单位同子周期的数据，同段前 5 日均量为基准，1.5 倍起视为放量。监控只同步行情，不代表券商账户更新。</p>
+      <p>最新量源 {{ latest.provider || '未知' }} · {{ latest.base }} 分钟。量柱仅显示与末根同源同单位同子周期的数据，同段前 5 日均量为基准，1.5 倍起视为放量。监控刷新行情及账户评估；券商原始快照仍须独立同步。</p>
       <p v-if="data.profile">正股按首个共同收盘点等比例叠加，缺失不补。图中历史溢价按档案转股价 {{ amount(data.profile.convert_price) }}（{{ data.profile.updated_at }}）固定估算，未还原历次调价。四维评分仅用实采收盘溢价。</p>
     </details>
     </el-drawer>

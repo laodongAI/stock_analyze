@@ -103,6 +103,27 @@ def _enrich(bars, period):
                    d=d[i] if i >= 8 else None, j=j[i] if i >= 8 else None, rsi=rsi[i] if i >= 14 else None)
 
 
+def t_strategy_inputs(db, code, clock, limit=180):
+    """Independent 5/15-minute windows; forming bars never enter the strategy."""
+    result = dict(five=[], fifteen=[], daily=[], pending=None)
+    for key, period in (("five", 5), ("fifteen", 15)):
+        try:
+            bars, _, pending = _closed_bars(db, "bond", code, period, clock)
+            _enrich(bars, period)
+            result[key] = bars[-limit:] if limit else bars
+            if pending:
+                result["pending"] = pending
+        except (ValueError, sqlite3.Error):
+            result["pending"] = "缺少完整分钟线"
+    try:
+        result["daily"] = [dict(time=r[0], close=r[1]) for r in db.execute(
+            "SELECT date,close FROM daily_bar WHERE asset='bond' AND code=? AND date<? "
+            "ORDER BY date DESC LIMIT 20", (code, clock.date().isoformat()))][::-1]
+    except sqlite3.Error:
+        pass
+    return result
+
+
 def _forming(db, asset, code, period, clock):
     # Only completed child bars, from the very start of the open interval.
     minute = clock.hour * 60 + clock.minute
@@ -180,6 +201,7 @@ def intraday_inputs(reader, asset, code, period, now=None, since=None):
             profile["industry"] = None
     with snapshot(reader.market) as db:
         bars, gap, pending = _closed_bars(db, asset, code, period, clock)
+        t_strategy = t_strategy_inputs(db, code, clock) if asset == "bond" else None
         forming = _forming(db, asset, code, period, clock) if period > 1 else None
         if profile and profile["stock_code"]:
             at = bars[-1]["time"]
@@ -217,6 +239,7 @@ def intraday_inputs(reader, asset, code, period, now=None, since=None):
     except sqlite3.Error:
         tick = None
     return dict(asset=asset, code=code, period=str(period), bars=tail, profile=profile, tick=tick, context=context,
+                t_strategy=t_strategy,
                 evidence=chart_evidence(reader, code, clock, tick) if asset == "bond" else None,
                 incremental=offset > 2, forming=forming, active=active,
                 checked=clock.strftime("%Y-%m-%d %H:%M:%S"), as_of=bars[-1]["time"],

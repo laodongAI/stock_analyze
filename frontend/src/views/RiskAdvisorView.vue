@@ -104,8 +104,10 @@ const largest=computed(()=>report.value?.positions.filter(p=>p.weight!=null).sor
 const fundsStale=computed(()=>freshness(report.value?.as_of,time.value.getTime(),180).stale);
 const stale = ref("");
 let updating=false;
+let lastHeartbeat=0;
 async function heartbeat() {
   if (updating || document.hidden || busy.value) return;
+  lastHeartbeat=Date.now();
   updating=true;
   const id=sequence;
   try {
@@ -183,7 +185,7 @@ onMounted(() => {
   window.addEventListener("keydown",switchKey);
   void load(true);
   clock=window.setInterval(()=>time.value=new Date(),1000);
-  poll=window.setInterval(heartbeat,30000);
+  poll=window.setInterval(()=>{ if(Date.now()-lastHeartbeat >= (phase.value==="盘中时段"?10000:60000)) void heartbeat(); },1000);
 });
 onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; window.clearInterval(clock); window.clearInterval(poll); });
 </script>

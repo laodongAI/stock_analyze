@@ -191,3 +191,17 @@ def test_same_slot_candidate_uses_previous_twenty_bars(repo):
         assert signal["ratio"]==2 and signal["above_high"]
         db.execute("UPDATE minute_bar SET volume_source='different' WHERE dt=?", (days[0]+" 15:00:00",))
         assert _breakout(db,"118064",days,5,end) is None
+
+def test_t_inputs_independent_periods_and_no_forming_or_daily_lookahead(repo):
+    path, query = repo
+    with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE daily_bar ADD COLUMN close REAL')
+        db.execute("INSERT INTO daily_bar VALUES('bond','118064','2026-12-17',143)")
+        db.execute("INSERT INTO daily_bar VALUES('bond','118064','2026-12-18',999)")
+    result = query(30, now=at(13, 26))
+    t = result['t_strategy']
+    assert t['five'][-1]['time'].endswith('13:25:00')
+    assert t['fifteen'][-1]['time'].endswith('13:15:00')
+    assert t['daily'] == [dict(time='2026-12-17', close=143)]
+    assert t['five'][-1]['ratio'] == 2
+    assert all(b['time'] <= result['checked'] for b in t['five'] + t['fifteen'])

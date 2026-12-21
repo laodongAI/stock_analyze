@@ -14,6 +14,7 @@ export interface Tick {
   ts:string; price:number; status_verified?:boolean; trading_status?:string; market_phase?:string; high?:number; low?:number; stock_chg?:number; best_bid:number|null; best_ask:number|null; premium:number|null; convert_value:number|null;
 }
 export interface MinuteData {
+  t_strategy?:import("./intradayTStrategy").TSeries|null;
   context?:import("./resonance").Context|null;
   profile:{name:string; stock_code:string; stock_name:string; convert_price:number; updated_at:string} | null;
   tick:Tick | null; evidence?:Evidence|null;

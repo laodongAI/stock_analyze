@@ -20,7 +20,7 @@ const asset = ref<"stock" | "bond">("bond");
 const period = ref<"daily" | MinutePeriod>("15");
 const minuteCode = ref("");
 const runId = ref(0);
-const monitor = ref(false);
+const monitor = ref(true);
 const selectedCode=computed(()=>asset.value==="bond"?code.value:"");
 const eventRisk=computed(()=>props.report?.rule_results.find(r=>r.code===selectedCode.value &&
   ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION"].includes(r.rule_id)));
@@ -70,7 +70,7 @@ watch([asset, code, period], () => {
 }, { flush:"sync" });
 
 watch(period, () => {
-  if (period.value === "daily") monitor.value = false;
+  if (period.value === "daily") monitor.value = false; else monitor.value = true;
   if (code.value) load();
 });
 async function load() {
