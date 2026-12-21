@@ -171,7 +171,10 @@ class CandidateUniverseSnapshotBuilder:
 
         eligible: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
-        for raw_member in sorted(members, key=lambda item: str(item.get("code", ""))):
+        for raw_member in sorted(
+            members,
+            key=lambda item: str(item.get("code", "")) if isinstance(item, Mapping) else "",
+        ):
             if not isinstance(raw_member, Mapping):
                 excluded.append({"symbol": None, "reasons": ["UNIVERSE_MEMBER_INVALID"]})
                 continue
