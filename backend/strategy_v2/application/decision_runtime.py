@@ -351,7 +351,8 @@ class StrategyRuntime:
             key
             for kind in ("selection", "buy", "sell", "risk")
             for key in (
-                list(versions[kind]["dependencies"].get("feature_dependencies", []))
+                list(validations[kind].feature_dependencies)
+                + list(versions[kind]["dependencies"].get("feature_dependencies", []))
                 + list(versions[kind]["dependencies"].get("contract_dependencies", {}).get("required_features", []))
                 + (
                     list(native_contracts.get(kind, {}).get("required_features", []))
