@@ -58,7 +58,10 @@ def evaluate_risk_policy(
         if not valid:
             blockers.append({"field": observed_key, "limit": limit, "reason": "missing_or_invalid"})
             continue
-        breached = float(observed) > float(limit)
+        breached = (
+            float(observed) >= float(limit)
+            if observed_key == "estimated_loss_pct" else float(observed) > float(limit)
+        )
         evidence[observed_key] = {"observed": float(observed), "limit": float(limit), "breached": breached}
         if breached:
             blockers.append({"field": observed_key, "observed": float(observed),
@@ -71,7 +74,7 @@ def evaluate_risk_policy(
         if (not isinstance(observed_daily, (int, float)) or isinstance(observed_daily, bool)
                 or not math.isfinite(float(observed_daily))):
             blockers.append({"field": "daily_loss_pct", "limit": daily_limit, "reason": "missing_or_invalid"})
-        elif float(observed_daily) > float(daily_limit):
+        elif float(observed_daily) >= float(daily_limit):
             blockers.append({"field": "daily_loss_pct", "observed": float(observed_daily),
                              "limit": float(daily_limit), "reason": "limit_exceeded"})
     if state.get("available_cash") is not None:
