@@ -190,6 +190,15 @@ class CandidateUniverseSnapshotBuilder:
 
         eligible: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
+        batch_features: Mapping[str, Any] = {}
+        batch_loader = getattr(self.feature_loader, "load_many", None)
+        if callable(batch_loader):
+            try:
+                batch_features = batch_loader(members, as_of)
+            except Exception:
+                # Preserve per-member exclusion evidence below rather than silently
+                # switching to a slower unbatched path after a failed batch read.
+                batch_features = {}
         for raw_member in sorted(
             members,
             key=lambda item: str(item.get("code", "")) if isinstance(item, Mapping) else "",
@@ -222,7 +231,11 @@ class CandidateUniverseSnapshotBuilder:
                 excluded.append({"symbol": symbol or None, "reasons": sorted(set(reasons))})
                 continue
             try:
-                aligned = self.feature_loader(raw_member, as_of)
+                aligned = (
+                    batch_features.get(symbol)
+                    if isinstance(batch_features, Mapping) and symbol in batch_features
+                    else self.feature_loader(raw_member, as_of)
+                )
                 features, provenance, feature_issues = self._alignment_features(aligned)
                 reasons.extend(feature_issues)
                 if getattr(aligned, "as_of", None) != as_of:
