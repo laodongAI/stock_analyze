@@ -62,6 +62,20 @@ DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
     # until source coverage, Golden Vectors and replay parity are verified.
 }
 
+# Explicit timeframe-qualified indicator keys are separate feature inputs.
+# Their source timeframe is also recorded in ValidationReport.required_timeframes.
+_MTF_INDICATOR_KEYS = (
+    "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
+    "rsi", "atr", "volume_sma", "volume_ratio", "change_pct",
+    "ma5", "ma10", "ma20", "ema12", "ema26",
+)
+_MTF_FEATURE_TIMEFRAMES: dict[str, str] = {}
+for _timeframe in ("5m", "15m", "30m", "60m"):
+    for _key in _MTF_INDICATOR_KEYS:
+        for _feature_key in (f"{_key}_{_timeframe}", f"prev_{_key}_{_timeframe}"):
+            DEFAULT_FEATURE_TYPES[_feature_key] = NUMBER
+            _MTF_FEATURE_TIMEFRAMES[_feature_key] = _timeframe
+
 # Prior-bar values are explicit features for causal crossover/slope nodes.
 _BASE_INDICATOR_KEYS = (
     "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
@@ -197,6 +211,9 @@ class ExpressionTypeChecker:
                 self._issue("UNKNOWN_FEATURE", f"未注册特征: {key}", path)
                 return None
             self._features.add(key)
+            timeframe = _MTF_FEATURE_TIMEFRAMES.get(key)
+            if timeframe:
+                self._timeframes.add(timeframe)
             return feature_type
         if kind == "node":
             node_id, version = expr.get("node_id"), expr.get("version")
