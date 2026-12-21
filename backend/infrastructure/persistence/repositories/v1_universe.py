@@ -61,31 +61,6 @@ class SQLiteV1UniverseRepository:
         ).hexdigest()
         captured_at = max((row[6] for row in normalized), default=f"{snapshot_date}T00:00:00")
         with self._conn() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS universe_snapshot_history (
-                    snapshot_date TEXT PRIMARY KEY,
-                    snapshot_id TEXT NOT NULL UNIQUE,
-                    captured_at TEXT NOT NULL,
-                    member_count INTEGER NOT NULL,
-                    content_sha256 TEXT NOT NULL,
-                    schema_version INTEGER NOT NULL DEFAULT 1
-                )
-            """)
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS universe_member_snapshot (
-                    snapshot_date TEXT NOT NULL,
-                    code TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    stock_code TEXT NOT NULL,
-                    stock_name TEXT NOT NULL,
-                    industry TEXT,
-                    convert_price REAL,
-                    observed_at TEXT NOT NULL,
-                    PRIMARY KEY(snapshot_date, code),
-                    FOREIGN KEY(snapshot_date)
-                        REFERENCES universe_snapshot_history(snapshot_date)
-                )
-            """)
             connection.executemany(
                 """INSERT INTO universe VALUES (?,?,?,?,?,?,?)
                    ON CONFLICT(code) DO UPDATE SET name=excluded.name,
