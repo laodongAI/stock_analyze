@@ -8,6 +8,7 @@ from backend.strategy_v2.application.multi_timeframe_features import (
 )
 from backend.strategy_v2.application.native_feature_catalog import build_direct_feature_aliases
 from backend.strategy_v2.application.native_market_feature_provider import NativeMarketFeatureProvider
+from backend.strategy_v2.application.decision_runtime import _explicit_feature_timeframe_issues
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
@@ -147,3 +148,48 @@ def test_market_provider_calculates_a_separate_60m_snapshot():
     assert item.timeframe == "60m"
     assert item.values["macd_hist"] is not None
     assert item.feature_fresh["macd_hist"] is True
+    assert item.feature_provenance["prev_macd_hist"]["bar_timestamp"] == (
+        AS_OF - timedelta(hours=1)
+    ).isoformat()
+    assert item.feature_provenance["macd_hist"]["bar_timestamp"] == AS_OF.isoformat()
+
+
+def test_runtime_rejects_wrong_timeframe_or_future_feature_provenance():
+    expression = {
+        "type": "operator",
+        "op": "GT",
+        "args": [
+            {"type": "feature", "key": "macd_hist_60m"},
+            {"type": "literal", "value": 0.0},
+        ],
+    }
+    validation = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression)
+    validations = {"buy": validation}
+    wrong_timeframe = _explicit_feature_timeframe_issues(
+        validations,
+        {"macd_hist_60m": {
+            "timeframe": "5m", "bar_timestamp": AS_OF.isoformat(),
+        }},
+        as_of=AS_OF,
+    )
+    assert any("timeframe_mismatch:macd_hist_60m" in item for item in wrong_timeframe)
+
+    future_bar = _explicit_feature_timeframe_issues(
+        validations,
+        {"macd_hist_60m": {
+            "timeframe": "60m",
+            "bar_timestamp": (AS_OF + timedelta(minutes=1)).isoformat(),
+        }},
+        as_of=AS_OF,
+    )
+    assert "future_feature_bar:macd_hist_60m" in future_bar
+
+    valid = _explicit_feature_timeframe_issues(
+        validations,
+        {"macd_hist_60m": {
+            "timeframe": "60m",
+            "bar_timestamp": (AS_OF - timedelta(minutes=60)).isoformat(),
+        }},
+        as_of=AS_OF,
+    )
+    assert valid == []
