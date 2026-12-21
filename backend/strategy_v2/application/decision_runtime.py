@@ -29,6 +29,25 @@ class SignalType(str, Enum):
     BLOCKED = "BLOCKED"
 
 
+def _timestamp_matches_instant(raw_value: Any, expected: datetime) -> bool:
+    if isinstance(raw_value, datetime):
+        candidate = raw_value
+    elif isinstance(raw_value, str) and raw_value:
+        try:
+            candidate = datetime.fromisoformat(raw_value.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    else:
+        return False
+    return (
+        candidate.tzinfo is not None
+        and candidate.utcoffset() is not None
+        and expected.tzinfo is not None
+        and expected.utcoffset() is not None
+        and candidate == expected
+    )
+
+
 def _explicit_feature_timeframe_issues(
     validations: Mapping[str, Any],
     feature_provenance: Mapping[str, Any],
@@ -217,9 +236,9 @@ class StrategyRuntime:
             return result(SignalType.BLOCKED, "FEATURE_QUALITY_BLOCKED", "特征新鲜度、预热或数据来源质量未通过")
         if metadata.get("timeframe") not in {None, context.timeframe}:
             return result(SignalType.BLOCKED, "FEATURE_TIMEFRAME_MISMATCH", "特征周期与决策周期不一致")
-        if metadata.get("bar_timestamp") != context.bar_timestamp.isoformat():
+        if not _timestamp_matches_instant(metadata.get("bar_timestamp"), context.bar_timestamp):
             return result(SignalType.BLOCKED, "FEATURE_BAR_MISMATCH", "特征时间戳与决策 Bar 不一致")
-        if metadata.get("as_of") != context.as_of.isoformat():
+        if not _timestamp_matches_instant(metadata.get("as_of"), context.as_of):
             return result(SignalType.BLOCKED, "FEATURE_AS_OF_MISMATCH", "特征 as_of 与决策上下文不一致")
 
         try:
