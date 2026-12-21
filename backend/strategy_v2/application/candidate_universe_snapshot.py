@@ -164,17 +164,18 @@ class CandidateUniverseSnapshotBuilder:
         if not snapshot_date or snapshot_date != exchange_date:
             raise CandidateUniverseContractError("universe_snapshot_not_exact_decision_date")
         captured_at = universe_snapshot.get("captured_at")
-        if captured_at:
-            try:
-                captured_stamp = datetime.fromisoformat(
-                    str(captured_at).replace("Z", "+00:00")
-                )
-            except ValueError as exc:
-                raise CandidateUniverseContractError("universe_snapshot_capture_time_invalid") from exc
-            if captured_stamp.tzinfo is None or captured_stamp.utcoffset() is None:
-                raise CandidateUniverseContractError("universe_snapshot_capture_timezone_missing")
-            if captured_stamp > as_of:
-                raise CandidateUniverseContractError("universe_snapshot_captured_after_decision")
+        if not isinstance(captured_at, str) or not captured_at.strip():
+            raise CandidateUniverseContractError("universe_snapshot_capture_time_missing")
+        try:
+            captured_stamp = datetime.fromisoformat(
+                captured_at.replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise CandidateUniverseContractError("universe_snapshot_capture_time_invalid") from exc
+        if captured_stamp.tzinfo is None or captured_stamp.utcoffset() is None:
+            raise CandidateUniverseContractError("universe_snapshot_capture_timezone_missing")
+        if captured_stamp > as_of:
+            raise CandidateUniverseContractError("universe_snapshot_captured_after_decision")
         universe_id = str(universe_snapshot.get("snapshot_id") or "")
         members = universe_snapshot.get("members")
         if not isinstance(selection_contract, Mapping):
