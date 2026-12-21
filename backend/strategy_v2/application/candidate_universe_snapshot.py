@@ -309,12 +309,18 @@ class CandidateUniverseSnapshotBuilder:
         ]
         execution_gate_blockers = [item for item in execution_gate_blockers if item]
         selected_by_symbol = {item["symbol"]: item for item in eligible}
-        selected = []
-        for scored in ranked_result.selected:
+        def enrich_ranked(scored):
             row = dict(selected_by_symbol[scored["symbol"]])
             row["selection_score"] = scored["score"]
             row["factor_scores"] = scored["factor_scores"]
-            selected.append(row)
+            return row
+
+        ranked_candidates = [
+            enrich_ranked(scored) for scored in ranked_result.candidates
+        ]
+        selected = [
+            enrich_ranked(scored) for scored in ranked_result.selected
+        ]
         excluded.extend(
             {"symbol": item["symbol"], "reasons": item["reasons"]}
             for item in ranked_result.excluded
@@ -330,7 +336,9 @@ class CandidateUniverseSnapshotBuilder:
             "execution_gate_status": gate.get("status") if isinstance(gate, Mapping) else "missing",
             "universe_member_count": len(members),
             "eligible_count": len(eligible),
+            "ranked_count": len(ranked_candidates),
             "excluded_count": len(excluded),
+            "ranked_candidates": ranked_candidates,
             "candidates": selected,
             "excluded": sorted(excluded, key=lambda item: str(item["symbol"])),
         }
