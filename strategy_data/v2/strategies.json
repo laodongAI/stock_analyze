@@ -156,6 +156,34 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "type": "operator",
+            "op": "GTE",
+            "args": [
+              {
+                "type": "feature",
+                "key": "support_touch_count_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "type": "operator",
+            "op": "GTE",
+            "args": [
+              {
+                "type": "feature",
+                "key": "resistance_touch_count_5m"
+              },
+              {
+                "type": "literal",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -191,7 +219,9 @@
             "resistance_distance_pct_5m",
             "risk_reward_to_resistance_5m",
             "volume_profile_support_distance_pct_5m",
-            "volume_profile_resistance_distance_pct_5m"
+            "volume_profile_resistance_distance_pct_5m",
+            "support_touch_count_5m",
+            "resistance_touch_count_5m"
           ],
           "required_timeframes": [
             "5m",
@@ -225,7 +255,7 @@
             },
             {
               "factor": "early_momentum_5m",
-              "weight": 0.2
+              "weight": 0.18
             },
             {
               "factor": "same_slot_volume_5m",
@@ -245,11 +275,19 @@
             },
             {
               "factor": "volume_profile_support_proximity_5m",
-              "weight": 0.1
+              "weight": 0.08
             },
             {
               "factor": "volume_profile_resistance_space_5m",
-              "weight": 0.1
+              "weight": 0.09
+            },
+            {
+              "factor": "support_touch_strength_5m",
+              "weight": 0.03
+            },
+            {
+              "factor": "resistance_touch_penalty_5m",
+              "weight": 0.02
             }
           ],
           "required_factor_evidence": [
@@ -260,7 +298,9 @@
             "upside_space_5m",
             "reward_risk_5m",
             "volume_profile_support_proximity_5m",
-            "volume_profile_resistance_space_5m"
+            "volume_profile_resistance_space_5m",
+            "support_touch_strength_5m",
+            "resistance_touch_penalty_5m"
           ],
           "required_evidence": [
             "candidate_universe",
