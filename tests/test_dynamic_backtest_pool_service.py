@@ -57,7 +57,7 @@ def _service():
         fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         connection.execute(
             "INSERT INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
-            (profile["code"], "2026-12-14 14:50:00", "test", encoded, "[]", fingerprint),
+            (profile["code"], "2026-12-14T14:50:00", "test", encoded, "[]", fingerprint),
         )
     connection.executemany(
         "INSERT INTO daily_bar(asset,code,date,close) VALUES(?,?,?,?)",
@@ -174,7 +174,7 @@ def _file_backtest_pool_database(path):
         INSERT INTO bond_profile(code,name,status,listing_date,expire_date,issue_scale)
             VALUES('123001','甲转债','active','2020-01-01','2030-01-01',5);
         INSERT INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint)
-            VALUES('123001','2026-12-14 14:50:00','test',
+            VALUES('123001','2026-12-14T14:50:00','test',
               '{"code":"123001","name":"甲转债","status":"active","listing_date":"2020-01-01","delist_date":null,"expire_date":"2030-01-01","rating":null,"issue_scale":5}',
               '[]','profile-123001');
         INSERT INTO market_tick(code,ts,price,amount,premium)

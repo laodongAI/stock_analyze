@@ -70,14 +70,14 @@ class SQLiteV1DynamicBacktestPoolRepository:
                ) p
                LEFT JOIN bond_profile_history ph ON ph.id=(
                  SELECT ph2.id FROM bond_profile_history ph2
-                 WHERE ph2.code=p.code AND ph2.observed_at<?
-                 ORDER BY ph2.observed_at DESC,ph2.id DESC LIMIT 1)
+                 WHERE ph2.code=p.code AND substr(ph2.observed_at,1,10)<=?
+                 ORDER BY datetime(ph2.observed_at) DESC,ph2.id DESC LIMIT 1)
                LEFT JOIN daily_bar db ON db.asset='bond' AND db.code=p.code AND db.date=?
                LEFT JOIN market_tick mt ON mt.code=p.code AND mt.ts=(
                  SELECT MAX(mt2.ts) FROM market_tick mt2
                  WHERE mt2.code=p.code AND mt2.ts>=? AND mt2.ts<?)
                ORDER BY p.code""",
-            (day_end, day.isoformat(), day_start, day_end),
+            (day.isoformat(), day.isoformat(), day_start, day_end),
         ).fetchall()
 
     def save_snapshot(

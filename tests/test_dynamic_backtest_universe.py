@@ -29,13 +29,13 @@ def _seed_dynamic_pool_rows():
             fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
             conn.execute(
                 "INSERT OR REPLACE INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
-                (profile["code"], "2026-11-18 14:50:00", "test", encoded, "[]", fingerprint),
+                (profile["code"], "2026-11-18T14:50:00", "test", encoded, "[]", fingerprint),
             )
         future_profile = {**profiles[0], "rating": "AA"}
         encoded = json.dumps(future_profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         conn.execute(
             "INSERT OR REPLACE INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
-            ("110001", "2026-11-19 09:00:00", "test", encoded, '["rating"]',
+            ("110001", "2026-11-19T09:00:00", "test", encoded, '["rating"]',
              hashlib.sha256(encoded.encode("utf-8")).hexdigest()),
         )
 
@@ -118,14 +118,14 @@ def test_dynamic_pool_uses_observed_profile_version_as_of_each_date():
     on_19 = store.evaluate_dynamic_backtest_universe(aaa_pool["id"], "2026-11-19")
     assert "110001" in on_18["codes"]
     assert "110001" not in on_19["codes"]
-    assert on_18["metrics"]["110001"]["profile_observed_at"] == "2026-11-18 14:50:00"
+    assert on_18["metrics"]["110001"]["profile_observed_at"] == "2026-11-18T14:50:00"
 
     aa_pool = store.save_dynamic_backtest_universe_pool("历史AA池", {"ratings": ["AA"]})
     aa_on_18 = store.evaluate_dynamic_backtest_universe(aa_pool["id"], "2026-11-18")
     aa_on_19 = store.evaluate_dynamic_backtest_universe(aa_pool["id"], "2026-11-19")
     assert "110001" not in aa_on_18["codes"]
     assert "110001" in aa_on_19["codes"]
-    assert aa_on_19["metrics"]["110001"]["profile_observed_at"] == "2026-11-19 09:00:00"
+    assert aa_on_19["metrics"]["110001"]["profile_observed_at"] == "2026-11-19T09:00:00"
 
 
 def test_dynamic_pool_fails_closed_when_no_profile_was_observed_by_requested_date():
