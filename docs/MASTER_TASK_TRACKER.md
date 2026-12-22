@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `ff2669677d6bc63fc248c40cee259225f39f1a28`<br>
+> **最近核对基线：** `d91a10d1d3a2fccb6f060a3907e37d5fdf64f218`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -934,3 +934,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 
 
 **ST-08 Runner 索引阶段增量：** BacktestRunner 增加可选的 (symbol, signal_bar_timestamp) future-Bar 索引，并由 BacktestRunService 传递 Builder 的 per-symbol 索引；旧单券映射仍兼容。现有 Runner 多 symbol 拒绝门禁未移除，时间戳批处理/组合风险尚未实现。
+
+**最近提交：** `d91a10d1d3a2fccb6f060a3907e37d5fdf64f218`（Runner 使用按 symbol/time 的 next-Bar 索引，仍保持单券门禁）。
