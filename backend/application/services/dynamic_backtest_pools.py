@@ -173,6 +173,10 @@ class DynamicBacktestPoolService:
                     reasons.append(field)
                     matched = False
                     continue
+                if not math.isfinite(number):
+                    reasons.append(field)
+                    matched = False
+                    continue
                 if (
                     ("min" in spec and number < spec["min"])
                     or ("max" in spec and number > spec["max"])

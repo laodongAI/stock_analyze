@@ -1001,3 +1001,5 @@ pnpm run build
 若定向测试通过，再安排后端全量 pytest、前端关键页面冒烟、Paper FIFO/并发/重启恢复回归。上述命令未由助手执行；不得以 GitHub Actions 状态替代本地验收。
 
 **当前未完成门禁：** V2 多标的 Runner 时间戳批处理/组合资金分配/FIFO/恢复；历史逐日动态池快照与回测 Run 的集成；Paper Worker heartbeat/扫描回执/异常状态全生命周期；Backtest/Paper 页面完整交互验收。
+
+**动态池数据质量补充：** 数值筛选字段拒绝 NaN/Infinity，计入 unknown，不允许非有限数通过 min/max 比较后进入快照。
