@@ -260,3 +260,19 @@ def test_dynamic_pool_snapshot_is_immutable_but_idempotent():
         assert row[0] == '["123001","123002"]'
     finally:
         connection.close()
+
+
+def test_dynamic_pool_rejects_non_finite_numeric_filter_values():
+    connection, service = _service()
+    try:
+        connection.execute(
+            "UPDATE market_tick SET amount=? WHERE code=?",
+            (float("inf"), "123001"),
+        )
+        pool = service.save_rule("非有限数池", {"amount": {"min": 1}}, "dynamic-nonfinite")
+        result = service.evaluate("dynamic-nonfinite", "2026-12-14")
+        assert result["snapshot_available"] is False
+        assert result["unknown_metrics"]["amount"] == 1
+        assert "123001" not in result["codes"]
+    finally:
+        connection.close()

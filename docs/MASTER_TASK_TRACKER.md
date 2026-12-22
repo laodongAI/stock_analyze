@@ -1003,3 +1003,5 @@ pnpm run build
 **当前未完成门禁：** V2 多标的 Runner 时间戳批处理/组合资金分配/FIFO/恢复；历史逐日动态池快照与回测 Run 的集成；Paper Worker heartbeat/扫描回执/异常状态全生命周期；Backtest/Paper 页面完整交互验收。
 
 **动态池数据质量补充：** 数值筛选字段拒绝 NaN/Infinity，计入 unknown，不允许非有限数通过 min/max 比较后进入快照。
+
+**动态池非有限数回归：** 新增 Infinity 金额输入测试，验证其被标记 unknown 且阻止快照，不会因浮点比较语义进入成员池。
