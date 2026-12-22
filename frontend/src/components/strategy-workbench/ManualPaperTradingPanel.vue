@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RiskTrial from "@/components/RiskTrial.vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import { formatPaperNumber as fmt } from "@/utils/paperFormat";
 
 defineProps<{
@@ -74,9 +75,8 @@ defineEmits<{
           </el-select>
         </el-form-item>
         <el-form-item label="转债">
-          <el-select v-model="manualForm.code" filterable placeholder="从可转债池选择" style="width:220px" @change="$emit('code-change', $event)">
-            <el-option v-for="b in bondOptions" :key="b.code" :label="`${b.code} ${b.name}`" :value="b.code" />
-          </el-select>
+          <ConvertibleBondSelector v-model="manualForm.code" mode="single" placeholder="搜索转债名称或代码"
+            style="width:240px" @update:model-value="$emit('code-change', $event)" />
         </el-form-item>
         <el-form-item label="方向">
           <el-radio-group v-model="manualForm.side" size="small">
@@ -93,7 +93,7 @@ defineEmits<{
           <el-input v-model="manualForm.reason" maxlength="240" placeholder="可选：超跌反弹/止损/结构破位" style="width:220px" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="actionLoading" :disabled="!manualAccounts.length || !bondOptions.length" @click="$emit('submit-order')">提交模拟委托</el-button>
+          <el-button type="primary" :loading="actionLoading" :disabled="!manualAccounts.length || !manualForm.code" @click="$emit('submit-order')">提交模拟委托</el-button>
         </el-form-item>
       </el-form>
       <div v-if="manualForm.side === 'BUY'" class="manual-risk-preview" :class="{ 'risk-over': manualRiskEstimate && !manualRiskEstimate.within }">

@@ -1,0 +1,99 @@
+<script setup lang="ts">
+/** Unified single/multiple convertible-bond selector. */
+import { computed, onMounted, ref, watch } from "vue";
+import { apiGet } from "@/api/http";
+import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
+
+interface BondOption { code: string; name: string; status?: string; stock_name?: string | null; price?: number | null; }
+const props = withDefaults(defineProps<{
+  modelValue: string | string[];
+  mode?: "single" | "multiple";
+  status?: "active" | "delisted" | "all";
+  placeholder?: string;
+  disabled?: boolean;
+}>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false });
+const emit = defineEmits<{
+  (event: "update:modelValue", value: string | string[]): void;
+  (event: "pool-change", value: string | null): void;
+  (event: "select", value: BondOption | null): void;
+}>();
+const rows = ref<BondOption[]>([]);
+const loading = ref(false);
+const status = ref<"active" | "delisted" | "all">(props.status);
+const keyword = ref("");
+let requestId = 0;
+const singleValue = computed({
+  get: () => typeof props.modelValue === "string" ? props.modelValue : "",
+  set: (value: string) => emit("update:modelValue", value),
+});
+const multipleValue = computed(() => Array.isArray(props.modelValue) ? props.modelValue : []);
+async function search(query = keyword.value): Promise<void> {
+  keyword.value = query;
+  const current = ++requestId;
+  loading.value = true;
+  try {
+    const params = new URLSearchParams({ q: query.trim(), status: status.value, page: "1", page_size: "100" });
+    const result = await apiGet<{ rows: BondOption[] }>("/api/backtest/universe?" + params.toString());
+    if (current !== requestId) return;
+    const byCode = new Map<string, BondOption>();
+    for (const row of rows.value) if (row.code === singleValue.value) byCode.set(row.code, row);
+    for (const row of result.rows || []) byCode.set(row.code, row);
+    rows.value = [...byCode.values()];
+  } catch {
+    // Preserve existing options and selection during transient API failures.
+  } finally {
+    if (current === requestId) loading.value = false;
+  }
+}
+function changeStatus(value: "active" | "delisted" | "all"): void {
+  status.value = value;
+  void search(keyword.value);
+}
+function onSelect(code: string): void { emit("select", rows.value.find(row => row.code === code) || null); }
+watch(() => props.modelValue, value => {
+  if (props.mode === "single" && typeof value === "string" && value && !rows.value.some(row => row.code === value)) void search(value);
+});
+onMounted(() => { if (props.mode === "single") void search(singleValue.value); });
+</script>
+
+<template>
+  <div class="convertible-bond-selector">
+    <BacktestUniversePicker
+      v-if="mode === 'multiple'"
+      :model-value="multipleValue"
+      :disabled="disabled"
+      @update:model-value="emit('update:modelValue', $event)"
+      @pool-change="emit('pool-change', $event)"
+    />
+    <template v-else>
+      <el-select v-model="singleValue" filterable remote clearable reserve-keyword :disabled="disabled"
+        :remote-method="search" :loading="loading" :placeholder="placeholder" style="width:100%" @change="onSelect">
+        <el-option v-for="bond in rows" :key="bond.code" :value="bond.code" :label="bond.name + ' · ' + bond.code">
+          <div class="bond-option">
+            <span>{{ bond.name }}</span><span class="bond-code">{{ bond.code }}</span>
+            <el-tag v-if="bond.status" size="small" :type="bond.status === 'active' ? 'success' : 'info'">
+              {{ bond.status === "active" ? "在市" : "已退市" }}
+            </el-tag>
+            <span v-if="bond.stock_name" class="bond-stock">{{ bond.stock_name }}</span>
+          </div>
+        </el-option>
+      </el-select>
+      <div class="selector-footer">
+        <el-radio-group :model-value="status" size="small" @update:model-value="changeStatus">
+          <el-radio-button value="active">在市</el-radio-button>
+          <el-radio-button value="delisted">已退市</el-radio-button>
+          <el-radio-button value="all">全部档案</el-radio-button>
+        </el-radio-group>
+        <span>已选 {{ singleValue ? 1 : 0 }} 只</span>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.convertible-bond-selector { width:100%; min-width:0; }
+.selector-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; color:var(--el-text-color-secondary); font-size:12px; }
+.bond-option { display:flex; align-items:center; gap:8px; width:100%; }
+.bond-code { color:var(--el-text-color-secondary); font-variant-numeric:tabular-nums; }
+.bond-stock { margin-left:auto; color:var(--el-text-color-secondary); font-size:12px; }
+</style>

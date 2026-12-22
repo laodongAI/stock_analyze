@@ -21,8 +21,7 @@ interface SingleResult {
 }
 const single = ref<SingleResult | null>(null);
 import { useMarketStore } from "@/stores/market";
-import BondPicker from "@/components/BondPicker.vue";
-import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
@@ -1093,7 +1092,7 @@ onMounted(async () => {
       <el-alert type="info" :closable="false" style="margin-bottom:10px"
         title="固定5分钟执行周期 + 30分钟已收盘趋势过滤。比较纯MACD全出、死叉分批、30分钟趋势确认、多周期分批保护四种退出方法。" />
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
-        <BondPicker v-model="code" style="width:300px" />
+        <ConvertibleBondSelector v-model="code" mode="single" style="width:300px" />
         <span class="macd-field-label">执行周期：5分钟</span>
         <span class="macd-field-label">趋势周期：30分钟</span>
         <span class="macd-field-label">初始资金</span>
@@ -1177,7 +1176,7 @@ onMounted(async () => {
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="固定内置策略（系统每日收盘自动复盘 6 个变体并选用最优）；信号收盘确认、下一根开盘成交、尾盘 14:45 强平不隔夜。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
-        <BondPicker v-model="code" style="width:320px" />
+        <ConvertibleBondSelector v-model="code" mode="single" style="width:320px" />
         <el-select v-model="dayPeriod" style="width:130px">
           <el-option value="5" label="5分钟（沉淀36天）" />
           <el-option value="1" label="1分钟（仅当日）" />
@@ -1303,7 +1302,7 @@ onMounted(async () => {
     <!-- ===== 单只回测 ===== -->
     <el-tab-pane label="传统单券回测" name="single">
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
-        <BondPicker v-model="code" style="width:320px" />
+        <ConvertibleBondSelector v-model="code" mode="single" style="width:320px" />
         <el-select v-model="period" style="width:120px">
           <el-option value="daily" label="日线（推荐）" />
           <el-option value="15" label="15分钟" />
@@ -1501,7 +1500,7 @@ onMounted(async () => {
       </el-card>
 
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
-        <BacktestUniversePicker v-model="portfolioCodes" @pool-change="portfolioPoolId = $event"
+        <ConvertibleBondSelector v-model="portfolioCodes" mode="multiple" @pool-change="portfolioPoolId = $event"
           style="width:min(100%, 560px)" />
         <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />
         <el-input-number v-model="portfolioMaxPositions" :min="1" :max="20" controls-position="right" />
@@ -1628,7 +1627,7 @@ onMounted(async () => {
       <el-card shadow="never" style="margin-bottom:10px">
         <template #header><div class="fusion-section-title">第一步 · 策略基本信息与单券验证</div></template>
         <div class="fusion-toolbar">
-          <BondPicker v-model="code" style="width:280px" />
+          <ConvertibleBondSelector v-model="code" mode="single" style="width:280px" />
           <span class="hint">最长持有 Bar</span><el-input-number v-model="fusionMaxHold" :min="1" :max="48" size="small" />
           <span class="hint">止损%</span><el-input-number v-model="fusionStopLoss" :min="0.5" :max="20" :step="0.5" size="small" />
           <span class="hint">止盈%</span><el-input-number v-model="fusionTakeProfit" :min="0" :max="50" :step="0.5" size="small" />
@@ -1984,7 +1983,7 @@ onMounted(async () => {
       <el-alert type="warning" :closable="false" style="margin-bottom:10px"
         title="15分钟收盘确认、下一可执行bar开盘入场；指数过滤只使用前一交易日数据。计划风险预算不保证实际最大亏损。" />
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-        <BondPicker v-model="code" style="width:260px" />
+        <ConvertibleBondSelector v-model="code" mode="single" style="width:260px" />
         <span>资金</span><el-input-number v-model="oversoldCash" :min="1000" :max="100000000" :step="10000" />
         <span>止损%</span><el-input-number v-model="oversoldStopLoss" :min="0.5" :max="2" :step="0.1" />
         <span>账户风险%</span><el-input-number v-model="oversoldRiskBudget" :min="0.1" :max="2" :step="0.1" />

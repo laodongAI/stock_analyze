@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
@@ -409,7 +410,7 @@ watch(selectedSuiteId, () => {
             <el-tag type="warning" effect="plain">预检不是回测</el-tag>
           </div>
           <div class="preflight-form">
-            <el-input v-model="preflightCode" placeholder="可转债代码，例如 123001" maxlength="16" />
+            <ConvertibleBondSelector v-model="preflightCode" mode="single" placeholder="选择历史预检可转债" />
             <el-select v-model="preflightTimeframe">
               <el-option v-for="period in ['5m', '15m', '30m', '60m', '1d']" :key="period"
                 :label="period" :value="period" />
