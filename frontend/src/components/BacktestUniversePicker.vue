@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 回测标的选择器：从完整转债档案检索，包含当前在市与历史退市标的。 */
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { apiGet, apiPost } from "@/api/http";
 import { ElMessage } from "element-plus";
 
@@ -15,7 +15,7 @@ interface BondProfileOption {
   stock_name?: string | null;
 }
 
-const props = defineProps<{ modelValue: string[] }>();
+const props = defineProps<{ modelValue: string[]; initialOptions?: BondProfileOption[] }>();
 const emit = defineEmits<{
   (event: "update:modelValue", value: string[]): void;
   (event: "pool-change", value: string | null): void;
@@ -28,7 +28,24 @@ const selected = computed({
   },
 });
 const status = ref("active");
-const options = ref<BondProfileOption[]>([]);
+const options = ref<BondProfileOption[]>([...(props.initialOptions || [])]);
+watch(() => props.initialOptions, rows => {
+  const byCode = new Map(options.value.map(row => [row.code, row]));
+  for (const row of rows || []) byCode.set(row.code, row);
+  options.value = [...byCode.values()];
+}, { deep: true });
+watch(() => props.modelValue, async codes => {
+  const missing = (codes || []).filter(code => !options.value.some(row => row.code === code));
+  if (!missing.length) return;
+  try {
+    const catalog = await apiGet<{ rows: BondProfileOption[] }>("/api/backtest/universe/codes?status=all");
+    const byCode = new Map(options.value.map(row => [row.code, row]));
+    for (const row of catalog.rows || []) if (missing.includes(row.code)) byCode.set(row.code, row);
+    options.value = [...byCode.values()];
+  } catch {
+    // Keep selected codes visible by value if the profile catalog is temporarily unavailable.
+  }
+}, { immediate: true });
 const loading = ref(false);
 const keyword = ref("");
 interface SavedUniversePool { id: string; name: string; pool_type: string; count: number; updated_at: string; }

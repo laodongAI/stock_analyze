@@ -941,3 +941,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-10 安全边界修正：** 统一选择器新增可隐藏档案状态切换的配置；TradeView 实际交易入口强制只展示在市可转债，避免用户切换到退市档案后误选下单。Paper 手动选券在代码清空或选中无本地行情价的档案时清空旧限价/止损，避免沿用上一只债券的价格。
 
 **最近提交：** `66c5d09abbda011a620f8ce9480e6e00c1446c29`（实盘交易选券仅允许在市档案；Paper 选券切换时重置旧价格）。
+
+
+**ST-09 Backtest 多选入口补全：** BacktestView 的 Fusion 组合回测与策略库多债券实验仍有两个原生 el-select 多选，本次改为 ConvertibleBondSelector。BacktestUniversePicker 增加外部初始选项合并和对外部自选代码补齐档案名称，避免载入自选池后标签只显示裸代码。

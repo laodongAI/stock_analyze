@@ -69,6 +69,7 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
     <BacktestUniversePicker
       v-if="mode === 'multiple'"
       :model-value="multipleValue"
+      :initial-options="options"
       @update:model-value="emit('update:modelValue', $event)"
       @pool-change="emit('pool-change', $event)"
     />

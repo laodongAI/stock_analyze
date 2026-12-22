@@ -1763,12 +1763,7 @@ onMounted(async () => {
 <el-card shadow="never" style="margin-bottom:10px">
         <template #header><div class="fusion-section-title">第五步 · 多转债共享资金组合回测</div></template>
         <div class="fusion-toolbar">
-          <el-select v-model="fusionPortfolioCodes" multiple filterable clearable
-            :multiple-limit="10" collapse-tags placeholder="选择2~10只转债"
-            style="min-width:360px" :loading="market.loading">
-            <el-option v-for="bond in strategyBondOptions" :key="bond.code"
-              :value="bond.code" :label="bond.name + ' · ' + bond.code" />
-          </el-select>
+          <ConvertibleBondSelector v-model="fusionPortfolioCodes" mode="multiple" :options="strategyBondOptions" style="min-width:360px" />
           <span class="hint">初始资金</span><el-input-number v-model="fusionPortfolioCash" :min="1000" :max="100000000" :step="10000" />
           <span class="hint">最大持仓</span><el-input-number v-model="fusionPortfolioMaxPositions" :min="1" :max="10" />
           <span class="hint">单券仓位%</span><el-input-number v-model="fusionPortfolioMaxPositionPct" :min="1" :max="100" />
@@ -2087,14 +2082,7 @@ onMounted(async () => {
           <el-option v-for="item in strategies" :key="item.key" :value="item.key"
                      :label="item.name + ' · ' + item.timeframe" />
         </el-select>
-        <el-select v-model="strategyCodes" multiple filterable clearable :multiple-limit="10" collapse-tags
-                   :max-collapse-tags="3" collapse-tags-tooltip
-                   placeholder="选择转债（支持多选，最多10只）"
-                   style="width:420px" :loading="market.loading">
-          <el-option v-for="bond in strategyBondOptions" :key="bond.code"
-                     :value="bond.code"
-                     :label="bond.name + ' · ' + bond.code" />
-        </el-select>
+        <ConvertibleBondSelector v-model="strategyCodes" mode="multiple" :options="strategyBondOptions" style="width:420px" />
         <el-button @click="loadFavoriteCodes">载入我的自选股</el-button>
         <el-tag type="info">已选 {{ strategyCodes.length }} / 10</el-tag>
         <el-button type="primary" :loading="running" @click="runStrategy">验证策略</el-button>
