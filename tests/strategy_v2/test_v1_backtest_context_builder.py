@@ -288,3 +288,61 @@ def test_builder_normalizes_valid_integer_risk_values_to_finite_floats(tmp_path)
         snapshot_id="snapshot-risk-normalized",
     )
     assert built.contexts[0].risk_state == {"estimated_loss_pct": 1.0}
+
+
+def test_builder_build_many_merges_per_symbol_pit_contexts_and_next_bar_indexes(tmp_path, monkeypatch):
+    from backend.strategy_v2.application.decision_runtime import DecisionContext
+
+    builder = V1BacktestContextBuilder(str(tmp_path / "unused.db"))
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    next_bar = start + timedelta(minutes=5)
+    calls = []
+
+    def fake_build(*, bond_code, timeframe, start, end, run_id, snapshot_id,
+                   index_code=None, strategy_expressions=None):
+        calls.append(bond_code)
+        context = DecisionContext(
+            run_id=run_id, snapshot_id=snapshot_id, symbol=bond_code,
+            timeframe=timeframe, as_of=start, bar_timestamp=start,
+            closed_bar=True, features={"bond_price": 100, "__meta__": {}},
+            execution_mode="backtest",
+        )
+        future = ExecutionBar(
+            next_bar, 100, 101, 99, 100, 1000, True, False, 120, 80,
+            True, True, True, volume_unit="手", volume_multiplier=10,
+            bar_open_timestamp=start,
+        )
+        return BuiltBacktestInputs(
+            contexts=(context,), future_bars_by_timestamp={start: (future,)},
+            provenance={"read_only": True, "no_current_state_backfill": True, "point_in_time": True,
+                        "start": start.isoformat(), "end": end.isoformat(), "stock_code": "000001"},
+        )
+
+    monkeypatch.setattr(builder, "build", fake_build)
+    result = builder.build_many(
+        bond_codes=["113001", "123001"], timeframe="5m", start=start,
+        end=next_bar, run_id="multi-run", snapshot_id="multi-snapshot",
+    )
+
+    assert calls == ["113001", "123001"]
+    assert [(item.symbol, item.bar_timestamp) for item in result.contexts] == [
+        ("113001", start), ("123001", start),
+    ]
+    assert result.future_bars_by_symbol_timestamp[("113001", start)][0].timestamp == next_bar
+    assert result.future_bars_by_symbol_timestamp[("123001", start)][0].timestamp == next_bar
+    assert len(result.future_bars_by_timestamp[start]) == 2
+    assert result.provenance["symbol_count"] == 2
+    assert result.provenance["point_in_time"] is True
+
+
+@pytest.mark.parametrize("codes", [[], ["123001", "123001"], ["12301"], ["123001"] * 11])
+def test_builder_build_many_rejects_invalid_fixed_universe(tmp_path, monkeypatch, codes):
+    builder = V1BacktestContextBuilder(str(tmp_path / "unused.db"))
+    monkeypatch.setattr(builder, "build", lambda **kwargs: pytest.fail("invalid universe must be rejected before reads"))
+    with pytest.raises(V1ContextContractError):
+        builder.build_many(
+            bond_codes=codes, timeframe="5m",
+            start=datetime(2026, 4, 1, 10, 0, tzinfo=TZ),
+            end=datetime(2026, 4, 1, 10, 5, tzinfo=TZ),
+            run_id="multi-run", snapshot_id="multi-snapshot",
+        )

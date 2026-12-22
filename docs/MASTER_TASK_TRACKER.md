@@ -905,3 +905,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 - 当前任务状态：ST-08 继续“进行中”；V2 UI 保持单券模式并显示限制。先实现 PIT Builder 多代码输入，再改 Runner 时间戳批处理，最后扩展 API/UI。
 
 **最近提交：** `a1cd07adf8fecb3a7cea2b94e3d87376f37eb076`（V2 多标的回测安全设计；明确保留单券门禁）。
+
+
+**ST-08 Builder 阶段增量：** 新增 V1BacktestContextBuilder.build_many()，在不修改现有单标的 build() 行为的前提下，按代码构建 PIT 上下文、稳定排序并建立 (symbol, timestamp) future-Bar 索引；新增测试覆盖双标的合并与空池/重复/非法/超10只拒绝。该提交不解除 BacktestRunner 单 symbol 限制，尚未执行 pytest。

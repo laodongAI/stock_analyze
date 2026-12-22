@@ -17,7 +17,7 @@ import os
 import sqlite3
 import json
 import math
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.decision_runtime import DecisionContext
@@ -36,6 +36,7 @@ class BuiltBacktestInputs:
     contexts: tuple[DecisionContext, ...]
     future_bars_by_timestamp: Mapping[datetime, tuple[ExecutionBar, ...]]
     provenance: Mapping[str, object]
+    future_bars_by_symbol_timestamp: Mapping[tuple[str, datetime], tuple[ExecutionBar, ...]] | None = None
 
 
 class V1ContextMarketDataError(RuntimeError):
@@ -181,6 +182,90 @@ class V1BacktestContextBuilder:
             )
         raise V1ContextMarketDataError(
             f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射"
+        )
+
+    def build_many(
+        self,
+        *,
+        bond_codes: Sequence[str],
+        timeframe: str,
+        start: datetime,
+        end: datetime,
+        run_id: str,
+        snapshot_id: str,
+        index_code: str | None = None,
+        strategy_expressions: Mapping[str, Mapping] | None = None,
+    ) -> BuiltBacktestInputs:
+        """Build deterministic PIT inputs for a bounded fixed set of bonds.
+
+        This only assembles per-symbol market inputs. It does not make the
+        portfolio runner multi-symbol capable; the runner must consume the
+        per-symbol next-bar index and batch equal timestamps before enabling it.
+        """
+        if isinstance(bond_codes, (str, bytes)):
+            raise V1ContextContractError("bond_codes 必须是代码数组，不能是字符串")
+        normalized = [str(code).strip() for code in bond_codes]
+        if not normalized or len(normalized) > 10:
+            raise V1ContextContractError("固定标的池必须包含1至10只可转债")
+        if any(len(code) != 6 or not code.isdigit() for code in normalized):
+            raise V1ContextContractError("标的池包含无效可转债代码")
+        if len(set(normalized)) != len(normalized):
+            raise V1ContextContractError("标的池不能包含重复可转债代码")
+
+        per_symbol: dict[str, BuiltBacktestInputs] = {}
+        for code in sorted(normalized):
+            built = self.build(
+                bond_code=code, timeframe=timeframe, start=start, end=end,
+                run_id=run_id, snapshot_id=snapshot_id, index_code=index_code,
+                strategy_expressions=strategy_expressions,
+            )
+            if any(context.symbol != code for context in built.contexts):
+                raise V1ContextContractError(f"{code} 的 PIT builder 返回了其他标的上下文")
+            per_symbol[code] = built
+
+        contexts = tuple(sorted(
+            (context for built in per_symbol.values() for context in built.contexts),
+            key=lambda context: (context.bar_timestamp, context.symbol),
+        ))
+        identities = [(context.symbol, context.timeframe, context.bar_timestamp) for context in contexts]
+        if len(identities) != len(set(identities)):
+            raise V1ContextContractError("多标的上下文包含重复 symbol/timeframe/Bar 时间戳")
+
+        by_symbol_time: dict[tuple[str, datetime], tuple[ExecutionBar, ...]] = {}
+        by_time: dict[datetime, list[ExecutionBar]] = {}
+        for code, built in per_symbol.items():
+            for stamp, bars in built.future_bars_by_timestamp.items():
+                key = (code, stamp)
+                if key in by_symbol_time:
+                    raise V1ContextContractError(f"{code} 在 {stamp.isoformat()} 的下一 Bar 索引重复")
+                ordered_bars = tuple(sorted(bars, key=lambda bar: bar.timestamp))
+                if any(ordered_bars[i].timestamp >= ordered_bars[i + 1].timestamp
+                       for i in range(len(ordered_bars) - 1)):
+                    raise V1ContextContractError(f"{code} 在 {stamp.isoformat()} 的 future Bars 顺序无效")
+                by_symbol_time[key] = ordered_bars
+                by_time.setdefault(stamp, []).extend(ordered_bars)
+
+        symbols = {code: dict(built.provenance) for code, built in per_symbol.items()}
+        provenance = {
+            "source": "v1_sqlite_read_only",
+            "timeframe": timeframe,
+            "start": min((item.get("start", "") for item in symbols.values()), default=""),
+            "end": max((item.get("end", "") for item in symbols.values()), default=""),
+            "symbol_count": len(per_symbol),
+            "symbols": symbols,
+            "bar_count": len(contexts),
+            "read_only": all(item.get("read_only") is True for item in symbols.values()),
+            "no_current_state_backfill": all(item.get("no_current_state_backfill") is True for item in symbols.values()),
+            "point_in_time": all(item.get("point_in_time") is True for item in symbols.values()),
+            "risk_state_source": "sequential_portfolio_ledger_at_runner",
+            "risk_state_deferred_to_runner": True,
+        }
+        return BuiltBacktestInputs(
+            contexts=contexts,
+            future_bars_by_timestamp={stamp: tuple(sorted(bars, key=lambda bar: bar.timestamp))
+                                      for stamp, bars in by_time.items()},
+            provenance=provenance,
+            future_bars_by_symbol_timestamp=by_symbol_time,
         )
 
     def build(
@@ -423,4 +508,7 @@ class V1BacktestContextBuilder:
             "risk_state_deferred_to_runner": True,
             "point_in_time": True,
         }
-        return BuiltBacktestInputs(tuple(contexts), future, provenance)
+        return BuiltBacktestInputs(
+            tuple(contexts), future, provenance,
+            {(str(bond_code), stamp): bars for stamp, bars in future.items()},
+        )
