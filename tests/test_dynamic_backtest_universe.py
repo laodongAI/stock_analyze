@@ -113,14 +113,19 @@ def test_dynamic_pool_historical_lookup_requires_exact_daily_snapshot():
 
 def test_dynamic_pool_uses_observed_profile_version_as_of_each_date():
     _seed_dynamic_pool_rows()
-    pool = store.save_dynamic_backtest_universe_pool("历史评级池", {"ratings": ["AAA"]})
-    on_18 = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-18")
-    on_19 = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-19")
-
+    aaa_pool = store.save_dynamic_backtest_universe_pool("历史AAA池", {"ratings": ["AAA"]})
+    on_18 = store.evaluate_dynamic_backtest_universe(aaa_pool["id"], "2026-11-18")
+    on_19 = store.evaluate_dynamic_backtest_universe(aaa_pool["id"], "2026-11-19")
     assert "110001" in on_18["codes"]
     assert "110001" not in on_19["codes"]
     assert on_18["metrics"]["110001"]["profile_observed_at"] == "2026-11-18 14:50:00"
-    assert on_19["metrics"]["110001"]["profile_observed_at"] == "2026-11-19 09:00:00"
+
+    aa_pool = store.save_dynamic_backtest_universe_pool("历史AA池", {"ratings": ["AA"]})
+    aa_on_18 = store.evaluate_dynamic_backtest_universe(aa_pool["id"], "2026-11-18")
+    aa_on_19 = store.evaluate_dynamic_backtest_universe(aa_pool["id"], "2026-11-19")
+    assert "110001" not in aa_on_18["codes"]
+    assert "110001" in aa_on_19["codes"]
+    assert aa_on_19["metrics"]["110001"]["profile_observed_at"] == "2026-11-19 09:00:00"
 
 
 def test_dynamic_pool_fails_closed_when_no_profile_was_observed_by_requested_date():
