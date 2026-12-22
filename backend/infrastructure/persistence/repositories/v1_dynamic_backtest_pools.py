@@ -63,7 +63,11 @@ class SQLiteV1DynamicBacktestPoolRepository:
             """SELECT p.code,ph.profile_json,ph.observed_at,ph.source,
                       COALESCE(db.close,mt.price) AS price,mt.amount,mt.premium,
                       mt.ts AS market_as_of,db.date AS bar_date
-               FROM bond_profile p
+               FROM (
+                 SELECT code FROM bond_profile
+                 UNION
+                 SELECT code FROM bond_profile_history
+               ) p
                LEFT JOIN bond_profile_history ph ON ph.id=(
                  SELECT ph2.id FROM bond_profile_history ph2
                  WHERE ph2.code=p.code AND ph2.observed_at<?
