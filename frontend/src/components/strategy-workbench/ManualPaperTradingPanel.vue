@@ -12,7 +12,7 @@ defineProps<{
   manualRiskEstimate: any;
   actionLoading: boolean;
 }>();
-defineEmits<{
+const emit = defineEmits<{
   (event: "create-account"): void;
   (event: "match-orders"): void;
   (event: "submit-order"): void;
@@ -20,6 +20,9 @@ defineEmits<{
   (event: "open-kline", code: string): void;
   (event: "code-change", code: string): void;
 }>();
+function onBondSelect(row: { code: string } | null): void {
+  emit("code-change", row?.code || "");
+}
 </script>
 
 <template>
@@ -75,8 +78,8 @@ defineEmits<{
           </el-select>
         </el-form-item>
         <el-form-item label="转债">
-          <ConvertibleBondSelector v-model="manualForm.code" mode="single" placeholder="搜索转债名称或代码"
-            style="width:240px" @update:model-value="$emit('code-change', $event)" />
+          <ConvertibleBondSelector v-model="manualForm.code" mode="single" :options="bondOptions" placeholder="搜索转债名称或代码"
+            style="width:240px" @select="onBondSelect" />
         </el-form-item>
         <el-form-item label="方向">
           <el-radio-group v-model="manualForm.side" size="small">

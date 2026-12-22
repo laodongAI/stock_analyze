@@ -11,13 +11,14 @@ const props = withDefaults(defineProps<{
   status?: "active" | "delisted" | "all";
   placeholder?: string;
   disabled?: boolean;
-}>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false });
+  options?: BondOption[];
+}>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false, options: () => [] });
 const emit = defineEmits<{
-  (event: "update:modelValue", value: string | string[]): void;
+  (event: "update:modelValue", value: any): void;
   (event: "pool-change", value: string | null): void;
   (event: "select", value: BondOption | null): void;
 }>();
-const rows = ref<BondOption[]>([]);
+const rows = ref<BondOption[]>([...props.options]);
 const loading = ref(false);
 const status = ref<"active" | "delisted" | "all">(props.status);
 const keyword = ref("");
@@ -45,10 +46,16 @@ async function search(query = keyword.value): Promise<void> {
     if (current === requestId) loading.value = false;
   }
 }
-function changeStatus(value: "active" | "delisted" | "all"): void {
+function changeStatus(value: string): void {
+  if (value !== "active" && value !== "delisted" && value !== "all") return;
   status.value = value;
   void search(keyword.value);
 }
+watch(() => props.options, value => {
+  const byCode = new Map(rows.value.map(row => [row.code, row]));
+  for (const row of value || []) byCode.set(row.code, row);
+  rows.value = [...byCode.values()];
+}, { deep: true });
 function onSelect(code: string): void { emit("select", rows.value.find(row => row.code === code) || null); }
 watch(() => props.modelValue, value => {
   if (props.mode === "single" && typeof value === "string" && value && !rows.value.some(row => row.code === value)) void search(value);
@@ -61,7 +68,6 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
     <BacktestUniversePicker
       v-if="mode === 'multiple'"
       :model-value="multipleValue"
-      :disabled="disabled"
       @update:model-value="emit('update:modelValue', $event)"
       @pool-change="emit('pool-change', $event)"
     />
