@@ -2,8 +2,8 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `e3bc2b72073870c34c653a7e183b19661ee347ff`<br>
-> **最近更新：** 2026-12-19  
+> **最近核对基线：** `4af719f3cb716561f6301e254353be5c332c9c2f`<br>
+> **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -858,6 +858,8 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 | ST-14 | Windows 本地验收与交付 | 待本地验收 | PowerShell、FastAPI、SQLite、前端 build/关键页面冒烟；记录命令、日志、SHA、遗留风险；不得将远端静态审查描述为本地通过 | 需要用户本地运行环境；助手提供精确命令并分析日志 |
 
 ### 30.2 本次代码改动范围
+
+**本次提交：** `4af719f3cb716561f6301e254353be5c332c9c2f`（策略文件扫描/导入 UI 第一阶段；未执行测试）。
 
 - `backend/strategy_v2/application/strategy_file_import.py`：新增只读 `scan_strategy_data_files()`，复用既有文件解析、AST 校验和数据库差异计划；扫描不执行导入。
 - `backend/api/v1/routers/strategy_v2.py`：新增 `GET /api/v2/strategy/data-files/scan` 和 `POST /api/v2/strategy/data-files/import`。服务端将扫描/导入路径固定到仓库 `strategy_data/v2`，只接受文件名；导入要求显式 `confirm=true` 并复用专用导入器。
