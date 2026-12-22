@@ -257,7 +257,7 @@ class V1BacktestContextBuilder:
             "read_only": all(item.get("read_only") is True for item in symbols.values()),
             "no_current_state_backfill": all(item.get("no_current_state_backfill") is True for item in symbols.values()),
             "point_in_time": all(item.get("point_in_time") is True for item in symbols.values()),
-            "risk_state_source": "sequential_portfolio_ledger_at_runner",
+            "risk_state_source": "runner_portfolio_state_required",
             "risk_state_deferred_to_runner": True,
         }
         return BuiltBacktestInputs(

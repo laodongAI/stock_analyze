@@ -973,3 +973,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **最近提交：** `44699c4f09e810146daf94be80b0d056d36f1319`（历史动态池使用 profile history as-of 日期，快照不可覆盖；补充历史评级/状态回归测试）。
 
 **当前开发基线：** `af4aba24337973db156c7f40059eec294e945647`。本轮只读审计与增量提交均在 main，Actions 不触发；本地测试仍待用户运行。
+
+**ST-08 元数据措辞修正：** build_many 的 provenance 明确标记组合风险状态“需要由 Runner 提供”，不提前声称多标的 Runner/组合账本已实现。
