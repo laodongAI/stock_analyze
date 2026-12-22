@@ -921,3 +921,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 
 
 **ST-09 补充：** BacktestView 的“传统超跌反弹”组合实验也存在独立的原生多选下拉，本次已替换为 ConvertibleBondSelector 多选模式，并明确提示当前固定池并非历史动态选债，不能声称无幸存者偏差。
+
+
+**ST-09 嵌套组件盘点增量：** 将 PriceStructure 的债券分析输入改为共享选择器（股票模式仍保留股票代码输入），并将 StrategyRegressionPanel 的单债回归下拉改为共享选择器。RiskCandidates 的“名称或代码”是候选列表搜索过滤器，不是标的提交字段，保留为文本过滤。

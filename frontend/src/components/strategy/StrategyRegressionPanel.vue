@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import { apiPost } from "@/api/http";
 
 const props = defineProps<{
@@ -105,10 +106,7 @@ function fmt(value: unknown, digits = 2) {
       </div>
     </template>
     <div class="regression-controls">
-      <el-select v-model="code" filterable placeholder="选择可转债" style="width:220px">
-        <el-option v-for="bond in bonds" :key="bond.code"
-          :label="String(bond.code) + ' ' + bond.name" :value="String(bond.code)" />
-      </el-select>
+      <ConvertibleBondSelector v-model="code" mode="single" placeholder="选择在市可转债" style="width:240px" />
       <el-select v-model="strategyKey" filterable placeholder="选择策略版本" style="width:320px">
         <el-option v-for="strategy in eligibleStrategies" :key="strategy.strategy_id + '@' + strategy.version"
           :label="strategy.name + ' v' + strategy.version" :value="strategy.strategy_id + '@' + strategy.version" />

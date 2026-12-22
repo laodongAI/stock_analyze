@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import RiskCandidates from "@/components/RiskCandidates.vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import MinuteStructure from "@/components/MinuteStructure.vue";
 import AdvisorDraft from "./AdvisorDraft.vue";
 import { useAdvisorDisplay } from "@/composables/useAdvisorDisplay";
@@ -135,7 +136,8 @@ const chart = computed(() => {
       <el-radio-group v-model="asset" size="small" aria-label="资产类别">
         <el-radio-button value="bond">转债</el-radio-button><el-radio-button value="stock">股票</el-radio-button>
       </el-radio-group>
-      <el-input v-model.trim="code" size="small" aria-label="分析代码" placeholder="六位代码" maxlength="6" style="width:94px" @keyup.enter="load" />
+      <ConvertibleBondSelector v-if="asset === 'bond'" v-model="code" mode="single" status="all" placeholder="搜索转债" style="width:220px" />
+       <el-input v-else v-model.trim="code" size="small" aria-label="股票分析代码" placeholder="股票代码" maxlength="6" style="width:110px" @keyup.enter="load" />
       <el-button size="small" :loading="busy" @click="load">分析价位</el-button>
       <el-button v-if="manual && asset === 'bond' && (analysis || minuteCode)" type="primary" plain @click="emit('trial',code)">带入代码试算</el-button>
     </div>
