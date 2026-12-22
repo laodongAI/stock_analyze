@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `3970c204e45e1b2b440cae285826bad8d8a3f6b1`<br>
+> **最近核对基线：** `a1cd07adf8fecb3a7cea2b94e3d87376f37eb076`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -903,3 +903,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 - 新增设计文档：`docs/strategy-v2/multi-symbol-backtest-design.md`，定义固定池首期范围、universe snapshot、批量 PIT 预检、跨标的时间戳批处理、组合风险资金分配、per-symbol next-bar、组合 equity snapshot、FIFO/恢复和报告验收。
 - 当前代码证据：`BacktestSubmissionService.enqueue()` 只规范化单个 `code`；`BacktestRunService.run()` 只构建单个代码上下文并校验全局时间递增；`BacktestRunner.run()` 明确拒绝多个 symbol。不得只删除 Runner guard。
 - 当前任务状态：ST-08 继续“进行中”；V2 UI 保持单券模式并显示限制。先实现 PIT Builder 多代码输入，再改 Runner 时间戳批处理，最后扩展 API/UI。
+
+**最近提交：** `a1cd07adf8fecb3a7cea2b94e3d87376f37eb076`（V2 多标的回测安全设计；明确保留单券门禁）。
