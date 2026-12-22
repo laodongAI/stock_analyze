@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `a604e8956ac0a77dd86d088cac466aa9fa68c09f`<br>
+> **最近核对基线：** `3970c204e45e1b2b440cae285826bad8d8a3f6b1`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -894,3 +894,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 | ST-08 | 进行中 | 发现 V2 BacktestSubmissionService、BacktestRunService、BacktestRunner 当前强制单一 code；Runner 明确拒绝多个 symbol，V2 页面也只预检/提交单券。 | 多标的功能必须作为后端新能力设计：逐标的 PIT 上下文、跨标的 Bar 合并排序、同一账户并发成交、组合风险敞口、资金冻结、FIFO 与报告归因；验收通过前保持单券模式。 |
 
 **本次界面改动：** BacktestView 增加正式 V2 工作台与策略资产管理入口，并明确自身是 V1 兼容/实验页面；StrategyV2WorkbenchView 增加六步流程和当前单券能力边界；PaperLiveView 增加四步流程，将后台 Worker 启动与真实扫描回执分开显示。未运行前端 build/浏览器冒烟。
+
+**最近提交：** `3970c204e45e1b2b440cae285826bad8d8a3f6b1`（回测/Paper 工作流程界面增量；未运行前端构建）。
