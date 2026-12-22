@@ -345,7 +345,7 @@ onMounted(() => {
     <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap">
       <div style="flex:1; min-width:280px">
         <div class="label">转债（搜索选择）</div>
-        <ConvertibleBondSelector v-model="code" mode="single" placeholder="选择在市可转债" @select="(b) => (pickedName = b?.name || '')" />
+        <ConvertibleBondSelector v-model="code" mode="single" :show-status-filter="false" placeholder="选择在市可转债" @select="(b) => (pickedName = b?.name || '')" />
         <div v-if="pickedName" class="label">{{ pickedName }} {{ code }}</div>
       </div>
       <div>

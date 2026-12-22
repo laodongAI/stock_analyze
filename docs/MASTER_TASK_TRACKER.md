@@ -936,3 +936,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-08 Runner 索引阶段增量：** BacktestRunner 增加可选的 (symbol, signal_bar_timestamp) future-Bar 索引，并由 BacktestRunService 传递 Builder 的 per-symbol 索引；旧单券映射仍兼容。现有 Runner 多 symbol 拒绝门禁未移除，时间戳批处理/组合风险尚未实现。
 
 **最近提交：** `d91a10d1d3a2fccb6f060a3907e37d5fdf64f218`（Runner 使用按 symbol/time 的 next-Bar 索引，仍保持单券门禁）。
+
+
+**ST-10 安全边界修正：** 统一选择器新增可隐藏档案状态切换的配置；TradeView 实际交易入口强制只展示在市可转债，避免用户切换到退市档案后误选下单。Paper 手动选券在代码清空或选中无本地行情价的档案时清空旧限价/止损，避免沿用上一只债券的价格。

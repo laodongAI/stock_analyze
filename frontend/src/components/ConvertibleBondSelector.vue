@@ -12,7 +12,8 @@ const props = withDefaults(defineProps<{
   placeholder?: string;
   disabled?: boolean;
   options?: BondOption[];
-}>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false, options: () => [] });
+  showStatusFilter?: boolean;
+}>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false, options: () => [], showStatusFilter: true });
 const emit = defineEmits<{
   (event: "update:modelValue", value: any): void;
   (event: "pool-change", value: string | null): void;
@@ -85,12 +86,13 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
         </el-option>
       </el-select>
       <div class="selector-footer">
-        <el-radio-group :model-value="status" size="small" @update:model-value="changeStatus">
+        <el-radio-group v-if="showStatusFilter" :model-value="status" size="small" @update:model-value="changeStatus">
           <el-radio-button value="active">在市</el-radio-button>
           <el-radio-button value="delisted">已退市</el-radio-button>
           <el-radio-button value="all">全部档案</el-radio-button>
         </el-radio-group>
-        <span>已选 {{ singleValue ? 1 : 0 }} 只</span>
+        <span v-else>仅显示在市可转债 · 已选 {{ singleValue ? 1 : 0 }} 只</span>
+        <span v-if="showStatusFilter">已选 {{ singleValue ? 1 : 0 }} 只</span>
       </div>
     </template>
   </div>

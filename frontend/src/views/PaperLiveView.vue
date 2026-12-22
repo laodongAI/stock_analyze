@@ -322,7 +322,10 @@ function openBondKline(code: string) {
 }
 function onManualCodeChange(code: string) {
   const item = bondOptions.value.find(x => x.code === code);
-  if (item?.price != null) manualForm.value.limit_price = Number(item.price);
+  manualForm.value.limit_price = item?.price != null ? Number(item.price) : 0;
+  if (!code || manualForm.value.stop_price >= manualForm.value.limit_price) {
+    manualForm.value.stop_price = 0;
+  }
 }
 async function submitManualOrder() {
   if (actionLoading.value) return;
