@@ -964,3 +964,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **动态池生命周期校验补充：** listing_date 与 expire_date 均为历史成员资格必需字段；缺少任一字段或日期格式错误时将档案计入 unknown 并阻断完整快照。
 
 **动态档案时间戳格式修正：** bond_profile_history.observed_at 由现有 repository 使用 ISO 的 T 分隔格式；历史查询改为比较日期前缀并以 SQLite datetime() 排序，测试夹具改用真实 T 格式，避免用空格格式的测试数据掩盖历史档案被错误过滤的问题。
+
+
+**ST-12 UI 安全提示：** 所有多选回测入口统一显示固定成员语义提示：即使选择动态池的当前预览，也只冻结为本次固定池，不会自动逐历史交易日重算；历史动态选债需要逐日 PIT 快照，缺失必须阻断。

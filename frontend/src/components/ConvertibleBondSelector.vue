@@ -66,13 +66,16 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
 
 <template>
   <div class="convertible-bond-selector">
-    <BacktestUniversePicker
-      v-if="mode === 'multiple'"
-      :model-value="multipleValue"
-      :initial-options="options"
-      @update:model-value="emit('update:modelValue', $event)"
-      @pool-change="emit('pool-change', $event)"
-    />
+    <div v-if="mode === 'multiple'" class="multiple-selector">
+      <el-alert type="warning" :closable="false" show-icon
+        title="本次多选成员（包括动态池当前预览）会冻结为固定标的池；不会在回测的每个历史交易日自动重算。历史动态选债必须有逐日 PIT 快照，缺失时应阻断。" />
+      <BacktestUniversePicker
+        :model-value="multipleValue"
+        :initial-options="options"
+        @update:model-value="emit('update:modelValue', $event)"
+        @pool-change="emit('pool-change', $event)"
+      />
+    </div>
     <template v-else>
       <el-select v-model="singleValue" filterable remote clearable reserve-keyword :disabled="disabled"
         :remote-method="search" :loading="loading" :placeholder="placeholder" style="width:100%" @change="onSelect">
@@ -101,6 +104,7 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
 
 <style scoped>
 .convertible-bond-selector { width:100%; min-width:0; }
+.multiple-selector { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .selector-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; color:var(--el-text-color-secondary); font-size:12px; }
 .bond-option { display:flex; align-items:center; gap:8px; width:100%; }
 .bond-code { color:var(--el-text-color-secondary); font-variant-numeric:tabular-nums; }
