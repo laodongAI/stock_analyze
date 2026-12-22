@@ -931,3 +931,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-03 API 验收补充：** 抽取固定策略数据目录/数据库路径解析函数，新增路由层测试覆盖扫描不创建数据库、确认参数、路径穿越拒绝、确认导入复用版本化 importer、扫描差异不写库。测试源码已提交，尚未执行。
 
 **最近提交：** `ff2669677d6bc63fc248c40cee259225f39f1a28`（策略文件扫描/导入 API 路由测试）。
+
+
+**ST-08 Runner 索引阶段增量：** BacktestRunner 增加可选的 (symbol, signal_bar_timestamp) future-Bar 索引，并由 BacktestRunService 传递 Builder 的 per-symbol 索引；旧单券映射仍兼容。现有 Runner 多 symbol 拒绝门禁未移除，时间戳批处理/组合风险尚未实现。

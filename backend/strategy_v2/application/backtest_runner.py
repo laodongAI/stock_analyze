@@ -130,6 +130,7 @@ class BacktestRunner:
     def run(self, *, run_id: str, snapshot_id: str, account_name: str,
             starting_cash: float, contexts: Sequence[DecisionContext],
             future_bars_by_timestamp: Mapping[datetime, Sequence[ExecutionBar]],
+            future_bars_by_symbol_timestamp: Mapping[tuple[str, datetime], Sequence[ExecutionBar]] | None = None,
             order_sizer: OrderSizer | None = None, window_type: str = "in_sample",
             out_of_sample_start: datetime | None = None,
             participation_rate: float = 0.05, slippage_bps: float = 5.0,
@@ -367,7 +368,11 @@ class BacktestRunner:
                 # A historical signal may consume only the immediately next eligible
                 # completed Bar. Passing several future Bars to the engine would book
                 # fills from later timestamps before the runner reaches those timestamps.
-                candidates = future_bars_by_timestamp.get(context.bar_timestamp, ())
+                candidates = (
+                    future_bars_by_symbol_timestamp.get((context.symbol, context.bar_timestamp), ())
+                    if future_bars_by_symbol_timestamp is not None
+                    else future_bars_by_timestamp.get(context.bar_timestamp, ())
+                )
                 future_bars = tuple(sorted(
                     (
                         bar for bar in candidates

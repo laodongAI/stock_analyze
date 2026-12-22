@@ -92,6 +92,7 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted, f
     start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
     contexts = []
     future = {}
+    future_by_symbol = {}
     for i in range(100):
         timestamp = start + timedelta(minutes=5 * i)
         features = {
@@ -133,12 +134,16 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path, trusted, f
         ))
         if i < 99:
             next_time = timestamp + timedelta(minutes=5)
-            future[timestamp] = [ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
-                111, 99, first_close if i == 0 else 100, 1000, volume_trusted=True, status_trusted=trusted or i > 0, limits_trusted=True, limit_up=120, limit_down=80)]
+            next_bar = ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
+                111, 99, first_close if i == 0 else 100, 1000, volume_trusted=True,
+                status_trusted=trusted or i > 0, limits_trusted=True, limit_up=120, limit_down=80)
+            future[timestamp] = [next_bar]
+            future_by_symbol[("123001", timestamp)] = [next_bar]
     runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
     result = runner.run(
         run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], account_name="oos-test",
         starting_cash=100000, contexts=contexts, future_bars_by_timestamp=future,
+        future_bars_by_symbol_timestamp=future_by_symbol,
         window_type="out_of_sample", out_of_sample_start=start,
         data_provenance={"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
         participation_rate=1, slippage_bps=0, fee_rate=0,

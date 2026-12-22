@@ -398,6 +398,7 @@ class BacktestRunService:
                 run_id=run_id, snapshot_id=snapshot_id, account_name=account_name,
                 starting_cash=starting_cash, contexts=built.contexts,
                 future_bars_by_timestamp=built.future_bars_by_timestamp,
+                future_bars_by_symbol_timestamp=built.future_bars_by_symbol_timestamp,
                 window_type=window_type, out_of_sample_start=out_of_sample_start,
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 fee_rate=fee_rate, run_already_created=True,
