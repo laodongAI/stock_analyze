@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `af4aba24337973db156c7f40059eec294e945647`<br>
+> **最近核对基线：** `af5eb7bb927f8932fb19acb30a7145f085087a48`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -975,3 +975,29 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **当前开发基线：** `af4aba24337973db156c7f40059eec294e945647`。本轮只读审计与增量提交均在 main，Actions 不触发；本地测试仍待用户运行。
 
 **ST-08 元数据措辞修正：** build_many 的 provenance 明确标记组合风险状态“需要由 Runner 提供”，不提前声称多标的 Runner/组合账本已实现。
+
+
+### 30.7 本地定向验收命令（尚未执行）
+
+在 Windows PowerShell 项目根目录运行：
+
+```powershell
+python -m pytest -q `
+  tests/test_strategy_data_file_scan.py `
+  tests/test_strategy_data_file_import_api.py `
+  tests/strategy_v2/test_v1_backtest_context_builder.py `
+  tests/strategy_v2/test_backtest_runner.py `
+  tests/test_dynamic_backtest_pool_service.py `
+  tests/test_dynamic_backtest_universe.py
+```
+
+前端构建：
+
+```powershell
+cd frontend
+pnpm run build
+```
+
+若定向测试通过，再安排后端全量 pytest、前端关键页面冒烟、Paper FIFO/并发/重启恢复回归。上述命令未由助手执行；不得以 GitHub Actions 状态替代本地验收。
+
+**当前未完成门禁：** V2 多标的 Runner 时间戳批处理/组合资金分配/FIFO/恢复；历史逐日动态池快照与回测 Run 的集成；Paper Worker heartbeat/扫描回执/异常状态全生命周期；Backtest/Paper 页面完整交互验收。
