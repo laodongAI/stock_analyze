@@ -8,8 +8,8 @@ import pytest
 
 from backend.strategy_v2.application.execution_model import ExecutionBar
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
-    V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
-    V1ContextRiskStateError,
+    BuiltBacktestInputs, V1BacktestContextBuilder, V1ContextContractError,
+    V1ContextMarketDataError, V1ContextRiskStateError,
 )
 from backend.strategy_v2.infrastructure.v1_market_data_adapter import LoadedMarketBars
 from backend.strategy_v2.indicators import Bar

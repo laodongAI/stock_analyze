@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `a1cd07adf8fecb3a7cea2b94e3d87376f37eb076`<br>
+> **最近核对基线：** `0d0612ebb6ace289e8ac1e57e6e37e88fcfb45a0`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -908,3 +908,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 
 
 **ST-08 Builder 阶段增量：** 新增 V1BacktestContextBuilder.build_many()，在不修改现有单标的 build() 行为的前提下，按代码构建 PIT 上下文、稳定排序并建立 (symbol, timestamp) future-Bar 索引；新增测试覆盖双标的合并与空池/重复/非法/超10只拒绝。该提交不解除 BacktestRunner 单 symbol 限制，尚未执行 pytest。
+
+**最近提交：** `0d0612ebb6ace289e8ac1e57e6e37e88fcfb45a0`（V1 PIT Builder 固定池 build_many 初始实现；新增测试源码尚未执行）。
