@@ -107,8 +107,11 @@ class SQLiteV1DynamicBacktestPoolRepository:
                 ).fetchone()
         if row is None:
             raise RuntimeError("动态标的池快照写入后不可读取")
-        expected = (codes_json, "dynamic_eod", filters_json, metrics_json)
-        actual = (row[1], row[2], row[3], row[4])
+        try:
+            actual = (json.loads(row[1]), row[2], json.loads(row[3]), json.loads(row[4]))
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError("已存在的动态标的池快照内容损坏") from exc
+        expected = (list(codes), "dynamic_eod", dict(filters), dict(metrics))
         if actual != expected:
             raise ValueError("该日期的动态标的池快照已存在且内容不同，禁止覆盖历史快照")
         return str(row[0])

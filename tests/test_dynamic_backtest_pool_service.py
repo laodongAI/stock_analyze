@@ -97,8 +97,7 @@ def test_dynamic_pool_validates_and_persists_only_complete_point_in_time_snapsho
         assert row[1] == '["123001"]'
         historical = service.evaluate("dynamic-1", "2026-12-13")
         assert historical["snapshot_available"] is False
-        assert historical["unknown_metrics"]["profile"] == 2
-        assert historical["unknown_metrics"]["price"] == 2
+        assert historical["unknown_metrics"] == {"profile": 2}
     finally:
         connection.close()
 
@@ -238,5 +237,26 @@ def test_dynamic_pool_unit_of_work_rolls_back_snapshot_when_persistence_fails(tm
         assert connection.execute(
             "SELECT COUNT(*) FROM backtest_universe_pool_snapshot"
         ).fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_dynamic_pool_snapshot_is_immutable_but_idempotent():
+    connection, service = _service()
+    try:
+        service.save_rule("固定快照池", {"price": {"min": 100}}, "dynamic-immutable")
+        first = service.evaluate("dynamic-immutable", "2026-12-14", persist=True)
+        repeated = service.evaluate("dynamic-immutable", "2026-12-14", persist=True)
+        assert repeated["captured_at"] == first["captured_at"]
+        with pytest.raises(ValueError, match="禁止覆盖历史快照"):
+            service.repository.save_snapshot(
+                "dynamic-immutable", "2026-12-14", ["123002"],
+                {"price": {"min": 100}}, {"123002": {"price": 110.0}},
+            )
+        row = connection.execute(
+            "SELECT codes_json FROM backtest_universe_pool_snapshot WHERE pool_id=? AND snapshot_date=?",
+            ("dynamic-immutable", "2026-12-14"),
+        ).fetchone()
+        assert row[0] == '["123001","123002"]'
     finally:
         connection.close()

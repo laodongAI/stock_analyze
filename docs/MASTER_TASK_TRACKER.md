@@ -953,3 +953,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 ### 30.6 动态标的池历史数据防未来污染
 
 审计发现 V1 DynamicBacktestPoolService 虽按历史日读取 daily_bar/market_tick，但候选的 rating、issue_scale、listing/delist/expire 等字段直接来自当前可变 bond_profile；对历史日期回算会使用当前档案，存在历史数据穿越。已改为仅使用 bond_profile_history 中 observed_at 不晚于目标日期的最近版本；缺少历史观测档案时计入 profile unknown 并阻断完整快照，不回退当前档案。动态池每日快照写入改为不可覆盖：相同内容幂等，不同内容冲突。
+
+
+**ST-12 动态池验证补充：** 动态池候选查询现在从历史档案观测表取 as-of profile；同日动态池快照改为内容幂等且禁止覆盖；新增测试覆盖档案版本按日变化、缺历史档案 fail-closed、快照幂等与冲突。测试源码已提交，未执行。
