@@ -1995,17 +1995,12 @@ onMounted(async () => {
 
       <el-divider content-position="left">多转债共享资金组合回测</el-divider>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-        <el-select v-model="oversoldPortfolioCodes" multiple filterable clearable
-                   :multiple-limit="10" collapse-tags :max-collapse-tags="4"
-                   placeholder="选择2~10只可转债" style="width:420px" :loading="market.loading">
-          <el-option v-for="bond in strategyBondOptions" :key="bond.code"
-                     :value="bond.code" :label="bond.name + ' · ' + bond.code" />
-        </el-select>
+        <ConvertibleBondSelector v-model="oversoldPortfolioCodes" mode="multiple" style="width:min(100%,560px)" />
         <el-tag type="info">已选 {{ oversoldPortfolioCodes.length }} / 10</el-tag>
         <el-button type="primary" :loading="running" @click="runOversoldPortfolio">运行组合回测</el-button>
       </div>
-      <el-alert type="info" :closable="false" style="margin-bottom:8px"
-        title="组合共用一份资金；按账户风险预算和前一交易日市场状态缩放仓位，最多同时持有5只。组合版已加入bar内保护止损；成交量参与率与部分成交尚未建模。" />
+      <el-alert type="warning" :closable="false" style="margin-bottom:8px"
+        title="本组合回测使用用户当前选择的固定成员池；它不等同于每个历史交易日按当时数据动态选债，不能据此宣称消除了幸存者偏差。该旧版引擎的成交量参与率与部分成交尚未建模。" />
       <template v-if="oversoldPortfolioResult">
         <el-row :gutter="12" style="margin-bottom:10px">
           <el-col :span="6"><el-card shadow="never"><div class="label">组合收益</div><div class="value">{{ pct(oversoldPortfolioResult.metrics.total_return) }}</div></el-card></el-col>

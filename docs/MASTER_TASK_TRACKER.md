@@ -918,3 +918,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 
 
 **ST-09 全仓入口盘点增量：** 进一步发现 DetailView、TradeView、RiskAdvisorView 仍有旧 BondPicker 或裸六位代码输入；本次已改为 ConvertibleBondSelector 单选模式。TradeView 默认只展示在市档案，RiskAdvisorView/DetailView 保留档案搜索语义。仍需继续检查未枚举的嵌套组件、弹窗和命令面板。
+
+
+**ST-09 补充：** BacktestView 的“传统超跌反弹”组合实验也存在独立的原生多选下拉，本次已替换为 ConvertibleBondSelector 多选模式，并明确提示当前固定池并非历史动态选债，不能声称无幸存者偏差。
