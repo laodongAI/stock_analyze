@@ -960,3 +960,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **动态池测试修正：** 历史评级版本测试分别用 AAA/AA 条件验证 11-18 与 11-19 的可见版本，避免从未入选候选的 metrics 字典读取数据。
 
 **动态池历史档案边界补充：** 历史候选代码集合同时纳入当前档案目录与已观测历史档案目录；listing/delist/expiry 日期必须是可解析 ISO 日期，缺失或格式错误时 fail-closed，不以字符串比较猜测生命周期。
+
+**动态池生命周期校验补充：** listing_date 与 expire_date 均为历史成员资格必需字段；缺少任一字段或日期格式错误时将档案计入 unknown 并阻断完整快照。

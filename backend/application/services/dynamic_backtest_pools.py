@@ -132,9 +132,11 @@ class DynamicBacktestPoolService:
             try:
                 if not listing:
                     raise ValueError("listing_date_missing")
+                if not expire:
+                    raise ValueError("expire_date_missing")
                 listing_day = date.fromisoformat(str(listing)[:10])
                 delist_day = date.fromisoformat(str(delist)[:10]) if delist else None
-                expire_day = date.fromisoformat(str(expire)[:10]) if expire else None
+                expire_day = date.fromisoformat(str(expire)[:10])
             except ValueError:
                 unknown["profile_dates"] = unknown.get("profile_dates", 0) + 1
                 continue
