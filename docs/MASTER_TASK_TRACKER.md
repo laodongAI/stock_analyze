@@ -896,3 +896,10 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **本次界面改动：** BacktestView 增加正式 V2 工作台与策略资产管理入口，并明确自身是 V1 兼容/实验页面；StrategyV2WorkbenchView 增加六步流程和当前单券能力边界；PaperLiveView 增加四步流程，将后台 Worker 启动与真实扫描回执分开显示。未运行前端 build/浏览器冒烟。
 
 **最近提交：** `3970c204e45e1b2b440cae285826bad8d8a3f6b1`（回测/Paper 工作流程界面增量；未运行前端构建）。
+
+
+### 30.5 V2 多标的回测审计与安全门禁
+
+- 新增设计文档：`docs/strategy-v2/multi-symbol-backtest-design.md`，定义固定池首期范围、universe snapshot、批量 PIT 预检、跨标的时间戳批处理、组合风险资金分配、per-symbol next-bar、组合 equity snapshot、FIFO/恢复和报告验收。
+- 当前代码证据：`BacktestSubmissionService.enqueue()` 只规范化单个 `code`；`BacktestRunService.run()` 只构建单个代码上下文并校验全局时间递增；`BacktestRunner.run()` 明确拒绝多个 symbol。不得只删除 Runner guard。
+- 当前任务状态：ST-08 继续“进行中”；V2 UI 保持单券模式并显示限制。先实现 PIT Builder 多代码输入，再改 Runner 时间戳批处理，最后扩展 API/UI。
