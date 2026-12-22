@@ -44,7 +44,13 @@ from backend.strategy_v2.application.trade_reconstructor import TradeReconstruct
 from backend.strategy_v2.application.eastmoney_deal_adapter import (
     EastMoneyDealMappingError,
 )
+from backend.strategy_v2.application.strategy_file_import import (
+    import_strategy_document, scan_strategy_data_files,
+)
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from app.strategy_v2_composition import strategy_database_path
 from datetime import timezone
+from pathlib import Path
 
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
@@ -924,3 +930,60 @@ def import_v1_presets_into_native_v2() -> dict[str, Any]:
         return {"ok": True, "migration": result}
     except (ValueError, RuntimeError, StrategyConflictError) as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/data-files/scan")
+def scan_strategy_data_files_api() -> dict[str, Any]:
+    """Scan reviewed V2 strategy JSON files and show their DB diff without writes."""
+    project_root = Path(__file__).resolve().parents[4]
+    data_root = (project_root / "strategy_data" / "v2").resolve()
+    database = Path(strategy_database_path()).expanduser()
+    if not database.is_absolute():
+        database = (project_root / database).resolve()
+    repository = None
+    if database.is_file():
+        repository = SQLiteStrategyRepository(str(database), initialize=False)
+    try:
+        files = scan_strategy_data_files(data_root, repository)
+    except ValueError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    return {
+        "ok": True,
+        "directory": "strategy_data/v2",
+        "database_available": repository is not None,
+        "files": files,
+        "summary": {
+            "file_count": len(files),
+            "ready_count": sum(item["status"] == "ready" for item in files),
+            "invalid_count": sum(item["status"] == "invalid" for item in files),
+            "database_unavailable_count": sum(item["status"] == "database_unavailable" for item in files),
+        },
+    }
+
+
+@bp.post("/data-files/import")
+def import_strategy_data_file(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Apply one explicitly confirmed file from the fixed strategy_data/v2 directory."""
+    relative_path = payload.get("file_name")
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "必须显式确认导入")
+    if not isinstance(relative_path, str) or not relative_path.strip() or Path(relative_path).name != relative_path:
+        raise HTTPException(422, "file_name 必须是策略数据目录内的文件名")
+    if relative_path in {"catalog.json", "strategy-data.schema.json"} or not relative_path.endswith(".json"):
+        raise HTTPException(422, "该文件不是可导入的策略定义文件")
+    project_root = Path(__file__).resolve().parents[4]
+    data_root = (project_root / "strategy_data" / "v2").resolve()
+    source = (data_root / relative_path).resolve()
+    if source.parent != data_root or not source.is_file():
+        raise HTTPException(404, "策略数据文件不存在或路径无效")
+    database = Path(strategy_database_path()).expanduser()
+    if not database.is_absolute():
+        database = (project_root / database).resolve()
+    repository = SQLiteStrategyRepository(str(database), initialize=True)
+    try:
+        report = import_strategy_document(repository, source, dry_run=False)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(409, f"策略文件导入失败: {type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "report": report}

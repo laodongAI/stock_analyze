@@ -252,3 +252,45 @@ def import_strategy_document(repository: Any, path: str | Path, *, dry_run: bool
         report=report,
     )
     return report
+
+
+def scan_strategy_data_files(directory: str | Path, repository: Any | None = None) -> list[dict[str, Any]]:
+    """Return a read-only validation and database-diff report for importable JSON files."""
+    root = Path(directory).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"策略数据目录不存在: {root}")
+    results: list[dict[str, Any]] = []
+    excluded = {"catalog.json", "strategy-data.schema.json"}
+    for source in sorted(root.glob("*.json"), key=lambda item: item.name.casefold()):
+        if source.name in excluded:
+            continue
+        try:
+            document, digest = load_strategy_document(source)
+            plan = plan_strategy_import(repository, document) if repository is not None else []
+            counts = {"create_asset": 0, "append_version": 0, "already_present": 0}
+            for item in plan:
+                action = str(item.get("action", ""))
+                if action in counts:
+                    counts[action] += 1
+            results.append({
+                "file_name": source.name,
+                "file_sha256": digest,
+                "namespace": document["namespace"],
+                "strategy_count": len(document["strategies"]),
+                "plan": plan,
+                "counts": counts,
+                "status": "ready" if repository is not None else "database_unavailable",
+                "error": None,
+            })
+        except Exception as exc:
+            results.append({
+                "file_name": source.name,
+                "file_sha256": None,
+                "namespace": None,
+                "strategy_count": 0,
+                "plan": [],
+                "counts": {"create_asset": 0, "append_version": 0, "already_present": 0},
+                "status": "invalid",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+    return results

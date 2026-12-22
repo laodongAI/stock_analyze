@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
-import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, validateStrategyExpression, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
+import { fetchStrategyNodes, fetchStrategyAssets, fetchStrategyVersions, fetchStrategySuites, fetchStrategyFeatures, fetchStrategyElements, createStrategyElement, createStrategyElementVersion, fetchStrategyElementVersions, setStrategyElementLifecycle, runV1MigrationBatch, scanStrategyDataFiles, importStrategyDataFile, validateStrategyExpression, createStrategyAsset, createStrategyVersion, createStrategySuite, createStrategySuiteVersion, setStrategyAssetLifecycle, setStrategySuiteLifecycle, setStrategyNodeLifecycle } from "@/modules/strategy-v2/api";
 import type { StrategyNodeSummary, StrategyExpression, StrategyKind } from "@/modules/strategy-v2/types";
 import type { StrategyAssetSummary, StrategyVersionRecord, StrategySuiteRecord, StrategyElementSummary, StrategyElementVersionRecord, StrategyFeatureSummary } from "@/modules/strategy-v2/api";
 
@@ -52,6 +52,10 @@ const suiteName = ref("");
 const suiteId = ref("");
 const migrationBusy = ref(false);
 const migrationSummary = ref<import("@/modules/strategy-v2/api").V1MigrationBatchSummary | null>(null);
+const fileScanVisible = ref(false);
+const fileScanLoading = ref(false);
+const fileImporting = ref("");
+const fileScan = ref<import("@/modules/strategy-v2/api").StrategyDataFileScan | null>(null);
 const suiteBindings = ref<Record<StrategyKind, {asset_id:string;version:number;content_hash:string}>>({
  selection:{asset_id:"",version:0,content_hash:""},buy:{asset_id:"",version:0,content_hash:""},
  sell:{asset_id:"",version:0,content_hash:""},risk:{asset_id:"",version:0,content_hash:""},
@@ -260,6 +264,35 @@ async function saveSuite():Promise<void>{
  }catch(e){ElMessage.error(e instanceof Error?e.message:"套餐保存失败");}
  finally{saving.value=false;}
 }
+
+async function scanStrategyFiles(): Promise<void> {
+ fileScanLoading.value = true;
+ try {
+  fileScan.value = await scanStrategyDataFiles();
+  fileScanVisible.value = true;
+  if (!fileScan.value.database_available) ElMessage.warning("未找到 V2 策略数据库；扫描仅完成文件格式校验，暂不能计算数据库差异或导入。");
+  else ElMessage.success("策略文件扫描完成：" + fileScan.value.summary.ready_count + " 个可导入文件");
+ } catch (error) {
+  ElMessage.error(error instanceof Error ? error.message : "策略文件扫描失败");
+ } finally { fileScanLoading.value = false; }
+}
+async function applyStrategyFile(fileName: string): Promise<void> {
+ try {
+  await ElMessageBox.confirm(
+   "将通过版本化导入器写入 V2 数据库。新增资产会创建首版；内容变化会追加不可变版本；历史版本不会覆盖。请先核对文件 SHA256 和策略差异。",
+   "确认导入策略文件：" + fileName,
+   { type: "warning", confirmButtonText: "确认导入" },
+  );
+  fileImporting.value = fileName;
+  const report = await importStrategyDataFile(fileName);
+  ElMessage.success("策略文件导入完成：" + String(report.status || "applied"));
+  await scanStrategyFiles();
+  await load();
+ } catch (error) {
+  if (error !== "cancel" && error !== "close") ElMessage.error(error instanceof Error ? error.message : "策略文件导入失败");
+ } finally { fileImporting.value = ""; }
+}
+
 async function migrateLegacyCombinations():Promise<void>{
  try{
   await ElMessageBox.confirm("执行完整 V1→V2 迁移批次：导入 Fusion、Paper Presets、StrategySet 历史版本、Strategy Lab 研究定义、四类历史策略定义，并归档 RS 运行/订单/成交/持仓/回测/复盘/选债快照及其引用关系。V1 数据库只读；V2 仅新增不可变迁移记录；所有迁移资产保持 blocked，不会开放交易或回测执行。该操作可能需要较长时间。","确认完整历史迁移",{type:"warning",confirmButtonText:"执行完整迁移"});
@@ -298,6 +331,7 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
    <div class="list-head"><div><h2>{{layerTitle()}}列表</h2><p v-if="layer==='elements'">基础节点是后端受信任的版本化执行定义；本页只管理可用目录和状态查看，不提供在线修改执行代码。</p><p v-else-if="layer==='strategies'">按策略类别管理资产；编辑会追加不可变版本，不覆盖已使用版本。</p><p v-else>管理套餐及其四类策略的版本绑定。</p></div>
     <div class="actions"><el-input v-model="query" clearable placeholder="搜索名称、标识或说明" @keyup.enter="load" style="width:260px"/><el-button @click="load" :loading="loading">查询</el-button>
      <el-button v-if="layer==='elements'" type="primary" @click="openCreateElement">新增复合元素</el-button>
+     <el-button v-if="layer==='strategies'" plain :loading="fileScanLoading" @click="scanStrategyFiles">扫描策略文件</el-button>
      <el-button v-if="layer==='strategies'" type="primary" @click="openCreateStrategy">新增策略</el-button>
      <el-button v-if="layer==='suites'" plain :loading="migrationBusy" @click="migrateLegacyCombinations">执行 V1 完整历史迁移</el-button>
      <el-button v-if="layer==='suites'" type="primary" @click="openSuiteEditor()">新增套餐</el-button>
@@ -342,6 +376,46 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
    </el-table>
    <el-empty v-if="!loading && ((layer==='elements'&&!visibleNodes.length&&!visibleElements.length)||(layer==='strategies'&&!visibleAssets.length)||(layer==='suites'&&!visibleSuites.length))" description="没有符合条件的记录"/>
   </section>
+
+
+  <el-dialog v-model="fileScanVisible" title="策略数据文件扫描与数据库差异" width="min(1080px,96vw)" top="5vh" destroy-on-close>
+   <template v-if="fileScan">
+    <el-alert type="info" :closable="false" :title="'扫描目录：'+fileScan.directory+'；扫描只读，不会修改数据库。导入仅使用专用版本化导入器。'" />
+    <div class="report-grid mt">
+     <div><span>发现文件</span><b>{{fileScan.summary.file_count}}</b></div>
+     <div><span>可导入</span><b>{{fileScan.summary.ready_count}}</b></div>
+     <div><span>格式错误</span><b>{{fileScan.summary.invalid_count}}</b></div>
+     <div><span>数据库不可用</span><b>{{fileScan.summary.database_unavailable_count}}</b></div>
+    </div>
+    <el-alert v-if="!fileScan.database_available" type="warning" :closable="false" title="V2 数据库不存在或不可访问。为避免扫描阶段创建数据库，当前只校验文件，未计算数据库差异。" />
+    <el-table :data="fileScan.files" stripe size="small" max-height="480">
+     <el-table-column prop="file_name" label="文件" min-width="180" />
+     <el-table-column prop="namespace" label="命名空间" min-width="170" />
+     <el-table-column prop="strategy_count" label="策略数" width="80" />
+     <el-table-column label="数据库差异" min-width="230">
+      <template #default="{row}">
+       <span v-if="row.status==='invalid'" class="error-text">格式错误</span>
+       <span v-else-if="row.status==='database_unavailable'">数据库不可用</span>
+       <span v-else>新增 {{row.counts.create_asset}} · 新版本 {{row.counts.append_version}} · 已存在 {{row.counts.already_present}}</span>
+      </template>
+     </el-table-column>
+     <el-table-column label="文件 SHA256" min-width="230"><template #default="{row}"><el-tooltip :content="row.file_sha256||row.error||''"><span class="hash-text">{{row.file_sha256||row.error||'—'}}</span></el-tooltip></template></el-table-column>
+     <el-table-column label="操作" width="110" fixed="right">
+      <template #default="{row}"><el-button v-if="row.status==='ready'" link type="primary" :loading="fileImporting===row.file_name" :disabled="!!fileImporting" @click="applyStrategyFile(row.file_name)">确认导入</el-button><el-tag v-else type="danger">不可导入</el-tag></template>
+     </el-table-column>
+    </el-table>
+    <el-collapse v-if="fileScan.files.some(row=>row.status==='ready')" class="mt">
+     <el-collapse-item v-for="file in fileScan.files.filter(row=>row.status==='ready')" :key="file.file_name" :title="file.file_name+' · 策略明细'">
+      <el-table :data="file.plan" size="small">
+       <el-table-column prop="strategy_id" label="策略 ID" min-width="260" />
+       <el-table-column label="计划动作" width="120"><template #default="{row}">{{row.action==='create_asset'?'新增资产':row.action==='append_version'?'追加新版本':'内容已存在'}}</template></el-table-column>
+       <el-table-column prop="current_version" label="当前版本" width="100" />
+      </el-table>
+     </el-collapse-item>
+    </el-collapse>
+   </template>
+   <template #footer><el-button @click="fileScanVisible=false">关闭</el-button><el-button :loading="fileScanLoading" @click="scanStrategyFiles">重新扫描</el-button></template>
+  </el-dialog>
 
   <el-dialog v-model="elementEditorVisible" :title="selectedElement?'基于历史版本发布基础元素新版本':'新增受控复合基础元素'" width="min(1120px,96vw)" top="3vh" destroy-on-close>
    <el-form label-position="top"><div class="meta-grid"><el-form-item label="元素名称"><el-input v-model="elementName" maxlength="80" :disabled="!!selectedElement"/></el-form-item><el-form-item label="元素说明"><el-input v-model="elementDescription" maxlength="240"/></el-form-item></div></el-form>
@@ -435,5 +509,5 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
 </template>
 
 <style scoped>
-.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.policy-panel{display:flex;flex-direction:column;gap:12px;margin:14px 0;padding:14px;border:1px solid var(--el-border-color);border-radius:8px}.policy-panel h3{margin:0;font-size:14px}.policy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.policy-grid label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--el-text-color-secondary)}.mt{margin-top:14px}.migration-report{margin:12px 0}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}.report-grid>div{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.report-grid span{font-size:11px;color:var(--el-text-color-secondary)}.report-grid b{font-size:18px;font-variant-numeric:tabular-nums}@media(max-width:900px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-head{align-items:flex-start;flex-direction:column}}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr} .meta-grid,.policy-grid{grid-template-columns:1fr}}
+.asset-manager{display:flex;flex-direction:column;gap:16px;min-width:0}.page-head,.list-head{display:flex;justify-content:space-between;align-items:center;gap:16px}.page-head h1{margin:4px 0;font-size:22px}.page-head p,.list-head p{margin:0;color:var(--el-text-color-secondary);font-size:12px}.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--el-color-primary)}.layer-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layer-nav button{display:flex;flex-direction:column;gap:6px;text-align:left;padding:15px;border:1px solid var(--el-border-color);border-radius:9px;background:var(--el-bg-color);color:var(--el-text-color-primary);cursor:pointer}.layer-nav button.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.layer-nav small,.binding-row small{color:var(--el-text-color-secondary);font-size:11px}.list-panel{padding:16px;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color)}.list-head{margin-bottom:14px}.list-head h2{margin:0 0 5px;font-size:16px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.kind-filter{margin-bottom:12px}.binding-row{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(220px,1fr) minmax(180px,.7fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--el-border-color-lighter)}.binding-row>div{display:flex;flex-direction:column;gap:5px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.policy-panel{display:flex;flex-direction:column;gap:12px;margin:14px 0;padding:14px;border:1px solid var(--el-border-color);border-radius:8px}.policy-panel h3{margin:0;font-size:14px}.policy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.policy-grid label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--el-text-color-secondary)}.mt{margin-top:14px}.migration-report{margin:12px 0}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}.report-grid>div{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.report-grid span{font-size:11px;color:var(--el-text-color-secondary)}.report-grid b{font-size:18px;font-variant-numeric:tabular-nums}.hash-text{display:block;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace;font-size:11px}.error-text{color:var(--el-color-danger)}@media(max-width:900px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-head{align-items:flex-start;flex-direction:column}}@media(max-width:900px){.page-head,.list-head{align-items:flex-start;flex-direction:column}.binding-row{grid-template-columns:1fr}.layer-nav{grid-template-columns:1fr} .meta-grid,.policy-grid{grid-template-columns:1fr}}
 </style>

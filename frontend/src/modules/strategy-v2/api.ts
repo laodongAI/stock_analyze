@@ -688,3 +688,40 @@ export async function setStrategyNodeLifecycle(nodeId: string, version: number, 
   if (!response.ok) throw new Error("基础元素状态更新失败");
   return response.node;
 }
+
+
+export interface StrategyDataFilePlanItem {
+  strategy_id: string;
+  action: "create_asset" | "append_version" | "already_present";
+  asset_id?: string;
+  current_version?: number;
+}
+export interface StrategyDataFileScanItem {
+  file_name: string;
+  file_sha256: string | null;
+  namespace: string | null;
+  strategy_count: number;
+  plan: StrategyDataFilePlanItem[];
+  counts: { create_asset: number; append_version: number; already_present: number };
+  status: "ready" | "invalid" | "database_unavailable";
+  error: string | null;
+}
+export interface StrategyDataFileScan {
+  ok: boolean;
+  directory: string;
+  database_available: boolean;
+  files: StrategyDataFileScanItem[];
+  summary: { file_count: number; ready_count: number; invalid_count: number; database_unavailable_count: number };
+}
+export async function scanStrategyDataFiles(): Promise<StrategyDataFileScan> {
+  const response = await apiGet<StrategyDataFileScan>("/api/v2/strategy/data-files/scan");
+  if (!response.ok) throw new Error("策略文件扫描失败");
+  return response;
+}
+export async function importStrategyDataFile(fileName: string): Promise<Record<string, unknown>> {
+  const response = await apiPost<{ ok: boolean; report: Record<string, unknown> }>(
+    "/api/v2/strategy/data-files/import", { file_name: fileName, confirm: true },
+  );
+  if (!response.ok) throw new Error("策略文件导入失败");
+  return response.report;
+}
