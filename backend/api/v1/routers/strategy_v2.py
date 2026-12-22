@@ -932,14 +932,22 @@ def import_v1_presets_into_native_v2() -> dict[str, Any]:
         raise HTTPException(409, str(exc)) from exc
 
 
+
+def _strategy_data_root() -> Path:
+    return (Path(__file__).resolve().parents[4] / "strategy_data" / "v2").resolve()
+
+
+def _strategy_database_file() -> Path:
+    project_root = Path(__file__).resolve().parents[4]
+    database = Path(strategy_database_path()).expanduser()
+    return database if database.is_absolute() else (project_root / database).resolve()
+
+
 @bp.get("/data-files/scan")
 def scan_strategy_data_files_api() -> dict[str, Any]:
     """Scan reviewed V2 strategy JSON files and show their DB diff without writes."""
-    project_root = Path(__file__).resolve().parents[4]
-    data_root = (project_root / "strategy_data" / "v2").resolve()
-    database = Path(strategy_database_path()).expanduser()
-    if not database.is_absolute():
-        database = (project_root / database).resolve()
+    data_root = _strategy_data_root()
+    database = _strategy_database_file()
     repository = None
     if database.is_file():
         repository = SQLiteStrategyRepository(str(database), initialize=False)
@@ -973,14 +981,11 @@ def import_strategy_data_file(payload: dict[str, Any] = Body(...)) -> dict[str, 
         raise HTTPException(422, "file_name 必须是策略数据目录内的文件名")
     if relative_path in {"catalog.json", "strategy-data.schema.json"} or not relative_path.endswith(".json"):
         raise HTTPException(422, "该文件不是可导入的策略定义文件")
-    project_root = Path(__file__).resolve().parents[4]
-    data_root = (project_root / "strategy_data" / "v2").resolve()
+    data_root = _strategy_data_root()
     source = (data_root / relative_path).resolve()
     if source.parent != data_root or not source.is_file():
         raise HTTPException(404, "策略数据文件不存在或路径无效")
-    database = Path(strategy_database_path()).expanduser()
-    if not database.is_absolute():
-        database = (project_root / database).resolve()
+    database = _strategy_database_file()
     repository = SQLiteStrategyRepository(str(database), initialize=True)
     try:
         report = import_strategy_document(repository, source, dry_run=False)
