@@ -7,7 +7,7 @@ import { ElMessage } from "element-plus";
 interface BondProfileOption {
   code: string;
   name: string;
-  status: "active" | "delisted" | string;
+  status?: "active" | "delisted" | string;
   listing_date?: string | null;
   delist_date?: string | null;
   expire_date?: string | null;

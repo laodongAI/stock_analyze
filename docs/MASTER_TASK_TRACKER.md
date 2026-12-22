@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `66c5d09abbda011a620f8ce9480e6e00c1446c29`<br>
+> **最近核对基线：** `3fa048d7164435d31a021d3a70381151facfce45`<br>
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -944,3 +944,5 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 
 
 **ST-09 Backtest 多选入口补全：** BacktestView 的 Fusion 组合回测与策略库多债券实验仍有两个原生 el-select 多选，本次改为 ConvertibleBondSelector。BacktestUniversePicker 增加外部初始选项合并和对外部自选代码补齐档案名称，避免载入自选池后标签只显示裸代码。
+
+**最近提交：** `3fa048d7164435d31a021d3a70381151facfce45`（BacktestView 所有发现的单选/多选债券输入改为统一选择器入口；档案状态字段兼容外部选项类型）。
