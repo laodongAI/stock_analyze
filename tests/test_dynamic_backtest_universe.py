@@ -22,7 +22,7 @@ def _seed_dynamic_pool_rows():
             {"code":"110001","name":"样本甲","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2028-01-01","rating":"AAA","issue_scale":10.0},
             {"code":"110002","name":"样本乙","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2027-01-01","rating":"AA+","issue_scale":20.0},
             {"code":"110003","name":"样本丙","status":"delisted","listing_date":"2019-01-01","delist_date":"2025-01-01","expire_date":"2029-01-01","rating":"AAA","issue_scale":30.0},
-            {"code":"110004","name":"历史在市样本","status":"delisted","listing_date":"2020-01-01","delist_date":"2026-11-20","expire_date":"2029-01-01","rating":"AAA","issue_scale":15.0},
+            {"code":"110004","name":"历史在市样本","status":"active","listing_date":"2020-01-01","delist_date":"2026-11-20","expire_date":"2029-01-01","rating":"AAA","issue_scale":15.0},
         ]
         for profile in profiles:
             encoded = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
