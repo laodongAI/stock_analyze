@@ -385,6 +385,8 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
      <div><span>发现文件</span><b>{{fileScan.summary.file_count}}</b></div>
      <div><span>可导入</span><b>{{fileScan.summary.ready_count}}</b></div>
      <div><span>格式错误</span><b>{{fileScan.summary.invalid_count}}</b></div>
+     <div><span>身份冲突</span><b>{{fileScan.summary.conflict_count}}</b></div>
+     <div><span>数据库异常</span><b>{{fileScan.summary.database_error_count}}</b></div>
      <div><span>数据库不可用</span><b>{{fileScan.summary.database_unavailable_count}}</b></div>
     </div>
     <el-alert v-if="!fileScan.database_available" type="warning" :closable="false" title="V2 数据库不存在或不可访问。为避免扫描阶段创建数据库，当前只校验文件，未计算数据库差异。" />
@@ -394,7 +396,9 @@ function layerTitle():string{return layer.value==="elements"?"基础元素":laye
      <el-table-column prop="strategy_count" label="策略数" width="80" />
      <el-table-column label="数据库差异" min-width="230">
       <template #default="{row}">
-       <span v-if="row.status==='invalid'" class="error-text">格式错误</span>
+       <span v-if="row.status==='invalid'" class="error-text">文件格式/契约错误</span>
+       <span v-else-if="row.status==='conflict'" class="error-text">数据库身份冲突</span>
+       <span v-else-if="row.status==='database_error'" class="error-text">数据库差异读取失败</span>
        <span v-else-if="row.status==='database_unavailable'">数据库不可用</span>
        <span v-else>新增 {{row.counts.create_asset}} · 新版本 {{row.counts.append_version}} · 已存在 {{row.counts.already_present}}</span>
       </template>

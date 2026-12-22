@@ -264,33 +264,60 @@ def scan_strategy_data_files(directory: str | Path, repository: Any | None = Non
     for source in sorted(root.glob("*.json"), key=lambda item: item.name.casefold()):
         if source.name in excluded:
             continue
+        base = {
+            "file_name": source.name,
+            "file_sha256": None,
+            "namespace": None,
+            "strategy_count": 0,
+            "plan": [],
+            "counts": {"create_asset": 0, "append_version": 0, "already_present": 0},
+            "error": None,
+        }
         try:
             document, digest = load_strategy_document(source)
-            plan = plan_strategy_import(repository, document) if repository is not None else []
-            counts = {"create_asset": 0, "append_version": 0, "already_present": 0}
-            for item in plan:
-                action = str(item.get("action", ""))
-                if action in counts:
-                    counts[action] += 1
-            results.append({
-                "file_name": source.name,
-                "file_sha256": digest,
-                "namespace": document["namespace"],
-                "strategy_count": len(document["strategies"]),
-                "plan": plan,
-                "counts": counts,
-                "status": "ready" if repository is not None else "database_unavailable",
-                "error": None,
-            })
         except Exception as exc:
             results.append({
-                "file_name": source.name,
-                "file_sha256": None,
-                "namespace": None,
-                "strategy_count": 0,
-                "plan": [],
-                "counts": {"create_asset": 0, "append_version": 0, "already_present": 0},
-                "status": "invalid",
+                **base, "status": "invalid",
                 "error": f"{type(exc).__name__}: {exc}",
             })
+            continue
+        base.update({
+            "file_sha256": digest,
+            "namespace": document["namespace"],
+            "strategy_count": len(document["strategies"]),
+        })
+        if repository is None:
+            results.append({**base, "status": "database_unavailable"})
+            continue
+        try:
+            plan = plan_strategy_import(repository, document)
+        except ValueError as exc:
+            # A valid file that conflicts with an immutable DB identity is not
+            # a malformed file and must never be offered for one-click import.
+            results.append({
+                **base, "status": "conflict",
+                "error": str(exc),
+            })
+            continue
+        except sqlite3.Error as exc:
+            results.append({
+                **base, "status": "database_error",
+                "error": f"{type(exc).__name__}: 数据库差异读取失败",
+            })
+            continue
+        except Exception as exc:
+            results.append({
+                **base, "status": "database_error",
+                "error": f"{type(exc).__name__}: 数据库差异读取失败",
+            })
+            continue
+        counts = dict(base["counts"])
+        for item in plan:
+            action = str(item.get("action", ""))
+            if action in counts:
+                counts[action] += 1
+        results.append({
+            **base, "plan": plan, "counts": counts,
+            "status": "ready", "error": None,
+        })
     return results

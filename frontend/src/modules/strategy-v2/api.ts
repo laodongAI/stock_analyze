@@ -703,7 +703,7 @@ export interface StrategyDataFileScanItem {
   strategy_count: number;
   plan: StrategyDataFilePlanItem[];
   counts: { create_asset: number; append_version: number; already_present: number };
-  status: "ready" | "invalid" | "database_unavailable";
+  status: "ready" | "invalid" | "conflict" | "database_error" | "database_unavailable";
   error: string | null;
 }
 export interface StrategyDataFileScan {
@@ -711,7 +711,7 @@ export interface StrategyDataFileScan {
   directory: string;
   database_available: boolean;
   files: StrategyDataFileScanItem[];
-  summary: { file_count: number; ready_count: number; invalid_count: number; database_unavailable_count: number };
+  summary: { file_count: number; ready_count: number; invalid_count: number; database_unavailable_count: number; conflict_count: number; database_error_count: number };
 }
 export async function scanStrategyDataFiles(): Promise<StrategyDataFileScan> {
   const response = await apiGet<StrategyDataFileScan>("/api/v2/strategy/data-files/scan");

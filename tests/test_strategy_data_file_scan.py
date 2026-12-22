@@ -63,3 +63,40 @@ def test_scan_without_database_never_claims_database_diff(tmp_path):
 
     assert rows[0]["status"] == "database_unavailable"
     assert rows[0]["plan"] == []
+
+
+def test_scan_classifies_database_identity_conflict_separately_from_invalid_file(tmp_path):
+    from backend.strategy_v2.application.strategy_file_import import scan_strategy_data_files
+
+    data_dir = tmp_path / "strategy_data"
+    data_dir.mkdir()
+    _write_strategy(data_dir / "strategies.json")
+    repository = SQLiteStrategyRepository(str(tmp_path / "strategy_v2.db"))
+
+    class ConflictingRepository:
+        def find_asset_by_import_identity(self, namespace, strategy_id):
+            return {"strategy_type": "buy", "asset_id": "existing", "latest_version": 1}
+
+    rows = scan_strategy_data_files(data_dir, ConflictingRepository())
+
+    assert rows[0]["status"] == "conflict"
+    assert "策略类型不可变" in rows[0]["error"]
+    assert rows[0]["file_sha256"]
+
+
+def test_scan_classifies_database_read_errors_separately(tmp_path):
+    from backend.strategy_v2.application.strategy_file_import import scan_strategy_data_files
+
+    data_dir = tmp_path / "strategy_data"
+    data_dir.mkdir()
+    _write_strategy(data_dir / "strategies.json")
+
+    class BrokenRepository:
+        def find_asset_by_import_identity(self, namespace, strategy_id):
+            import sqlite3
+            raise sqlite3.OperationalError("database is locked")
+
+    rows = scan_strategy_data_files(data_dir, BrokenRepository())
+
+    assert rows[0]["status"] == "database_error"
+    assert "差异读取失败" in rows[0]["error"]

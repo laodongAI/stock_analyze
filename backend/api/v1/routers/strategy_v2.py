@@ -957,6 +957,8 @@ def scan_strategy_data_files_api() -> dict[str, Any]:
             "ready_count": sum(item["status"] == "ready" for item in files),
             "invalid_count": sum(item["status"] == "invalid" for item in files),
             "database_unavailable_count": sum(item["status"] == "database_unavailable" for item in files),
+            "conflict_count": sum(item["status"] == "conflict" for item in files),
+            "database_error_count": sum(item["status"] == "database_error" for item in files),
         },
     }
 

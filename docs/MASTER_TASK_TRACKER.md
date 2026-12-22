@@ -910,3 +910,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-08 Builder 阶段增量：** 新增 V1BacktestContextBuilder.build_many()，在不修改现有单标的 build() 行为的前提下，按代码构建 PIT 上下文、稳定排序并建立 (symbol, timestamp) future-Bar 索引；新增测试覆盖双标的合并与空池/重复/非法/超10只拒绝。该提交不解除 BacktestRunner 单 symbol 限制，尚未执行 pytest。
 
 **最近提交：** `0d0612ebb6ace289e8ac1e57e6e37e88fcfb45a0`（V1 PIT Builder 固定池 build_many 初始实现；新增测试源码尚未执行）。
+
+
+**ST-01/ST-02 扫描报告修正：** 将文件 schema/AST 错误、数据库身份冲突、数据库读取异常、数据库不存在分别分类；避免把合法策略文件的类型冲突误报为 JSON 格式错误，也避免把 DB 故障误报为策略文件损坏。UI 同步显示身份冲突与 DB 错误，只有 ready 状态允许确认导入。
