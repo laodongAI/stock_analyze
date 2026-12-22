@@ -11,7 +11,7 @@ import { usePolling } from "@/composables/usePolling";
 import { useMarketStore } from "@/stores/market";
 import { useClientStore } from "@/stores/client";
 import PctText from "@/components/PctText.vue";
-import BondPicker from "@/components/BondPicker.vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 
 const market = useMarketStore();
 const client = useClientStore();
@@ -345,7 +345,7 @@ onMounted(() => {
     <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap">
       <div style="flex:1; min-width:280px">
         <div class="label">转债（搜索选择）</div>
-        <BondPicker v-model="code" @select="(b) => (pickedName = b.name)" />
+        <ConvertibleBondSelector v-model="code" mode="single" placeholder="选择在市可转债" @select="(b) => (pickedName = b?.name || '')" />
         <div v-if="pickedName" class="label">{{ pickedName }} {{ code }}</div>
       </div>
       <div>

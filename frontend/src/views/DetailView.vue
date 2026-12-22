@@ -9,7 +9,7 @@ import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
 import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
-import BondPicker from "@/components/BondPicker.vue";
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
 import KLineChartPanel from "@/components/KLineChartPanel.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
@@ -1463,7 +1463,7 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
       <div style="text-align:right; margin-bottom:4px">
         <el-button size="small" text @click="sideCollapsed = true">⟨ 收起</el-button>
       </div>
-      <BondPicker v-model="code" label="代码/名称搜索" @select="() => pickBond(code)" />
+      <ConvertibleBondSelector v-model="code" mode="single" placeholder="搜索转债名称或代码" @select="() => pickBond(code)" />
       <el-divider style="margin:8px 0" />
       <!-- 需求4：排序条（点字段切换、再点翻转方向）+ 筛选收进弹层，工具行不再拥挤 -->
       <div class="side-sortbar">

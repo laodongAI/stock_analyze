@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { freshnessSummary, freshness } from "@/utils/riskFreshness";
 import { apiGet } from "@/api/http";
@@ -311,7 +312,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
           </el-tab-pane>
           <el-tab-pane v-if="manual" name="trial" label="买入风险试算">
             <el-form inline label-position="top">
-              <el-form-item label="转债代码"><el-input v-model.trim="intent.code" maxlength="6" placeholder="六位代码" /></el-form-item>
+              <el-form-item label="转债"><ConvertibleBondSelector v-model="intent.code" mode="single" placeholder="搜索在市可转债" /></el-form-item>
               <el-form-item label="买入限价"><el-input-number v-model="intent.limit_price" :min="0.01" :precision="3" :step="0.1" /></el-form-item>
               <el-form-item label="保护止损价"><el-input-number v-model="intent.stop_price" :min="0.01" :precision="3" :step="0.1" /></el-form-item>
               <el-form-item label="数量（张）"><el-input-number v-model="intent.quantity" :min="10" :step="10" :max="1000000000" step-strictly /></el-form-item>

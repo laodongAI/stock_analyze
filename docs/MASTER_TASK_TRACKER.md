@@ -915,3 +915,6 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-01/ST-02 扫描报告修正：** 将文件 schema/AST 错误、数据库身份冲突、数据库读取异常、数据库不存在分别分类；避免把合法策略文件的类型冲突误报为 JSON 格式错误，也避免把 DB 故障误报为策略文件损坏。UI 同步显示身份冲突与 DB 错误，只有 ready 状态允许确认导入。
 
 **最近提交：** `1cb6b2cf2129992847f0b3531e9657eb5a54d20a`（策略导入扫描错误分类与 UI 状态修正；未执行后端/前端测试）。
+
+
+**ST-09 全仓入口盘点增量：** 进一步发现 DetailView、TradeView、RiskAdvisorView 仍有旧 BondPicker 或裸六位代码输入；本次已改为 ConvertibleBondSelector 单选模式。TradeView 默认只展示在市档案，RiskAdvisorView/DetailView 保留档案搜索语义。仍需继续检查未枚举的嵌套组件、弹窗和命令面板。
