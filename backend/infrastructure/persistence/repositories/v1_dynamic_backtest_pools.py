@@ -60,22 +60,20 @@ class SQLiteV1DynamicBacktestPoolRepository:
         day_start = day.isoformat() + " 00:00:00"
         day_end = (day + timedelta(days=1)).isoformat() + " 00:00:00"
         return (connection or self._conn()).execute(
-            """SELECT p.code,p.name,p.status,p.listing_date,p.delist_date,p.expire_date,
-                      p.rating,p.issue_scale,
+            """SELECT p.code,ph.profile_json,ph.observed_at,ph.source,
                       COALESCE(db.close,mt.price) AS price,mt.amount,mt.premium,
                       mt.ts AS market_as_of,db.date AS bar_date
                FROM bond_profile p
+               LEFT JOIN bond_profile_history ph ON ph.id=(
+                 SELECT ph2.id FROM bond_profile_history ph2
+                 WHERE ph2.code=p.code AND ph2.observed_at<?
+                 ORDER BY ph2.observed_at DESC,ph2.id DESC LIMIT 1)
                LEFT JOIN daily_bar db ON db.asset='bond' AND db.code=p.code AND db.date=?
                LEFT JOIN market_tick mt ON mt.code=p.code AND mt.ts=(
                  SELECT MAX(mt2.ts) FROM market_tick mt2
                  WHERE mt2.code=p.code AND mt2.ts>=? AND mt2.ts<?)
-               WHERE (p.status!='delisted' OR p.delist_date IS NOT NULL)
-                 AND (p.listing_date IS NULL OR p.listing_date<=?)
-                 AND (p.delist_date IS NULL OR p.delist_date>?)
-                 AND (p.expire_date IS NULL OR p.expire_date>=?)
                ORDER BY p.code""",
-            (day.isoformat(), day_start, day_end,
-             day.isoformat(), day.isoformat(), day.isoformat()),
+            (day_end, day.isoformat(), day_start, day_end),
         ).fetchall()
 
     def save_snapshot(
@@ -84,20 +82,36 @@ class SQLiteV1DynamicBacktestPoolRepository:
         connection: sqlite3.Connection | None = None,
     ) -> str:
         captured_at = datetime.now().isoformat(timespec="seconds")
-        values = (
-            pool_id, day, captured_at, json.dumps(codes, ensure_ascii=False),
-            "dynamic_eod", json.dumps(filters, ensure_ascii=False),
-            json.dumps(metrics, ensure_ascii=False),
-        )
-        sql = """INSERT OR REPLACE INTO backtest_universe_pool_snapshot
+        codes_json = json.dumps(codes, ensure_ascii=False, separators=(",", ":"))
+        filters_json = json.dumps(filters, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        metrics_json = json.dumps(metrics, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        values = (pool_id, day, captured_at, codes_json, "dynamic_eod", filters_json, metrics_json)
+        sql = """INSERT OR IGNORE INTO backtest_universe_pool_snapshot
                  (pool_id,snapshot_date,captured_at,codes_json,source,filters_json,metrics_json)
                  VALUES(?,?,?,?,?,?,?)"""
+        owned_connection = connection or self._conn()
         if connection is not None:
-            connection.execute(sql, values)
+            owned_connection.execute(sql, values)
+            row = owned_connection.execute(
+                """SELECT captured_at,codes_json,source,filters_json,metrics_json
+                   FROM backtest_universe_pool_snapshot WHERE pool_id=? AND snapshot_date=?""",
+                (pool_id, day),
+            ).fetchone()
         else:
-            with self._conn() as owned_connection:
+            with owned_connection:
                 owned_connection.execute(sql, values)
-        return captured_at
+                row = owned_connection.execute(
+                    """SELECT captured_at,codes_json,source,filters_json,metrics_json
+                       FROM backtest_universe_pool_snapshot WHERE pool_id=? AND snapshot_date=?""",
+                    (pool_id, day),
+                ).fetchone()
+        if row is None:
+            raise RuntimeError("动态标的池快照写入后不可读取")
+        expected = (codes_json, "dynamic_eod", filters_json, metrics_json)
+        actual = (row[1], row[2], row[3], row[4])
+        if actual != expected:
+            raise ValueError("该日期的动态标的池快照已存在且内容不同，禁止覆盖历史快照")
+        return str(row[0])
 
 
 __all__ = ["SQLiteV1DynamicBacktestPoolRepository"]

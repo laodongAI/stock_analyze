@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import json
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -111,16 +112,41 @@ class DynamicBacktestPoolService:
         selected, metrics, unknown = [], {}, {}
         for row in rows:
             (
-                code, name, status, listing, delist, expire, rating, scale,
+                code, profile_json, profile_observed_at, profile_source,
                 price, amount, premium, market_as_of, bar_date,
             ) = row
+            if not profile_json:
+                unknown["profile"] = unknown.get("profile", 0) + 1
+                continue
             try:
-                remaining = (date.fromisoformat(expire) - day).days if expire else None
+                profile = json.loads(profile_json)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                unknown["profile"] = unknown.get("profile", 0) + 1
+                continue
+            if not isinstance(profile, dict):
+                unknown["profile"] = unknown.get("profile", 0) + 1
+                continue
+            listing = profile.get("listing_date")
+            delist = profile.get("delist_date")
+            expire = profile.get("expire_date")
+            if not listing:
+                unknown["listing_date"] = unknown.get("listing_date", 0) + 1
+                continue
+            if str(listing) > day.isoformat():
+                continue
+            if delist and str(delist) <= day.isoformat():
+                continue
+            if expire and str(expire) < day.isoformat():
+                continue
+            try:
+                remaining = (date.fromisoformat(str(expire)) - day).days if expire else None
             except ValueError:
                 remaining = None
+            name = profile.get("name") or code
+            rating = profile.get("rating")
             values = {
                 "price": price, "amount": amount, "premium": premium,
-                "remaining_days": remaining, "issue_scale": scale,
+                "remaining_days": remaining, "issue_scale": profile.get("issue_scale"),
             }
             reasons, matched = [], True
             for field, spec in filters.items():
@@ -153,6 +179,8 @@ class DynamicBacktestPoolService:
                 selected.append(code)
                 metrics[code] = {
                     "name": name, "rating": rating, **values,
+                    "profile_observed_at": profile_observed_at,
+                    "profile_source": profile_source,
                     "market_as_of": market_as_of, "bar_date": bar_date,
                 }
         complete = bool(rows) and not unknown

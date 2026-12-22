@@ -1,5 +1,6 @@
 """动态回测标的池：条件校验、按日行情评估和收盘快照。"""
 import json
+import hashlib
 import pytest
 from stock_analysis import store
 
@@ -17,6 +18,27 @@ def _seed_dynamic_pool_rows():
                 ("110004","历史在市样本","delisted","2020-01-01","2026-11-20","2029-01-01","AAA",15.0),
             ],
         )
+        profiles = [
+            {"code":"110001","name":"样本甲","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2028-01-01","rating":"AAA","issue_scale":10.0},
+            {"code":"110002","name":"样本乙","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2027-01-01","rating":"AA+","issue_scale":20.0},
+            {"code":"110003","name":"样本丙","status":"delisted","listing_date":"2019-01-01","delist_date":"2025-01-01","expire_date":"2029-01-01","rating":"AAA","issue_scale":30.0},
+            {"code":"110004","name":"历史在市样本","status":"delisted","listing_date":"2020-01-01","delist_date":"2026-11-20","expire_date":"2029-01-01","rating":"AAA","issue_scale":15.0},
+        ]
+        for profile in profiles:
+            encoded = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            conn.execute(
+                "INSERT OR REPLACE INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
+                (profile["code"], "2026-11-18 14:50:00", "test", encoded, "[]", fingerprint),
+            )
+        future_profile = {**profiles[0], "rating": "AA"}
+        encoded = json.dumps(future_profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        conn.execute(
+            "INSERT OR REPLACE INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
+            ("110001", "2026-11-19 09:00:00", "test", encoded, '["rating"]',
+             hashlib.sha256(encoded.encode("utf-8")).hexdigest()),
+        )
+
         conn.execute(
             "INSERT OR REPLACE INTO daily_bar(asset,code,date,open,high,low,close,volume) "
             "VALUES('bond','110001','2026-11-18',100,102,99,101,1000)")
@@ -87,3 +109,25 @@ def test_dynamic_pool_historical_lookup_requires_exact_daily_snapshot():
     assert exact["snapshot_available"] is True
     assert missing["snapshot_available"] is False
     assert missing["codes"] == []
+
+
+def test_dynamic_pool_uses_observed_profile_version_as_of_each_date():
+    _seed_dynamic_pool_rows()
+    pool = store.save_dynamic_backtest_universe_pool("历史评级池", {"ratings": ["AAA"]})
+    on_18 = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-18")
+    on_19 = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-19")
+
+    assert "110001" in on_18["codes"]
+    assert "110001" not in on_19["codes"]
+    assert on_18["metrics"]["110001"]["profile_observed_at"] == "2026-11-18 14:50:00"
+    assert on_19["metrics"]["110001"]["profile_observed_at"] == "2026-11-19 09:00:00"
+
+
+def test_dynamic_pool_fails_closed_when_no_profile_was_observed_by_requested_date():
+    _seed_dynamic_pool_rows()
+    pool = store.save_dynamic_backtest_universe_pool("历史无档案池", {"ratings": ["AAA"]})
+    result = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-17")
+
+    assert result["snapshot_available"] is False
+    assert result["codes"] == []
+    assert result["unknown_metrics"]["profile"] == 4

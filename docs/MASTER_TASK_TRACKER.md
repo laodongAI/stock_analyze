@@ -948,3 +948,8 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **最近提交：** `3fa048d7164435d31a021d3a70381151facfce45`（BacktestView 所有发现的单选/多选债券输入改为统一选择器入口；档案状态字段兼容外部选项类型）。
 
 **全仓入口盘点阶段结果：** 已逐页检查 frontend/src/views 下 21 个 Vue 页面，并逐组件检查 frontend/src/components 与 strategy-v2 模块中的 Vue 组件。已发现并迁移的可转债入口包括 BacktestView（单券、Fusion组合、传统超跌反弹组合、策略库多选）、PaperLiveView 手动模拟委托、StrategyV2Workbench 历史预检、TradeView 实际交易、DetailView、RiskAdvisorView、PriceStructure（仅债券模式）、StrategyRegressionPanel。RiskCandidates 的名称/代码字段是候选过滤文本框，不作为提交标的；PriceStructure 股票模式仍保留股票代码输入。未发现其他需要迁移的转债多选输入。此盘点基于当前 Vue 文件，不等同于运行时全量交互验收。
+
+
+### 30.6 动态标的池历史数据防未来污染
+
+审计发现 V1 DynamicBacktestPoolService 虽按历史日读取 daily_bar/market_tick，但候选的 rating、issue_scale、listing/delist/expire 等字段直接来自当前可变 bond_profile；对历史日期回算会使用当前档案，存在历史数据穿越。已改为仅使用 bond_profile_history 中 observed_at 不晚于目标日期的最近版本；缺少历史观测档案时计入 profile unknown 并阻断完整快照，不回退当前档案。动态池每日快照写入改为不可覆盖：相同内容幂等，不同内容冲突。

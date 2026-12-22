@@ -32,6 +32,11 @@ def _service():
             code TEXT PRIMARY KEY,name TEXT,status TEXT,listing_date TEXT,
             delist_date TEXT,expire_date TEXT,rating TEXT,issue_scale REAL
         );
+        CREATE TABLE bond_profile_history(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL,
+            observed_at TEXT NOT NULL,source TEXT NOT NULL,profile_json TEXT NOT NULL,
+            change_fields_json TEXT NOT NULL,fingerprint TEXT NOT NULL
+        );
         CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL);
         CREATE TABLE market_tick(code TEXT,ts TEXT,price REAL,amount REAL,premium REAL);
     """)
@@ -44,6 +49,16 @@ def _service():
             ("123002", "乙转债", "active", "2020-01-01", "2030-01-01", None, 8.0),
         ],
     )
+    for profile in [
+        {"code":"123001","name":"甲转债","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2030-01-01","rating":"AA","issue_scale":5.0},
+        {"code":"123002","name":"乙转债","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":"2030-01-01","rating":None,"issue_scale":8.0},
+    ]:
+        encoded = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        connection.execute(
+            "INSERT INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint) VALUES(?,?,?,?,?,?)",
+            (profile["code"], "2026-12-14 14:50:00", "test", encoded, "[]", fingerprint),
+        )
     connection.executemany(
         "INSERT INTO daily_bar(asset,code,date,close) VALUES(?,?,?,?)",
         [("bond", "123001", "2026-12-14", 105.0)],
@@ -82,6 +97,7 @@ def test_dynamic_pool_validates_and_persists_only_complete_point_in_time_snapsho
         assert row[1] == '["123001"]'
         historical = service.evaluate("dynamic-1", "2026-12-13")
         assert historical["snapshot_available"] is False
+        assert historical["unknown_metrics"]["profile"] == 2
         assert historical["unknown_metrics"]["price"] == 2
     finally:
         connection.close()
@@ -146,6 +162,11 @@ def _file_backtest_pool_database(path):
             code TEXT PRIMARY KEY,name TEXT,status TEXT,listing_date TEXT,
             delist_date TEXT,expire_date TEXT,rating TEXT,issue_scale REAL
         );
+        CREATE TABLE bond_profile_history(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL,
+            observed_at TEXT NOT NULL,source TEXT NOT NULL,profile_json TEXT NOT NULL,
+            change_fields_json TEXT NOT NULL,fingerprint TEXT NOT NULL
+        );
         CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL);
         CREATE TABLE market_tick(code TEXT,ts TEXT,price REAL,amount REAL,premium REAL);
         INSERT INTO backtest_universe_pool VALUES(
@@ -153,6 +174,10 @@ def _file_backtest_pool_database(path):
         );
         INSERT INTO bond_profile(code,name,status,listing_date,expire_date,issue_scale)
             VALUES('123001','甲转债','active','2020-01-01','2030-01-01',5);
+        INSERT INTO bond_profile_history(code,observed_at,source,profile_json,change_fields_json,fingerprint)
+            VALUES('123001','2026-12-14 14:50:00','test',
+              '{"code":"123001","name":"甲转债","status":"active","listing_date":"2020-01-01","delist_date":null,"expire_date":"2030-01-01","rating":null,"issue_scale":5}',
+              '[]','profile-123001');
         INSERT INTO market_tick(code,ts,price,amount,premium)
             VALUES('123001','2026-12-14 14:55:00',105,2000000,12);
     """)
