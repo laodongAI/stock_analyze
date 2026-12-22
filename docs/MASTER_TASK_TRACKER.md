@@ -1007,3 +1007,33 @@ pnpm run build
 **动态池非有限数回归：** 新增 Infinity 金额输入测试，验证其被标记 unknown 且阻止快照，不会因浮点比较语义进入成员池。
 
 **当前 main 代码基线：** `3bd0c5a1ff50a732672a28afe8b9c8072fd01833`。本轮提交未触发 GitHub Actions，未执行 pytest 或前端 build；待本地验收命令结果回传后继续修复并推进多标的 Runner。
+
+
+## 2026-12-23 四项未完成主线状态确认
+
+本次按用户确认的状态维护，不将代码已提交或静态审查误记为验收通过：
+
+| 任务 | 当前状态 | 关闭门禁 |
+|---|---|---|
+| V2 多标的组合 Runner | 进行中 | 完成同一 timestamp 批处理、同一 pre-trade portfolio snapshot、组合级资金分配、逐标的下一根 Bar、单 timestamp equity snapshot；补齐多标的 FIFO/部分成交/撤单/并发/幂等/崩溃恢复测试。未通过前保留 Runner 单标的 guard。 |
+| 历史逐日动态选债接入回测 | 未完成 | 以每个历史交易日的 PIT 动态成员快照驱动候选池；快照必须不可变、带来源/过滤条件/摘要；缺失任一必需交易日快照或历史档案证据时 fail-closed，禁止使用当前动态池预览或当前 profile 回填历史。 |
+| Paper Worker 生命周期和恢复验收 | 未完成 | 完成 Worker caller/stop hook 清单、启动回滚和停止异常隔离、heartbeat/lease/checkpoint、停止超时、数据同步 watermark、订单/Fill/资金冻结/FIFO 对账及重启恢复故障矩阵；有真实定向回归和本地运行证据。 |
+| 完整 Backtest/Paper 页面重构 | 未完成 | Backtest 页面覆盖配置→策略/版本→标的池→日期/资金/成本→预检→运行→报告/归因/复盘；Paper 页面覆盖 Worker/行情/扫描/信号/风控/订单/成交/账本/复盘的可观测生命周期。所有状态由真实 API 驱动，不能以 Worker running 代替策略扫描/执行成功。 |
+
+### 本轮执行约束与证据
+
+- 当前 main 基线：`47bd0d7241f3e06905a5c8052f49d6f1eb768183`。
+- 多标的设计基准：`docs/strategy-v2/multi-symbol-backtest-design.md`。该设计明确首期只做固定池组合回测；历史动态池、横截面 Top-N、混合周期不混入首期。
+- 当前 `V1BacktestContextBuilder.build_many()` 仅完成多标的 PIT 输入组装；`BacktestRunner.run()` 仍拒绝多 symbol。不得删除该 guard，也不得将多标的结果按独立账户收益相加。
+- 动态池 PIT profile 历史读取与不可覆盖快照已实现，但尚未把逐日快照绑定到 V2 Run 的逐日/逐 Bar candidate universe；此项继续保持未完成。
+- Paper Worker 及页面已有部分流程提示和扫描回执区分，但尚无完整 Worker 恢复/账本对账证据，页面也未达到完整流程重构标准。
+- 本次仅更新任务跟踪，不运行 pytest、前端 build 或 GitHub Actions；不触发收费 workflow。
+
+### 下一步固定顺序
+
+1. 先完成 V2 Runner 的 timestamp-batch 纯决策阶段抽取，并证明单标的输出 parity；在此之前不接入多标的提交 API。
+2. 实现组合级 mark collection、风险/资金 allocation、订单执行和单 timestamp equity snapshot；随后补 ledger/FIFO/并发/恢复测试。
+3. 将不可变的逐日 PIT 动态池快照接入 Run 的历史候选集；缺快照阻断，不回退当前成员。
+4. 按 `docs/P0_04_WORKER_LIFECYCLE_AUDIT.md` 和 `docs/P0_03_P0_04_IMPLEMENTATION_SPEC.md` 逐项实现 Paper Worker 生命周期与恢复门禁。
+5. 最后完成 Backtest/Paper 页面完整流程重构，并以真实 API 契约和本地 Windows 验收关闭。
+
