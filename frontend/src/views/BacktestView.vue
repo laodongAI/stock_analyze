@@ -1078,14 +1078,15 @@ onMounted(async () => {
   <div class="research-page-head">
     <div><h2>策略研究与回测</h2><span>策略构建、历史数据实验、样本外验证与研究报告</span></div>
     <div class="research-page-actions">
+      <el-button type="primary" @click="router.push('/strategy-runtime')">正式 V2 回测与复盘</el-button>
+      <el-button @click="router.push('/strategy-assets')">策略资产管理</el-button>
       <el-button @click="router.push('/strategy-regression')">历史策略回归</el-button>
-      <el-button @click="router.push('/strategy-monitor')">策略集实时监控</el-button>
-      <el-button type="primary" @click="router.push('/paper-live')">实时模拟</el-button>
+      <el-button @click="router.push('/paper-live')">Paper 模拟工作台</el-button>
     </div>
   </div>
   <WorkflowStageNav active="validate" />
   <el-alert type="info" :closable="false" style="margin-bottom:8px"
-            title="兼容旧版单券、T+0和组合回测仍使用历史回测引擎，成交模型与实时模拟存在差异。要验证已批准融合策略，请使用“历史策略回归”，它与实时模拟共用策略决策器和Bar成交约束。" />
+            title="本页保留 V1 兼容实验、传统单券/组合回测和研究工具；它们的成交模型与 V2/Paper 不完全相同。正式 V2 策略套餐回测请进入“正式 V2 回测与复盘”，通过套餐版本、数据预检、历史时点和异步任务完成；已批准策略的跨周期回归请使用“历史策略回归”。" />
   <el-tabs v-model="mode" type="card">
 
     <el-tab-pane label="MACD卖飞归因实验" name="macd">

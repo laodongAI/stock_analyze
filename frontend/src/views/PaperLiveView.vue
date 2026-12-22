@@ -116,6 +116,15 @@ const startupChecks = computed<Array<{
 });
 const canStartEngine = computed(() => engine.value?.preflight?.engine_can_run === true);
 const entryAllowed = computed(() => engine.value?.preflight?.entry_allowed === true);
+// A live worker flag alone is not proof that the strategy loop has scanned the universe.
+const hasStrategyScanEvidence = computed(() =>
+  Boolean(engine.value?.last_scan_at && engine.value?.last_result?.scan),
+);
+const workerStateLabel = computed(() => {
+  if (!engine.value?.running) return "Worker 未启动";
+  if (!engine.value?.last_scan_at) return "Worker 已启动，等待首轮扫描";
+  return hasStrategyScanEvidence.value ? "Worker 已启动，已有扫描回执" : "Worker 已启动，扫描回执待核实";
+});
 
 function locatePreflight(item: { label: string; reason: string; evidence?: any }) {
   const key = String(item.label || "");
@@ -455,6 +464,13 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
     <WorkflowStageNav active="execute" />
     <el-alert v-if="loadErr" type="warning" :closable="false" :title="loadErr" show-icon />
 
+    <section class="paper-flow" aria-label="Paper 模拟运行流程">
+      <div><span>01</span><b>策略与审批</b><small>{{ approvals.length }} 个审批项 · 策略版本在 V2 工作台管理</small><el-button text @click="router.push('/strategy-runtime')">查看策略运行与回测</el-button></div>
+      <div><span>02</span><b>监控池</b><small>{{ watchlistCodes.length }}/10 只 · {{ watchlistConfigured ? "已配置快照" : "等待配置" }}</small></div>
+      <div><span>03</span><b>后台 Worker</b><small>{{ workerStateLabel }}</small></div>
+      <div><span>04</span><b>策略执行证据</b><small>{{ hasStrategyScanEvidence ? "已有最近扫描回执" : "尚未取得扫描回执" }} · {{ activeOrders.length }} 笔在途委托 · {{ openPositions.length }} 只持仓</small></div>
+    </section>
+
     <el-tabs v-model="workspaceTab" class="paper-workspace-tabs">
       <el-tab-pane label="自动策略模拟" name="auto">
         <div class="tab-intro">策略自动扫描、市场环境、持仓风险和委托事件。模拟引擎只操作虚拟账户。</div>
@@ -468,11 +484,14 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div class="engine-row">
         <div class="engine-state">
           <el-tag :type="engine?.running ? 'success' : 'info'" effect="dark">
-            模拟引擎{{ engine?.running ? "运行中" : "未启动" }}
+            {{ engine?.running ? "后台 Worker 已启动" : "后台 Worker 未启动" }}
+          </el-tag>
+          <el-tag :type="hasStrategyScanEvidence ? 'success' : 'warning'">
+            {{ hasStrategyScanEvidence ? "已有策略扫描回执" : "尚无策略扫描回执" }}
           </el-tag>
           <span class="hint">最近扫描：{{ engine?.last_scan_at || "-" }}</span>
           <el-tag :type="entryAllowed ? 'success' : 'warning'">
-            {{ entryAllowed ? "允许自动新开仓" : "仅持仓监控 · 暂停新开仓" }}
+            {{ entryAllowed ? "准入检查通过 · 可新开仓" : "准入未通过 · 仅持仓监控" }}
           </el-tag>
           <span class="hint">最近结果：{{ engine?.last_result?.scan?.reason
             || (engine?.last_result?.scan?.orders_created != null
@@ -482,6 +501,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
           :disabled="!engine?.running && !canStartEngine" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
       </div>
+      <el-alert v-if="engine?.running && !hasStrategyScanEvidence" type="warning" :closable="false"
+        title="Worker 已启动不等于策略已执行：当前尚无可展示的策略扫描回执，请核对 Worker 日志、行情质量和监控池状态。" />
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
       <div class="hint">准入模式：{{ engine?.preflight?.mode || "等待后端检查" }} ·
         检查时间：{{ engine?.preflight?.checked_at || "-" }}</div>
@@ -849,6 +870,11 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .engine-row { justify-content:space-between; }
 .engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
 .watchlist-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
+.paper-flow { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:12px 0; }
+.paper-flow > div { display:flex; flex-direction:column; gap:5px; min-width:0; padding:12px; border:1px solid var(--el-border-color); border-radius:8px; }
+.paper-flow > div > span { color:var(--el-color-primary); font-size:10px; font-weight:700; letter-spacing:1px; }
+.paper-flow b { font-size:13px; }
+.paper-flow small { color:var(--el-text-color-secondary); font-size:11px; line-height:1.5; }
 .selection-preview { margin:10px 0; padding:10px; border:1px solid var(--el-border-color-lighter); border-radius:8px; }
 .selection-summary { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
 .selection-summary .hint { flex:1; min-width:180px; }
@@ -858,6 +884,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .preflight-item b { font-size:12px; color:var(--el-text-color-primary); }
 .preflight-item span { font-size:11px; color:var(--el-text-color-secondary); line-height:1.45; overflow-wrap:anywhere; }
 @media (max-width:620px) { .preflight-grid { grid-template-columns:1fr; } }
+@media (max-width:900px) { .paper-flow { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:560px) { .paper-flow { grid-template-columns:1fr; } }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
 .daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }

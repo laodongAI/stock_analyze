@@ -366,6 +366,16 @@ watch(selectedSuiteId, () => {
       </div>
 
       <template v-if="activeTab === 'runs'">
+        <section class="run-flow" aria-label="V2 历史回测流程">
+          <div :class="{ complete: !!selectedSuiteId }"><span>01</span><b>选择策略套餐</b><small>{{ selectedSuiteId ? "已选择版本" : "待选择" }}</small></div>
+          <div :class="{ complete: suiteRiskReport?.status === 'passed' }"><span>02</span><b>风险预审</b><small>{{ suiteRiskReport?.status === 'passed' ? "预审通过" : suiteRiskReport ? "存在阻断项" : "待检查" }}</small></div>
+          <div :class="{ complete: !!suiteSnapshot }"><span>03</span><b>冻结运行快照</b><small>{{ suiteSnapshot ? "快照已固定" : "研究回测可使用研究快照" }}</small></div>
+          <div :class="{ complete: !!preflightResult?.ready }"><span>04</span><b>历史数据预检</b><small>{{ preflightResult?.ready ? "当前单券/周期/时间窗通过" : "待检查" }}</small></div>
+          <div :class="{ complete: !!backtestJob }"><span>05</span><b>提交异步回测</b><small>{{ backtestJob ? backtestJob.status : "待提交" }}</small></div>
+          <div :class="{ complete: !!backtestRunResult?.run?.report_id }"><span>06</span><b>查看报告与复盘</b><small>{{ backtestRunResult?.run?.report_id ? "报告已生成" : "等待运行结果" }}</small></div>
+        </section>
+        <el-alert type="warning" :closable="false"
+          title="当前 V2 Runner 仍是单只可转债模式；多标的组合回测需要完成跨标的时点上下文、统一账户并发成交和组合级风险/FIFO 验收后再开放。请勿把当前单券预检当成组合回测。" />
         <section class="suite-runtime-panel">
           <div class="preflight-heading">
             <div><h3>运行前：选择已发布策略套餐</h3><p>套餐创建、编辑和版本管理统一在“策略资产管理”完成；此处只做风险预审、审批、快照和运行。</p></div>
@@ -608,6 +618,13 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .preflight-heading h3 { margin: 0 0 5px; font-size: 15px; }
 .preflight-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
 .preflight-form { display: grid; grid-template-columns: minmax(150px, 1fr) 110px minmax(190px, 1fr) minmax(190px, 1fr) auto; gap: 10px; align-items: center; }
+.run-flow { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:4px 0 14px; }
+.run-flow > div { display:grid; grid-template-columns:28px 1fr; gap:3px 8px; align-items:center; padding:10px; border:1px solid var(--el-border-color); border-radius:8px; min-width:0; }
+.run-flow > div > span { grid-row:span 2; display:grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--el-fill-color-light); color:var(--el-text-color-secondary); font-size:10px; font-weight:700; }
+.run-flow b { font-size:12px; }
+.run-flow small { color:var(--el-text-color-secondary); font-size:11px; }
+.run-flow > div.complete { border-color:var(--el-color-success-light-5); }
+.run-flow > div.complete > span { background:var(--el-color-success-light-8); color:var(--el-color-success); }
 .suite-runtime-panel { display:flex; flex-direction:column; gap:12px; margin-bottom:18px; padding:16px; border:1px solid var(--el-border-color); border-radius:8px; }
 .suite-runtime-select { display:grid; grid-template-columns:minmax(240px,1fr) auto auto; gap:10px; align-items:center; }
 .version-inspector { display: grid; gap: 12px; margin-top: 14px; }
@@ -643,6 +660,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
   .node-filters { grid-template-columns: 1fr; }
   .preflight-form, .backtest-run-form { grid-template-columns: 1fr; }
+  .run-flow { grid-template-columns:1fr; }
   .preflight-heading { flex-direction: column; }
   .suite-runtime-select, .suite-approval-panel { grid-template-columns: 1fr; align-items: stretch; flex-direction: column; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }

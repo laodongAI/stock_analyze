@@ -883,3 +883,14 @@ python -m scripts.live_market_drill data_cache 601717 2026-12-16T09:30:00+08:00 
 **ST-10 修正：** 统一单选组件合并调用方已有债券选项，手动 Paper 继续利用已知行情价格自动填充限价；组件事件统一清理为选择行回调。多选子组件不接收无效的 disabled 属性。
 
 **提交记录：** `703778761de3c08ec37b513d2b9e0d67ef913963`（选择器入口统一）；`a604e8956ac0a77dd86d088cac466aa9fa68c09f`（保留手动 Paper 行情选项及选择事件）。以上均为代码提交，未运行前端构建或本地页面测试。
+
+ 
+### 30.4 回测与 Paper 页面职责梳理增量
+
+| ID | 状态 | 本次结果 / 证据 | 下一步 |
+|---|---|---|---|
+| ST-05 | 进行中 | 已核对正式 V2 路由 /strategy-runtime 与兼容研究页 /backtest 并存；正式 V2 流程包含套餐、预审、快照、单券数据预检、异步 Job、Run/Report。旧 BacktestView 仍包含多个 V1/实验 tab。 | 继续将正式 V2 作为主入口，收敛兼容实验的分组与说明；设计多标的组合 Runner 前不在 UI 暴露伪多选。 |
+| ST-07 | 进行中 | PaperLiveView 已有自动/手动隔离、策略准入、持仓、委托事件、Worker 启停和监控池；本次将 Worker 进程状态与策略扫描回执分开展示，加入四步运行流程提示。 | 继续核对状态 API 的 heartbeat/last_scan 语义、异常/停止状态、委托/成交链和无扫描回执时的告警；不能仅以 running 标志证明策略执行。 |
+| ST-08 | 进行中 | 发现 V2 BacktestSubmissionService、BacktestRunService、BacktestRunner 当前强制单一 code；Runner 明确拒绝多个 symbol，V2 页面也只预检/提交单券。 | 多标的功能必须作为后端新能力设计：逐标的 PIT 上下文、跨标的 Bar 合并排序、同一账户并发成交、组合风险敞口、资金冻结、FIFO 与报告归因；验收通过前保持单券模式。 |
+
+**本次界面改动：** BacktestView 增加正式 V2 工作台与策略资产管理入口，并明确自身是 V1 兼容/实验页面；StrategyV2WorkbenchView 增加六步流程和当前单券能力边界；PaperLiveView 增加四步流程，将后台 Worker 启动与真实扫描回执分开显示。未运行前端 build/浏览器冒烟。
