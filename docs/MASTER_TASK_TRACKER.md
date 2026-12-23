@@ -1192,3 +1192,5 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 为适配当前测试目录不是 Python package 的布局，reference Runner 使用 pytest 将测试目录加入 import path 后的模块导入（`from scalar_reference_engine import ...`），避免依赖不存在的 `tests/__init__.py`。
 - 历史引擎中的 EngineResult 与 Adapter 类型注解统一重命名为 ScalarReferenceEngineResult / ScalarReferenceExecutionEngine，避免测试 reference 与正式引擎类型混淆。
 - 修复 reference Runner 模块文档字符串的换行格式。
+
+**Scalar engine 类型名静态复核：** 修正历史 EngineResult 重命名时产生的重复前缀，所有返回值与 Adapter 注解统一使用 `ScalarReferenceEngineResult`；未执行测试。
