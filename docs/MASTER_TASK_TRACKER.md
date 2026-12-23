@@ -1105,3 +1105,14 @@ python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/
 - FE-07 无引用 V1 组件清理：未开始。
 
 本轮没有运行 pytest、前端 build 或 GitHub Actions。Windows 本机定向验收仍需用户执行并回传日志。
+
+
+### 2026-12-23 FeatureSpec 预热与买入预算 Decimal 修复（待本机验收）
+
+- 修复 FeatureSpec 预热契约：新增 warmup_required 明确区分源行情字段与计算特征。原始 OHLCV 多周期字段允许 warmup_bars=0 且必须显式 warmup_required=False；计算型特征仍要求正整数预热；负数、bool、非整数及契约矛盾均拒绝。
+- 修复 BacktestRunner._buy_sizing() 的类型边界：预算输入统一规范化为 Decimal；持仓均价、止损价、已占风险、剩余风险、仓位上限、冻结资金和可用现金全部使用 Decimal 运算；非 Mapping 账户/持仓和非法持仓数据 fail-closed。
+- 新增回归覆盖：原始字段零预热、计算指标正预热、负数/bool/计算指标零预热拒绝；无持仓/已有持仓、冻结资金、现金上限、仓位上限和非法账户/持仓输入。
+- 未修改 Runner 的信号评估、订单提交、成交 Bar 选择和 FIFO 执行顺序；仍需本机测试验证行为与数值结果。多标的 guard 保持不变，时间戳批处理仍未达到统一账户快照/组合执行。
+- 前端 pnpm run build：用户已提供成功日志（2369 modules transformed，14.48s）。后端 pytest：用户此前提供 12 failed 的日志，本次修复尚未由用户重新运行。
+- 本轮未运行 pytest、前端 build 或 GitHub Actions。
+- 下一步：用户 Windows 本地定向测试通过后，继续单券端到端 parity（decisions/traces/orders/fills/cash/frozen cash/FIFO/equity/report），再抽取真正 timestamp prepare/evaluate/execute；在组合账本门禁通过前保留多标的拒绝。
