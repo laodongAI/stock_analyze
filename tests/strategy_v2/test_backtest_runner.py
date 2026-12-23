@@ -61,6 +61,24 @@ def test_runner_timestamp_grouping_rejects_duplicate_symbol_bar_identity():
         ))
 
 
+def test_runner_still_rejects_multi_symbol_execution_before_account_creation(tmp_path):
+    path = str(tmp_path / "multi-symbol-guard.db")
+    strategies, suites, reports, accounts, _ = _setup(path)
+    runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
+    timestamp = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    contexts = (
+        _batch_context("123001", timestamp),
+        _batch_context("123002", timestamp),
+    )
+
+    with pytest.raises(ValueError, match="仅支持单一可转债标的"):
+        runner.run(
+            run_id="guard-run", snapshot_id="not-loaded-yet",
+            account_name="guard-test", starting_cash=100000,
+            contexts=contexts, future_bars_by_timestamp={},
+        )
+
+
 def _setup(path):
     strategies = SQLiteStrategyRepository(path)
     strategies._now = lambda: "2026-02-28T00:00:00+00:00"
