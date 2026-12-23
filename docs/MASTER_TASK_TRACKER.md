@@ -1037,3 +1037,12 @@ pnpm run build
 4. 按 `docs/P0_04_WORKER_LIFECYCLE_AUDIT.md` 和 `docs/P0_03_P0_04_IMPLEMENTATION_SPEC.md` 逐项实现 Paper Worker 生命周期与恢复门禁。
 5. 最后完成 Backtest/Paper 页面完整流程重构，并以真实 API 契约和本地 Windows 验收关闭。
 
+
+
+### V2 Runner 阶段 1 增量：时间戳批次边界（静态提交，待本地验收）
+
+- 新增 `BacktestTimestampBatch` 与纯函数 `_group_contexts_by_timestamp()`，按 `bar_timestamp` 分组、组内按 symbol 稳定排序，并在组装阶段拒绝重复 `(symbol, bar_timestamp)`。
+- `BacktestRunner.run()` 现在先构造 canonical timestamp batches，再按原来的 `(bar_timestamp, symbol)` 顺序展平执行。对当前合法单券输入，执行顺序与旧实现一致；单标的 guard 保持不变。
+- 新增测试：相同 timestamp 的多 symbol 被放入同一 batch、batch 顺序确定、展平顺序稳定、重复 symbol/bar identity 被拒绝。
+- **边界声明：** 这是时间戳批处理的安全结构入口，不是多标的组合执行完成。现有执行主体仍逐 context 更新账本/风险/权益快照；多标的 guard 不得删除。下一增量必须把决策评估与成交副作用分离，确保一个 timestamp 的所有标的先共享同一 pre-trade portfolio snapshot，再进入组合资金分配与执行。
+- 本轮没有运行 pytest 或 build；单券 parity 仍待 Windows 本地定向测试证明。新增本地命令见本节下一次验收清单。
