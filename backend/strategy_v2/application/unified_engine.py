@@ -277,6 +277,45 @@ class UnifiedExecutionEngine:
             outcomes.append(self._process_order_bar(order, completed_bar, worker_fence=worker_fence))
         return outcomes
 
+    def evaluate_batch(
+        self, contexts: Sequence[DecisionContext], *, participation_rate: float = 0.05,
+    ) -> tuple[tuple[DecisionContext, DecisionResult], ...]:
+        """Evaluate one completed timestamp as a deterministic decision batch.
+
+        Every member must already have been prepared from the same pre-trade
+        account snapshot. This method deliberately performs no order submission,
+        reservation, cancellation, or Fill recording. StrategyRuntime may still
+        advance its per-symbol bar-signal state; callers must therefore provide
+        unique symbol/bar identities and a stable batch retry policy.
+        """
+        batch = tuple(contexts)
+        if not batch:
+            raise ValueError("decision batch cannot be empty")
+        first = batch[0]
+        if any(item.bar_timestamp != first.bar_timestamp for item in batch):
+            raise ValueError("decision batch must contain one bar timestamp")
+        if any(item.as_of != first.as_of for item in batch):
+            raise ValueError("decision batch must share one as_of timestamp")
+        if any(
+            item.run_id != first.run_id
+            or item.snapshot_id != first.snapshot_id
+            or item.timeframe != first.timeframe
+            or item.execution_mode != first.execution_mode
+            or item.account_id != first.account_id
+            or item.available_cash != first.available_cash
+            or item.account_state_snapshot != first.account_state_snapshot
+            for item in batch
+        ):
+            raise ValueError("decision batch members must share run, suite, timeframe and pre-trade account snapshot")
+        symbols = [item.symbol for item in batch]
+        if len(symbols) != len(set(symbols)):
+            raise ValueError("decision batch contains duplicate symbol/bar identity")
+        ordered = tuple(sorted(batch, key=lambda item: item.symbol))
+        return tuple(
+            self.evaluate_context(item, participation_rate=participation_rate)
+            for item in ordered
+        )
+
     def evaluate_context(
         self, context: DecisionContext, *, participation_rate: float = 0.05,
     ) -> tuple[DecisionContext, DecisionResult]:
