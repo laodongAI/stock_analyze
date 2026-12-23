@@ -1116,3 +1116,30 @@ python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/
 - 前端 pnpm run build：用户已提供成功日志（2369 modules transformed，14.48s）。后端 pytest：用户此前提供 12 failed 的日志，本次修复尚未由用户重新运行。
 - 本轮未运行 pytest、前端 build 或 GitHub Actions。
 - 下一步：用户 Windows 本地定向测试通过后，继续单券端到端 parity（decisions/traces/orders/fills/cash/frozen cash/FIFO/equity/report），再抽取真正 timestamp prepare/evaluate/execute；在组合账本门禁通过前保留多标的拒绝。
+
+
+### 2026-12-23 单券 Parity 与 Timestamp Batch 严格门禁
+
+**规格更新：** `docs/strategy-v2/multi-symbol-backtest-design.md` 第 11 节（提交 `723a422c7c219637c146f68f2e9c1a756201d610`）。
+
+**当前代码审计结论：**
+- timestamp grouping 已存在，但 Runner 仍将 batch 展平后逐 context 执行。
+- Runner 每个 context 独立读取账户、更新 Mark、写 equity snapshot、构建账户快照并立即 evaluate/execute；同一 timestamp 的多个 symbol 尚未共享唯一 pre-trade snapshot。
+- `evaluate_batch()` 仍是输入校验/排序/逐项 runtime.evaluate wrapper，没有组合资金分配；runtime signal state 的批次失败与重试语义未解决。
+- 顺序排序不能消除资金分配的先后偏差；当前订单执行仍逐 symbol 发生。
+- 多标的 guard 保持，不得删除。
+
+| 子任务 | 状态 | 关闭条件 |
+|---|---|---|
+| 独立单券 scalar oracle | 未开始 | 恢复 timestamp batch 改造前的独立 scalar 执行路径；固定输入、策略快照和输出基准，不能用当前 Runner 自比。 |
+| 单券完整 parity | 未开始 | 独立 DB/runtime 比较决策/证据/订单/成交/现金/冻结资金/FIFO/权益/报告指标，输出字段级 diff。 |
+| 统一 Prepare 与 pre-trade snapshot | 未开始 | 每 timestamp 只读一次账户账本；全部 contexts 引用同一 snapshot hash；持仓 Mark 同 timestamp，缺失 fail-closed。 |
+| 批量 Evaluate | 进行中（仅入口） | 纯决策无交易副作用；runtime 状态推进支持原子提交与幂等重试。 |
+| 组合 Allocate | 未开始 | 风险与资金统一分配；优先级/tie-break 明确且版本化；原序/逆序/shuffle 输出一致。 |
+| Execute/Commit | 未开始 | 账户级锁/CAS/事务；订单、冻结、Fill、FIFO 一致；每 timestamp 只写一份组合 equity snapshot。 |
+| 组合账本、并发、恢复 | 未开始 | 真实 DB 测试覆盖资金竞争、部分成交/撤单竞态、重复 Bar、关键阶段崩溃与重启对账。 |
+| 移除多标的 guard | 禁止启动 | 上述单券 parity 与所有组合账本/并发/恢复门禁全部通过后再评审。 |
+
+**下一步固定顺序：** 独立 scalar oracle → 单券完整 parity → Prepare → Evaluate → Allocate → Execute/Commit → 组合账本/FIFO → 并发/恢复 → 最后评估 guard。
+
+本次只完成代码审计与详细规格补充，不宣称 parity 或真正 timestamp batch 已实现/验收。未运行 pytest、前端 build 或 GitHub Actions；后续只在 main 修改，Windows 本地验收由用户执行并回传日志。
