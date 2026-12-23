@@ -1157,3 +1157,27 @@ python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/
 - 保留缺失/陈旧/无效特征下的紧急退出能力，避免为修复原因码而削弱风险降低通道。
 
 **验收状态：** 代码已提交；未运行测试。等待用户重跑定向 pytest，重点确认本次失败用例和 `test_trusted_emergency_exit_bypasses_missing_or_stale_market_features` 均通过。
+
+### 2026-12-23 独立 Scalar Reference 恢复（静态提交，待本地验收）
+
+**恢复依据：**
+- 已定位 timestamp-batch 改造前的历史实现：`backend/strategy_v2/application/backtest_runner.py`，基线提交 `8115d03427da64f1561508d0d40688c32d4dba9d`，源文件 blob `23fc6b071739dba09f9781236f8e91d292d08ab4`。
+- 历史 Runner 的核心执行循环逐 Bar 调用 `UnifiedExecutionEngine.process_bar()`；当前 Runner 则显式走 `evaluate_batch() → execute_decision()`。该历史调用路径可作为独立 scalar orchestration 的恢复依据。
+- 新增 `tests/strategy_v2/scalar_reference_runner.py`，恢复历史 Runner 实现并命名为 `ScalarReferenceBacktestRunner`。不继承、不导入当前 `BacktestRunner`，不调用 timestamp batch API。
+- 为避免把已修复的数值缺陷误当成 parity 差异，仅将当前已修复的 Decimal 版 `_buy_sizing()` 同步到 reference；逐 Bar 执行顺序、信号→执行时序和历史 Runner 的 report/ledger 组装流程保持历史版本。
+- 新增 `test_scalar_reference_runner.py`，静态保护 reference 与当前 Runner 的类隔离，以及其逐 Bar `process_bar()` 调用路径。
+
+**隔离要求与当前边界：**
+- 该文件是测试专用的冻结 reference，不作为正式应用入口，不替换当前 Runner。
+- 后续 parity harness 必须分别创建两套临时数据库、两套 repository graph 和两套独立 `StrategyRuntime`；两侧使用同一份只读输入包、相同 suite snapshot/hash、策略版本、contexts、行情及执行参数。禁止共享账户状态、DB 文件或 runtime 实例。
+- Reference 允许复用确定性领域组件（StrategyRuntime、ExecutionModel、Repository 实现），但不得复用当前 Runner 的编排代码或用当前 Runner 生成 expected。
+- 历史版本与当前版本在 FeatureSpec、Decimal sizing、紧急止损原因码等后续正确性修复上存在演进；本次只显式同步 Decimal sizing，运行 parity 前还需逐项审查这些差异，不能把差异自动解释为 batch 回归。
+- 当前仅恢复了 scalar 执行器和独立性契约测试；固定输入包、独立 DB/runtime 双跑、八类输出规范化与字段级 diff 尚未实现。故 scalar oracle 状态为**部分完成**，单券完整 parity 仍未开始/未验收。
+
+**本地验收（Windows PowerShell，项目根目录；助手未执行）：**
+
+```powershell
+python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
+```
+
+该测试通过后，下一增量先建立固定输入包 schema/hash 与双数据库执行 fixture，再接入 decisions/evidence/orders/fills/cash/frozen/FIFO/equity/report 的字段级 parity diff。多标的 guard 保持不变。未运行 pytest、前端 build 或 GitHub Actions。
