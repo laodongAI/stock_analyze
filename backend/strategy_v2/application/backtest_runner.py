@@ -431,9 +431,10 @@ class BacktestRunner:
                 # Decision evaluation is deliberately separated from order/Fill
                 # side effects. A timestamp-batch runner can evaluate every member
                 # against one pre-trade snapshot before it calls execute_decision.
-                execution_context, decision = self.engine.evaluate_context(
-                    execution_context, participation_rate=participation_rate,
+                evaluated_batch = self.engine.evaluate_batch(
+                    (execution_context,), participation_rate=participation_rate,
                 )
+                execution_context, decision = evaluated_batch[0]
                 outcome = self.engine.execute_decision(
                     execution_context, decision, account_id=account["account_id"],
                     future_bars=future_bars,
