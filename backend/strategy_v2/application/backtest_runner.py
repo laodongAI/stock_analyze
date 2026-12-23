@@ -109,6 +109,35 @@ OrderSizer = Callable[[DecisionContext], int | None]
 
 
 @dataclass(frozen=True, slots=True)
+class BacktestTimestampBatch:
+    """All symbol contexts observed at one completed market timestamp."""
+
+    timestamp: datetime
+    contexts: tuple[DecisionContext, ...]
+
+
+def _group_contexts_by_timestamp(
+    contexts: Sequence[DecisionContext],
+) -> tuple[BacktestTimestampBatch, ...]:
+    """Create deterministic timestamp batches without changing per-symbol order."""
+    grouped: dict[datetime, list[DecisionContext]] = {}
+    seen: set[tuple[str, datetime]] = set()
+    for context in contexts:
+        identity = (context.symbol, context.bar_timestamp)
+        if identity in seen:
+            raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
+        seen.add(identity)
+        grouped.setdefault(context.bar_timestamp, []).append(context)
+    return tuple(
+        BacktestTimestampBatch(
+            timestamp=timestamp,
+            contexts=tuple(sorted(items, key=lambda item: item.symbol)),
+        )
+        for timestamp, items in sorted(grouped.items(), key=lambda item: item[0])
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class BacktestRunResult:
     report: Mapping
     account: Mapping
@@ -145,17 +174,17 @@ class BacktestRunner:
             raise ValueError("BacktestRunner only accepts server-built backtest-mode contexts")
         if any(context.run_id != run_id or context.snapshot_id != snapshot_id for context in contexts):
             raise ValueError("all contexts must bind to the same run_id and suite snapshot")
-        ordered = tuple(sorted(contexts, key=lambda item: (item.bar_timestamp, item.symbol)))
+        timestamp_batches = _group_contexts_by_timestamp(contexts)
+        # Flattening these canonical batches preserves the existing single-symbol
+        # execution order exactly. The multi-symbol guard remains until the batch
+        # decision/allocation/ledger transaction is implemented and accepted.
+        ordered = tuple(
+            context for batch in timestamp_batches for context in batch.contexts
+        )
         if len({item.symbol for item in ordered}) != 1:
             raise ValueError("当前历史 Runner 仅支持单一可转债标的；多标的组合账本尚未验收")
         if len({item.timeframe for item in ordered}) != 1:
             raise ValueError("单次历史 Runner 必须使用同一 Bar 周期，不能混合周期重建交易回合")
-        seen: set[tuple[str, datetime]] = set()
-        for context in ordered:
-            key = (context.symbol, context.bar_timestamp)
-            if key in seen:
-                raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
-            seen.add(key)
         snapshot = self.suites.get_snapshot(snapshot_id)
         suite_version = self.suites.get_version(snapshot["suite_id"], snapshot["suite_version"])
         suite_version_created_at = datetime.fromisoformat(
