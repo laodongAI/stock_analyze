@@ -1,4 +1,12 @@
-"""Frozen pre-timestamp-batch scalar reference runner for parity tests.\n\nSource lineage: backend/strategy_v2/application/backtest_runner.py at\n8115d03427da64f1561508d0d40688c32d4dba9d (pre timestamp-batch orchestration).\nThe scalar loop intentionally calls UnifiedExecutionEngine.process_bar once per\nBar. Do not route this class through the current BacktestRunner or evaluate_batch.\nThe current Decimal-only _buy_sizing implementation is retained as a later\ncorrectness fix; execution ordering and per-Bar orchestration remain frozen.\n"""
+"""Frozen pre-timestamp-batch scalar reference runner for parity tests.
+
+Source lineage: backend/strategy_v2/application/backtest_runner.py at
+8115d03427da64f1561508d0d40688c32d4dba9d (pre timestamp-batch orchestration).
+The scalar loop calls the frozen ScalarReferenceExecutionEngine once per Bar.
+Do not route this class through the current BacktestRunner or batch API.
+The current Decimal-only _buy_sizing implementation is retained as a later
+correctness fix; execution ordering and per-Bar orchestration remain frozen.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -11,7 +19,7 @@ from backend.domains.trading.account_risk import v2_exposure
 from backend.domains.trading.order_risk import as_decimal, buy_budget
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
-from tests.strategy_v2.scalar_reference_engine import ScalarReferenceExecutionEngine
+from scalar_reference_engine import ScalarReferenceExecutionEngine
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
