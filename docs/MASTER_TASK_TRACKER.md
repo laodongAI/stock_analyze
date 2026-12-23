@@ -1194,3 +1194,6 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 修复 reference Runner 模块文档字符串的换行格式。
 
 **Scalar engine 类型名静态复核：** 修正历史 EngineResult 重命名时产生的重复前缀，所有返回值与 Adapter 注解统一使用 `ScalarReferenceEngineResult`；未执行测试。
+
+
+**Scalar reference 双层基线身份补充：** 测试现同时断言 Runner 与 Engine 的历史基线提交相同，并检查 Runner 构造函数实际实例化 `ScalarReferenceExecutionEngine`；engine 内部历史直接 `runtime.evaluate()` 路径由独立契约测试保护。未执行测试。
