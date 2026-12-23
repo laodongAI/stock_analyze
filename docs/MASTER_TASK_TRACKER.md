@@ -1022,7 +1022,7 @@ pnpm run build
 
 ### 本轮执行约束与证据
 
-- 当前 main 基线：`47bd0d7241f3e06905a5c8052f49d6f1eb768183`。
+- 当前 main 基线：`adfa9f93e6dd20466198a5a3bb1ff1efeb55e29f`（V2 Runner timestamp-batch scaffold + decision/execution separation）。
 - 多标的设计基准：`docs/strategy-v2/multi-symbol-backtest-design.md`。该设计明确首期只做固定池组合回测；历史动态池、横截面 Top-N、混合周期不混入首期。
 - 当前 `V1BacktestContextBuilder.build_many()` 仅完成多标的 PIT 输入组装；`BacktestRunner.run()` 仍拒绝多 symbol。不得删除该 guard，也不得将多标的结果按独立账户收益相加。
 - 动态池 PIT profile 历史读取与不可覆盖快照已实现，但尚未把逐日快照绑定到 V2 Run 的逐日/逐 Bar candidate universe；此项继续保持未完成。
@@ -1046,3 +1046,24 @@ pnpm run build
 - 新增测试：相同 timestamp 的多 symbol 被放入同一 batch、batch 顺序确定、展平顺序稳定、重复 symbol/bar identity 被拒绝。
 - **边界声明：** 这是时间戳批处理的安全结构入口，不是多标的组合执行完成。现有执行主体仍逐 context 更新账本/风险/权益快照；多标的 guard 不得删除。下一增量必须把决策评估与成交副作用分离，确保一个 timestamp 的所有标的先共享同一 pre-trade portfolio snapshot，再进入组合资金分配与执行。
 - 本轮没有运行 pytest 或 build；单券 parity 仍待 Windows 本地定向测试证明。新增本地命令见本节下一次验收清单。
+
+
+### V2 Runner 阶段 1 追加：决策评估与执行副作用分离
+
+本轮继续在 main 实施，静态代码改动如下：
+
+- `UnifiedExecutionEngine.evaluate_context()`：将 prepared DecisionContext 的参与率风险上下文规范化后调用 StrategyRuntime，返回规范化上下文和 DecisionResult；该阶段不提交订单、不记录 Fill。
+- `UnifiedExecutionEngine.execute_decision()`：接收已计算的 DecisionResult，负责订单冲突处理、撤单、资金预留、订单提交和下一根 Bar 成交。
+- 兼容方法 `process_bar()` 保留原有 API，内部按 evaluate_context → execute_decision 调用，Paper/其他旧调用方不需要立即迁移。
+- `BacktestRunner` 改为显式调用 evaluate_context 与 execute_decision。单券路径仍按每个 Bar 先评估、再执行；未来 timestamp batch 可以先评估整批 contexts，再统一分配数量和执行。
+- timestamp batch grouping 和决策/执行分离尚未证明单券结果 parity；必须由本地测试验证后才能继续打开多标的执行。
+
+**当前阶段判定：** 阶段 1 的结构拆分进行中，尚未完成组合级 batch evaluation。当前多标的拒绝 guard 保持有效；V2 Submission/API 仍不得接受固定多券 universe。
+
+**本地验收（Windows PowerShell，在项目根目录执行）：**
+
+```powershell
+python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/test_v1_backtest_context_builder.py
+```
+
+此后再执行完整 V2 Backtest、Paper ledger/FIFO/并发恢复测试。前端 build 暂不属于本阶段。以上命令未由助手执行；当前没有测试通过结论。
