@@ -23,9 +23,9 @@ def _comparison(key, operator, value):
     ]}
 
 
-def _batch_context(symbol, timestamp):
+def _batch_context(symbol, timestamp, run_id="batch-run", snapshot_id="batch-snapshot"):
     return DecisionContext(
-        run_id="batch-run", snapshot_id="batch-snapshot", symbol=symbol,
+        run_id=run_id, snapshot_id=snapshot_id, symbol=symbol,
         timeframe="5m", as_of=timestamp, bar_timestamp=timestamp,
         closed_bar=True, features={}, execution_mode="backtest",
     )
@@ -67,8 +67,8 @@ def test_runner_still_rejects_multi_symbol_execution_before_account_creation(tmp
     runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
     timestamp = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
     contexts = (
-        _batch_context("123001", timestamp),
-        _batch_context("123002", timestamp),
+        _batch_context("123001", timestamp, "guard-run", "not-loaded-yet"),
+        _batch_context("123002", timestamp, "guard-run", "not-loaded-yet"),
     )
 
     with pytest.raises(ValueError, match="仅支持单一可转债标的"):
