@@ -277,6 +277,179 @@ class UnifiedExecutionEngine:
             outcomes.append(self._process_order_bar(order, completed_bar, worker_fence=worker_fence))
         return outcomes
 
+    def evaluate_context(
+        self, context: DecisionContext, *, participation_rate: float = 0.05,
+    ) -> tuple[DecisionContext, DecisionResult]:
+        """Evaluate one prepared context without submitting orders or recording fills.
+
+        Portfolio callers may prepare every context in a timestamp batch from the
+        same pre-trade account snapshot, evaluate them all, then allocate risk before
+        invoking execute_decision for any member.
+        """
+        context = replace(
+            context,
+            risk_state={**dict(context.risk_state), "participation_rate": float(participation_rate)},
+        )
+        return context, self.runtime.evaluate(context)
+
+    def execute_decision(
+        self, context: DecisionContext, decision: DecisionResult, *,
+        account_id: str, future_bars: Sequence[ExecutionBar],
+        order_quantity: int | None = None,
+        participation_rate: float = 0.05, slippage_bps: float = 5.0,
+        fee_rate: float = 0.0005, max_wait_bars: int = 3,
+        worker_fence: Mapping[str, Any] | None = None,
+    ) -> EngineResult:
+            if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
+                return EngineResult(decision, None, None, ())
+            side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
+            pending_orders = self.accounts.list_open_orders(
+                account_id, run_id=context.run_id, symbol=context.symbol,
+            )
+            for pending in pending_orders:
+                pending_side = pending.get("side")
+                if side is OrderSide.SELL and pending_side == OrderSide.BUY.value:
+                    self.accounts.cancel_order(
+                        pending["order_id"],
+                        idempotency_key=(
+                            f'{pending["idempotency_key"]}|cancel-before-risk-reduction|'
+                            f'{context.bar_timestamp.isoformat()}'
+                        ),
+                        worker_fence=worker_fence,
+                    )
+                    continue
+                if pending_side == side.value or (
+                    side is OrderSide.BUY and pending_side == OrderSide.SELL.value
+                ):
+                    return EngineResult(decision, None, pending, ())
+            quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
+            native_decision = decision.evidence.get("native_decision")
+            native_decision = native_decision if isinstance(native_decision, dict) else {}
+            if quantity is None or quantity <= 0:
+                return EngineResult(decision, None, None, ())
+            if side is OrderSide.BUY and isinstance(native_decision.get("entry"), dict):
+                entry_intent = native_decision["entry"]
+                requested_add = entry_intent.get("requested_add_exposure_pct")
+                risk_result = native_decision.get("risk")
+                risk_evidence = (
+                    risk_result.get("evidence", {})
+                    if isinstance(risk_result, dict) else {}
+                )
+                single_exposure_evidence = (
+                    risk_evidence.get("single_bond_position_pct", {})
+                    if isinstance(risk_evidence, dict) else {}
+                )
+                single_limit = (
+                    single_exposure_evidence.get("limit")
+                    if isinstance(single_exposure_evidence, dict) else None
+                )
+                current_exposure = context.risk_state.get("single_bond_position_pct")
+                valid_sizing = (
+                    isinstance(requested_add, (int, float)) and not isinstance(requested_add, bool)
+                    and math.isfinite(float(requested_add)) and float(requested_add) > 0
+                    and isinstance(single_limit, (int, float)) and not isinstance(single_limit, bool)
+                    and math.isfinite(float(single_limit))
+                    and isinstance(current_exposure, (int, float)) and not isinstance(current_exposure, bool)
+                    and math.isfinite(float(current_exposure))
+                )
+                remaining_exposure = (
+                    float(single_limit) - float(current_exposure) if valid_sizing else 0.0
+                )
+                if not valid_sizing or remaining_exposure <= 0 or float(requested_add) > remaining_exposure + 1e-9:
+                    blocked = ExecutionResult(
+                        FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
+                        "REVERSAL_EXPOSURE_SIZING_BLOCKED",
+                        "多周期反转增量仓位缺少有效风险上限证据或超过单债剩余风险额度",
+                        ("REVERSAL_EXPOSURE_SIZING_BLOCKED",),
+                    )
+                    return EngineResult(decision, blocked, None, ())
+                # order_quantity is the caller's maximum quantity under the remaining
+                # account/risk budget. Scale it to this strategy tranche's share of
+                # the remaining single-bond exposure allowance.
+                quantity = scale_reversal_entry_quantity(
+                    int(order_quantity), requested_add_exposure_pct=float(requested_add),
+                    current_exposure_pct=float(current_exposure),
+                    single_bond_limit_pct=float(single_limit), lot_size=10,
+                )
+                if quantity < 10:
+                    blocked = ExecutionResult(
+                        FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
+                        "REVERSAL_TRANCHE_BELOW_LOT_SIZE",
+                        "当前增量仓位低于可转债最小 10 张交易单位",
+                        ("REVERSAL_TRANCHE_BELOW_LOT_SIZE",),
+                    )
+                    return EngineResult(decision, blocked, None, ())
+            elif decision.signal is SignalType.REDUCE and isinstance(native_decision.get("exit"), dict):
+                exit_ratio = native_decision["exit"].get("exit_ratio")
+                if (not isinstance(exit_ratio, (int, float)) or isinstance(exit_ratio, bool)
+                        or not math.isfinite(float(exit_ratio)) or not 0 < float(exit_ratio) <= 1):
+                    blocked = ExecutionResult(
+                        FillStatus.BLOCKED, context.position_quantity, 0, context.position_quantity, (),
+                        "REVERSAL_EXIT_RATIO_INVALID", "分批退出比例缺失或无效",
+                        ("REVERSAL_EXIT_RATIO_INVALID",),
+                    )
+                    return EngineResult(decision, blocked, None, ())
+                quantity = reversal_exit_quantity(
+                    context.position_quantity, exit_ratio=float(exit_ratio), lot_size=10,
+                )
+            if quantity is None or quantity <= 0:
+                return EngineResult(decision, None, None, ())
+            if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
+                raise ValueError("max_wait_bars must be a positive integer")
+            mark = context.features.get("bond_price")
+            if side is OrderSide.BUY and (
+                not isinstance(mark, (int, float)) or isinstance(mark, bool)
+                or not math.isfinite(float(mark)) or mark <= 0
+            ):
+                return EngineResult(decision, None, None, ())
+            # Buy reservation uses the signal-time mark. A sell exit does not require
+            # a trusted signal-time mark; its executable price comes from the next Bar.
+            slip = slippage_bps / 10000.0
+            reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
+            buy_binding = decision.strategy_bindings.get("buy", {})
+            sell_binding = decision.strategy_bindings.get("sell", {})
+            risk_binding = decision.strategy_bindings.get("risk", {})
+            strategy_binding = (
+                risk_binding if decision.reason_code == "MAX_TRADE_LOSS_EXIT"
+                else buy_binding if side is OrderSide.BUY else sell_binding
+            )
+            strategy_version = f'{strategy_binding.get("asset_id", "unknown")}@v{strategy_binding.get("version", 0)}'
+            idempotency = "|".join((
+                context.run_id, context.symbol, context.timeframe,
+                context.bar_timestamp.isoformat(), strategy_version, decision.signal.value,
+            ))
+            try:
+                order = self.accounts.submit_order(
+                    account_id=account_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
+                    symbol=context.symbol, side=side.value, quantity=quantity,
+                    limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
+                    signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
+                    participation_rate=participation_rate, slippage_bps=slippage_bps,
+                    max_wait_bars=max_wait_bars,
+                    decision_reason_code=decision.reason_code,
+                    worker_fence=worker_fence,
+                )
+            except BuyReservationError as exc:
+                blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
+                                          exc.code, str(exc), (exc.code,))
+                return EngineResult(decision, blocked, None, ())
+            fills = []
+            execution = None
+            # Process only the first subsequent completed Bar. Partial/unfilled
+            # quantity remains open and can be advanced by later completed Bars.
+            first_bar = next((
+                bar for bar in future_bars
+                if bar.timestamp > context.bar_timestamp and bar.is_closed
+            ), None)
+            if first_bar is not None:
+                outcome = self._process_order_bar(order, first_bar, worker_fence=worker_fence)
+                order = outcome["order"]
+                execution = outcome["execution"]
+                fills.extend(outcome["fills"])
+            else:
+                order = self.accounts.get_order(order["order_id"])
+            return EngineResult(decision, execution, order, tuple(fills))
+
     def process_bar(self, context: DecisionContext, *, account_id: str,
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
@@ -284,160 +457,15 @@ class UnifiedExecutionEngine:
                     worker_fence: Mapping[str, Any] | None = None) -> EngineResult:
         if context.execution_mode == "paper":
             context = self.prepare_account_context(context, account_id)
-        context = replace(
-            context,
-            risk_state={**dict(context.risk_state), "participation_rate": float(participation_rate)},
+        context, decision = self.evaluate_context(
+            context, participation_rate=participation_rate,
         )
-        decision = self.runtime.evaluate(context)
-        if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
-            return EngineResult(decision, None, None, ())
-        side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
-        pending_orders = self.accounts.list_open_orders(
-            account_id, run_id=context.run_id, symbol=context.symbol,
+        return self.execute_decision(
+            context, decision, account_id=account_id, future_bars=future_bars,
+            order_quantity=order_quantity, participation_rate=participation_rate,
+            slippage_bps=slippage_bps, fee_rate=fee_rate,
+            max_wait_bars=max_wait_bars, worker_fence=worker_fence,
         )
-        for pending in pending_orders:
-            pending_side = pending.get("side")
-            if side is OrderSide.SELL and pending_side == OrderSide.BUY.value:
-                self.accounts.cancel_order(
-                    pending["order_id"],
-                    idempotency_key=(
-                        f'{pending["idempotency_key"]}|cancel-before-risk-reduction|'
-                        f'{context.bar_timestamp.isoformat()}'
-                    ),
-                    worker_fence=worker_fence,
-                )
-                continue
-            if pending_side == side.value or (
-                side is OrderSide.BUY and pending_side == OrderSide.SELL.value
-            ):
-                return EngineResult(decision, None, pending, ())
-        quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
-        native_decision = decision.evidence.get("native_decision")
-        native_decision = native_decision if isinstance(native_decision, dict) else {}
-        if quantity is None or quantity <= 0:
-            return EngineResult(decision, None, None, ())
-        if side is OrderSide.BUY and isinstance(native_decision.get("entry"), dict):
-            entry_intent = native_decision["entry"]
-            requested_add = entry_intent.get("requested_add_exposure_pct")
-            risk_result = native_decision.get("risk")
-            risk_evidence = (
-                risk_result.get("evidence", {})
-                if isinstance(risk_result, dict) else {}
-            )
-            single_exposure_evidence = (
-                risk_evidence.get("single_bond_position_pct", {})
-                if isinstance(risk_evidence, dict) else {}
-            )
-            single_limit = (
-                single_exposure_evidence.get("limit")
-                if isinstance(single_exposure_evidence, dict) else None
-            )
-            current_exposure = context.risk_state.get("single_bond_position_pct")
-            valid_sizing = (
-                isinstance(requested_add, (int, float)) and not isinstance(requested_add, bool)
-                and math.isfinite(float(requested_add)) and float(requested_add) > 0
-                and isinstance(single_limit, (int, float)) and not isinstance(single_limit, bool)
-                and math.isfinite(float(single_limit))
-                and isinstance(current_exposure, (int, float)) and not isinstance(current_exposure, bool)
-                and math.isfinite(float(current_exposure))
-            )
-            remaining_exposure = (
-                float(single_limit) - float(current_exposure) if valid_sizing else 0.0
-            )
-            if not valid_sizing or remaining_exposure <= 0 or float(requested_add) > remaining_exposure + 1e-9:
-                blocked = ExecutionResult(
-                    FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
-                    "REVERSAL_EXPOSURE_SIZING_BLOCKED",
-                    "多周期反转增量仓位缺少有效风险上限证据或超过单债剩余风险额度",
-                    ("REVERSAL_EXPOSURE_SIZING_BLOCKED",),
-                )
-                return EngineResult(decision, blocked, None, ())
-            # order_quantity is the caller's maximum quantity under the remaining
-            # account/risk budget. Scale it to this strategy tranche's share of
-            # the remaining single-bond exposure allowance.
-            quantity = scale_reversal_entry_quantity(
-                int(order_quantity), requested_add_exposure_pct=float(requested_add),
-                current_exposure_pct=float(current_exposure),
-                single_bond_limit_pct=float(single_limit), lot_size=10,
-            )
-            if quantity < 10:
-                blocked = ExecutionResult(
-                    FillStatus.BLOCKED, int(order_quantity or 0), 0, int(order_quantity or 0), (),
-                    "REVERSAL_TRANCHE_BELOW_LOT_SIZE",
-                    "当前增量仓位低于可转债最小 10 张交易单位",
-                    ("REVERSAL_TRANCHE_BELOW_LOT_SIZE",),
-                )
-                return EngineResult(decision, blocked, None, ())
-        elif decision.signal is SignalType.REDUCE and isinstance(native_decision.get("exit"), dict):
-            exit_ratio = native_decision["exit"].get("exit_ratio")
-            if (not isinstance(exit_ratio, (int, float)) or isinstance(exit_ratio, bool)
-                    or not math.isfinite(float(exit_ratio)) or not 0 < float(exit_ratio) <= 1):
-                blocked = ExecutionResult(
-                    FillStatus.BLOCKED, context.position_quantity, 0, context.position_quantity, (),
-                    "REVERSAL_EXIT_RATIO_INVALID", "分批退出比例缺失或无效",
-                    ("REVERSAL_EXIT_RATIO_INVALID",),
-                )
-                return EngineResult(decision, blocked, None, ())
-            quantity = reversal_exit_quantity(
-                context.position_quantity, exit_ratio=float(exit_ratio), lot_size=10,
-            )
-        if quantity is None or quantity <= 0:
-            return EngineResult(decision, None, None, ())
-        if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
-            raise ValueError("max_wait_bars must be a positive integer")
-        mark = context.features.get("bond_price")
-        if side is OrderSide.BUY and (
-            not isinstance(mark, (int, float)) or isinstance(mark, bool)
-            or not math.isfinite(float(mark)) or mark <= 0
-        ):
-            return EngineResult(decision, None, None, ())
-        # Buy reservation uses the signal-time mark. A sell exit does not require
-        # a trusted signal-time mark; its executable price comes from the next Bar.
-        slip = slippage_bps / 10000.0
-        reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
-        buy_binding = decision.strategy_bindings.get("buy", {})
-        sell_binding = decision.strategy_bindings.get("sell", {})
-        risk_binding = decision.strategy_bindings.get("risk", {})
-        strategy_binding = (
-            risk_binding if decision.reason_code == "MAX_TRADE_LOSS_EXIT"
-            else buy_binding if side is OrderSide.BUY else sell_binding
-        )
-        strategy_version = f'{strategy_binding.get("asset_id", "unknown")}@v{strategy_binding.get("version", 0)}'
-        idempotency = "|".join((
-            context.run_id, context.symbol, context.timeframe,
-            context.bar_timestamp.isoformat(), strategy_version, decision.signal.value,
-        ))
-        try:
-            order = self.accounts.submit_order(
-                account_id=account_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
-                symbol=context.symbol, side=side.value, quantity=quantity,
-                limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
-                signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
-                participation_rate=participation_rate, slippage_bps=slippage_bps,
-                max_wait_bars=max_wait_bars,
-                decision_reason_code=decision.reason_code,
-                worker_fence=worker_fence,
-            )
-        except BuyReservationError as exc:
-            blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
-                                      exc.code, str(exc), (exc.code,))
-            return EngineResult(decision, blocked, None, ())
-        fills = []
-        execution = None
-        # Process only the first subsequent completed Bar. Partial/unfilled
-        # quantity remains open and can be advanced by later completed Bars.
-        first_bar = next((
-            bar for bar in future_bars
-            if bar.timestamp > context.bar_timestamp and bar.is_closed
-        ), None)
-        if first_bar is not None:
-            outcome = self._process_order_bar(order, first_bar, worker_fence=worker_fence)
-            order = outcome["order"]
-            execution = outcome["execution"]
-            fills.extend(outcome["fills"])
-        else:
-            order = self.accounts.get_order(order["order_id"])
-        return EngineResult(decision, execution, order, tuple(fills))
 
 
 class HistoricalBacktestAdapter:
