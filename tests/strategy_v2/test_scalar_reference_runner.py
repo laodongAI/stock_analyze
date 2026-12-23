@@ -8,7 +8,10 @@ from scalar_reference_runner import (
     SCALAR_REFERENCE_BASELINE_COMMIT,
     ScalarReferenceBacktestRunner,
 )
-from scalar_reference_engine import ScalarReferenceExecutionEngine
+from scalar_reference_engine import (
+    SCALAR_ENGINE_BASELINE_COMMIT,
+    ScalarReferenceExecutionEngine,
+)
 
 
 def test_scalar_reference_is_not_the_current_runner_or_engine():
@@ -19,6 +22,8 @@ def test_scalar_reference_is_not_the_current_runner_or_engine():
     assert ScalarReferenceExecutionEngine is not UnifiedExecutionEngine
     assert not issubclass(ScalarReferenceExecutionEngine, UnifiedExecutionEngine)
     assert SCALAR_REFERENCE_BASELINE_COMMIT == "8115d03427da64f1561508d0d40688c32d4dba9d"
+    assert SCALAR_ENGINE_BASELINE_COMMIT == SCALAR_REFERENCE_BASELINE_COMMIT
+    assert "ScalarReferenceExecutionEngine(" in getsource(ScalarReferenceBacktestRunner.__init__)
 
 
 def test_scalar_reference_keeps_pre_batch_per_bar_orchestration():
