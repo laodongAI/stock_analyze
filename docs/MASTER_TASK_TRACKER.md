@@ -1181,3 +1181,10 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 ```
 
 该测试通过后，下一增量先建立固定输入包 schema/hash 与双数据库执行 fixture，再接入 decisions/evidence/orders/fills/cash/frozen/FIFO/equity/report 的字段级 parity diff。多标的 guard 保持不变。未运行 pytest、前端 build 或 GitHub Actions。
+
+**Scalar oracle 深化：历史执行引擎独立恢复**
+- 静态复核发现仅复制旧 Runner 仍会经当前 `UnifiedExecutionEngine.process_bar()` 委托到当前 `evaluate_context()/execute_decision()`，这不足以恢复真正独立的旧执行路径。
+- 已进一步从相同历史基线 `8115d03427da64f1561508d0d40688c32d4dba9d` 恢复 `UnifiedExecutionEngine`，新增 `tests/strategy_v2/scalar_reference_engine.py` 并重命名为 `ScalarReferenceExecutionEngine`；其 `process_bar()` 保留历史的直接 `StrategyRuntime.evaluate()` → 订单冲突/预留/执行流程，不调用当前拆分方法。
+- `ScalarReferenceBacktestRunner` 已改为实例化该历史引擎。Runner 与 Engine 均为测试专用副本，当前应用 Runner/Engine 不被引用；StrategyRuntime、ExecutionModel、Repository 和数据库驱动仍作为底层确定性依赖共享代码，但每次 parity 执行必须分别实例化并使用不同 DB/runtime。
+- 独立性契约测试已增强：检查 Runner 与 Engine 均非当前类子类，Runner 逐 Bar 调用历史 engine，历史 engine 直接调用 runtime.evaluate，且 reference 模块不导入当前 Runner/Engine。
+- **重要限制：** 当前恢复的是 timestamp-batch / evaluate-execute 拆分前的编排与执行引擎；StrategyRuntime 和 ExecutionModel 使用当前版本，因此在真正双跑前仍需盘点这两个依赖从历史基线至今的行为变化，并将必要的安全修复显式纳入两侧。尚未生成固定输入基准或 parity diff。
