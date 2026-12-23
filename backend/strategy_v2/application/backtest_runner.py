@@ -773,7 +773,7 @@ class BacktestRunner:
     ) -> dict:
         """The signal-time buy ceiling is independent of subsequent execution bars."""
         unavailable = {"status": "DATA_UNAVAILABLE", "max_quantity": 0}
-        if not isinstance(risk_policy, Mapping):
+        if not isinstance(risk_policy, Mapping) or not isinstance(account_state, Mapping):
             return unavailable
         values = (
             risk_policy.get("max_trade_loss_pct"), risk_policy.get("stop_loss_pct"),
@@ -783,15 +783,25 @@ class BacktestRunner:
         )
         if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
             return unavailable
-        (max_trade, stop_loss, single_cap, total_cap, price, equity, market_value,
-         cash, frozen, fee, bps) = (as_decimal(v, "买入预算参数") for v in values)
-        if not (0 < stop_loss <= max_trade <= 2 and 0 < single_cap <= 100
-                and 0 < total_cap <= 100 and price > 0 and equity > 0
-                and min(market_value, cash, frozen) >= 0 and 0 <= fee < 1 and 0 <= bps < 10000):
+        try:
+            (max_trade, stop_loss, single_cap, total_cap, price, equity, market_value,
+             cash, frozen, fee, bps) = (as_decimal(v, "买入预算参数") for v in values)
+        except (TypeError, ValueError):
+            return unavailable
+        hundred = as_decimal(100, "百分比基数")
+        lot = 10
+        lot_decimal = as_decimal(lot, "可转债整手数量")
+        zero = as_decimal(0, "零")
+        one = as_decimal(1, "一")
+        if not (zero < stop_loss <= max_trade <= 2 and zero < single_cap <= hundred
+                and zero < total_cap <= hundred and price > zero and equity > zero
+                and min(market_value, cash, frozen) >= zero and zero <= fee < one and zero <= bps < 10000):
             return unavailable
         current_quantity = 0
-        average_entry = 0.0
+        average_entry = zero
         if current_position is not None:
+            if not isinstance(current_position, Mapping):
+                return unavailable
             raw_quantity = current_position.get("quantity")
             raw_average = current_position.get("average_price")
             if (not isinstance(raw_quantity, int) or isinstance(raw_quantity, bool)
@@ -800,26 +810,26 @@ class BacktestRunner:
                     or float(raw_average) <= 0):
                 return unavailable
             current_quantity = raw_quantity
-            average_entry = float(raw_average)
-        slip = bps / 10000
-        stop = price * (1 - stop_loss / 100)
+            average_entry = as_decimal(raw_average, "持仓均价")
+        slip = bps / as_decimal(10000, "基点换算")
+        stop = price * (one - stop_loss / hundred)
         budget = buy_budget(equity=equity, price=price, stop=stop, commission_rate=fee,
-                            slippage_rate=slip, risk_fraction=max_trade / 100)
-        reserve = price * (1 + slip)
-        existing_stop_risk = max(0.0, average_entry - stop) * current_quantity
-        remaining_risk_budget = max(0.0, float(budget.budget) - existing_stop_risk)
-        risk_per_new_bond = max(0.0, price - stop)
+                            slippage_rate=slip, risk_fraction=max_trade / hundred)
+        reserve = price * (one + slip)
+        existing_stop_risk = max(zero, average_entry - stop) * current_quantity
+        remaining_risk_budget = max(zero, budget.budget - existing_stop_risk)
+        risk_per_new_bond = max(zero, price - stop)
         stop_risk_ceiling = (
-            int((remaining_risk_budget / risk_per_new_bond) // 10) * 10
-            if risk_per_new_bond > 0 else 0
+            int((remaining_risk_budget / risk_per_new_bond) // lot_decimal) * lot
+            if risk_per_new_bond > zero else 0
         )
         current_position_value = current_quantity * price
-        remaining_single_bond_value = max(0.0, equity * single_cap / 100 - current_position_value)
+        remaining_single_bond_value = max(zero, equity * single_cap / hundred - current_position_value)
         ceilings = {
             "stop_risk": min(budget.max_quantity, stop_risk_ceiling),
-            "single_bond": int(remaining_single_bond_value // (reserve * 10)) * 10,
-            "portfolio": int(max(0, equity * total_cap / 100 - market_value - frozen) // (reserve * 10)) * 10,
-            "cash": int(max(0, cash - frozen) // (reserve * (1 + fee) * 10)) * 10,
+            "single_bond": int(remaining_single_bond_value // (reserve * lot_decimal)) * lot,
+            "portfolio": int(max(zero, equity * total_cap / hundred - market_value - frozen) // (reserve * lot_decimal)) * lot,
+            "cash": int(max(zero, cash - frozen) // (reserve * (one + fee) * lot_decimal)) * lot,
         }
         quantity = min(ceilings.values())
         return {
