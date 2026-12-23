@@ -428,8 +428,15 @@ class BacktestRunner:
                 if quantity is not None:
                     quantity = (quantity // 10) * 10
                 valid_quantity = isinstance(quantity, int) and quantity >= 10
-                outcome = self.engine.process_bar(
-                    execution_context, account_id=account["account_id"], future_bars=future_bars,
+                # Decision evaluation is deliberately separated from order/Fill
+                # side effects. A timestamp-batch runner can evaluate every member
+                # against one pre-trade snapshot before it calls execute_decision.
+                execution_context, decision = self.engine.evaluate_context(
+                    execution_context, participation_rate=participation_rate,
+                )
+                outcome = self.engine.execute_decision(
+                    execution_context, decision, account_id=account["account_id"],
+                    future_bars=future_bars,
                     order_quantity=quantity if valid_quantity else None,
                     participation_rate=participation_rate, slippage_bps=slippage_bps,
                     fee_rate=fee_rate, max_wait_bars=1,
