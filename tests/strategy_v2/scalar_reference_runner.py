@@ -11,7 +11,7 @@ from backend.domains.trading.account_risk import v2_exposure
 from backend.domains.trading.order_risk import as_decimal, buy_budget
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
-from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
+from tests.strategy_v2.scalar_reference_engine import ScalarReferenceExecutionEngine
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
@@ -126,7 +126,7 @@ class ScalarReferenceBacktestRunner:
         self.accounts = accounts
         self.reports = reports
         self.runs = BacktestRunRepository(accounts.database_path)
-        self.engine = UnifiedExecutionEngine(
+        self.engine = ScalarReferenceExecutionEngine(
             runtime or StrategyRuntime(SQLiteStrategyRepository(accounts.database_path), suites),
             NextBarExecutionModel(), accounts,
         )
