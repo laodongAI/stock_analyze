@@ -24,7 +24,7 @@ from backend.strategy_v2.domain.account_state import build_account_state_snapsho
 
 
 @dataclass(frozen=True, slots=True)
-class ScalarReferenceEngineResult:
+class ScalarReferenceScalarReferenceEngineResult:
     decision: DecisionResult
     execution: ExecutionResult | None
     order: dict | None
@@ -289,7 +289,7 @@ class ScalarReferenceExecutionEngine:
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
                     fee_rate: float = 0.0005, max_wait_bars: int = 3,
-                    worker_fence: Mapping[str, Any] | None = None) -> ScalarReferenceEngineResult:
+                    worker_fence: Mapping[str, Any] | None = None) -> ScalarReferenceScalarReferenceEngineResult:
         if context.execution_mode == "paper":
             context = self.prepare_account_context(context, account_id)
         context = replace(
@@ -298,7 +298,7 @@ class ScalarReferenceExecutionEngine:
         )
         decision = self.runtime.evaluate(context)
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
-            return ScalarReferenceEngineResult(decision, None, None, ())
+            return ScalarReferenceScalarReferenceEngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
         pending_orders = self.accounts.list_open_orders(
             account_id, run_id=context.run_id, symbol=context.symbol,
@@ -318,12 +318,12 @@ class ScalarReferenceExecutionEngine:
             if pending_side == side.value or (
                 side is OrderSide.BUY and pending_side == OrderSide.SELL.value
             ):
-                return EngineResult(decision, None, pending, ())
+                return ScalarReferenceEngineResult(decision, None, pending, ())
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
         native_decision = decision.evidence.get("native_decision")
         native_decision = native_decision if isinstance(native_decision, dict) else {}
         if quantity is None or quantity <= 0:
-            return EngineResult(decision, None, None, ())
+            return ScalarReferenceEngineResult(decision, None, None, ())
         if side is OrderSide.BUY and isinstance(native_decision.get("entry"), dict):
             entry_intent = native_decision["entry"]
             requested_add = entry_intent.get("requested_add_exposure_pct")
@@ -359,7 +359,7 @@ class ScalarReferenceExecutionEngine:
                     "多周期反转增量仓位缺少有效风险上限证据或超过单债剩余风险额度",
                     ("REVERSAL_EXPOSURE_SIZING_BLOCKED",),
                 )
-                return EngineResult(decision, blocked, None, ())
+                return ScalarReferenceEngineResult(decision, blocked, None, ())
             # order_quantity is the caller's maximum quantity under the remaining
             # account/risk budget. Scale it to this strategy tranche's share of
             # the remaining single-bond exposure allowance.
@@ -375,7 +375,7 @@ class ScalarReferenceExecutionEngine:
                     "当前增量仓位低于可转债最小 10 张交易单位",
                     ("REVERSAL_TRANCHE_BELOW_LOT_SIZE",),
                 )
-                return EngineResult(decision, blocked, None, ())
+                return ScalarReferenceEngineResult(decision, blocked, None, ())
         elif decision.signal is SignalType.REDUCE and isinstance(native_decision.get("exit"), dict):
             exit_ratio = native_decision["exit"].get("exit_ratio")
             if (not isinstance(exit_ratio, (int, float)) or isinstance(exit_ratio, bool)
@@ -385,12 +385,12 @@ class ScalarReferenceExecutionEngine:
                     "REVERSAL_EXIT_RATIO_INVALID", "分批退出比例缺失或无效",
                     ("REVERSAL_EXIT_RATIO_INVALID",),
                 )
-                return EngineResult(decision, blocked, None, ())
+                return ScalarReferenceEngineResult(decision, blocked, None, ())
             quantity = reversal_exit_quantity(
                 context.position_quantity, exit_ratio=float(exit_ratio), lot_size=10,
             )
         if quantity is None or quantity <= 0:
-            return EngineResult(decision, None, None, ())
+            return ScalarReferenceEngineResult(decision, None, None, ())
         if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
             raise ValueError("max_wait_bars must be a positive integer")
         mark = context.features.get("bond_price")
@@ -398,7 +398,7 @@ class ScalarReferenceExecutionEngine:
             not isinstance(mark, (int, float)) or isinstance(mark, bool)
             or not math.isfinite(float(mark)) or mark <= 0
         ):
-            return EngineResult(decision, None, None, ())
+            return ScalarReferenceEngineResult(decision, None, None, ())
         # Buy reservation uses the signal-time mark. A sell exit does not require
         # a trusted signal-time mark; its executable price comes from the next Bar.
         slip = slippage_bps / 10000.0
@@ -429,7 +429,7 @@ class ScalarReferenceExecutionEngine:
         except BuyReservationError as exc:
             blocked = ExecutionResult(FillStatus.BLOCKED, quantity, 0, quantity, (),
                                       exc.code, str(exc), (exc.code,))
-            return EngineResult(decision, blocked, None, ())
+            return ScalarReferenceEngineResult(decision, blocked, None, ())
         fills = []
         execution = None
         # Process only the first subsequent completed Bar. Partial/unfilled
@@ -445,15 +445,15 @@ class ScalarReferenceExecutionEngine:
             fills.extend(outcome["fills"])
         else:
             order = self.accounts.get_order(order["order_id"])
-        return EngineResult(decision, execution, order, tuple(fills))
+        return ScalarReferenceEngineResult(decision, execution, order, tuple(fills))
 
 
 class HistoricalBacktestAdapter:
-    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+    def __init__(self, engine: ScalarReferenceExecutionEngine) -> None:
         self.engine = engine
 
     def process_bar(self, context: DecisionContext, *, account_id: str,
-                    completed_bar: ExecutionBar, **kwargs) -> EngineResult:
+                    completed_bar: ExecutionBar, **kwargs) -> ScalarReferenceEngineResult:
         if context.execution_mode != "backtest":
             raise ValueError("HistoricalBacktestAdapter requires backtest-mode context")
         if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
@@ -468,17 +468,17 @@ class HistoricalBacktestAdapter:
         result = self.engine.process_bar(
             context, account_id=account_id, future_bars=(), **kwargs,
         )
-        return EngineResult(
+        return ScalarReferenceEngineResult(
             result.decision, result.execution, result.order, result.fills, tuple(pending),
         )
 
 
 class RealtimePaperAdapter:
-    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+    def __init__(self, engine: ScalarReferenceExecutionEngine) -> None:
         self.engine = engine
 
     def process_completed_bar(self, context: DecisionContext, *, account_id: str,
-                              completed_bar: ExecutionBar, **kwargs) -> EngineResult:
+                              completed_bar: ExecutionBar, **kwargs) -> ScalarReferenceEngineResult:
         if context.execution_mode != "paper":
             raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
         if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
@@ -493,6 +493,6 @@ class RealtimePaperAdapter:
             context, account_id=account_id, future_bars=(),
             worker_fence=worker_fence, **kwargs,
         )
-        return EngineResult(
+        return ScalarReferenceEngineResult(
             result.decision, result.execution, result.order, result.fills, tuple(pending),
         )
