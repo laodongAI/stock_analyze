@@ -165,3 +165,87 @@
 - 页面明确显示“单券模式”，不要给 V2 任务提交接口传 codes。
 - 组合/多选只在已有 V1 组合回测能力中使用，并明确其引擎/成交语义，不得宣称与 V2 Runner 等价。
 - 研究回测不等于生产策略审批，任何不通过 parity/risk gate 的策略仍禁止自动 Paper 或真实交易。
+
+
+## 11. 2026-12-23 单券 Parity 与 Timestamp Batch 实施门禁补充
+
+审查基线：`main` / `6b89a4578c74db5715220bdbaf2dc021c88f3c30`。
+
+### 11.1 当前实现事实（不是完成状态）
+
+- Runner 已按 timestamp 分组，但随后展平为 `(timestamp, symbol)` 并逐 context 处理。
+- 当前每个 context 单独读取账户、更新 Mark、写 equity snapshot、构建 account snapshot、调用一元素 `evaluate_batch()`，随后立即执行订单/Fill。
+- 因此相同 timestamp 的第二只债券可能看到第一只债券订单/成交后的账户状态；不是统一 pre-trade snapshot。
+- 每个 context 都尝试写同一账户 timestamp 的 equity snapshot；尚未实现严格一批次一份组合快照。
+- `UnifiedExecutionEngine.evaluate_batch()` 目前只做输入一致性检查、symbol 排序和逐项 runtime.evaluate；没有组合资金分配，也没有 runtime 状态推进的批次原子性/重试语义。
+- 订单执行仍逐 symbol 发生。稳定排序不等于顺序无关，现金分配仍可能受到先执行 symbol 影响。
+- 多标的 guard 保持有效；正式 V2 Runner、Submission、API 和 UI 不得提前开放多标的。
+
+### 11.2 单券完整 Parity：独立 Oracle 要求
+
+禁止将同一 Runner 的 batch wrapper 与 scalar wrapper 比较后称为端到端 parity；禁止共享同一执行实现生成 expected 与 actual。
+
+先从 timestamp batch 改造前的独立 scalar 执行路径恢复 reference harness，或在该历史 revision 建立可复现基准执行器。若无法恢复独立路径，先解决 reference 的可执行性，不得手工编造 expected 结果。
+
+固定输入包必须绑定 suite snapshot、四类策略版本/hash、contexts、行情 Bar、feature revision、as_of/closed_bar、下一根可执行 Bar、starting cash、费率/滑点/参与率及初始账户状态。Expected 和 actual 在独立 DB/runtime 执行。
+
+必须逐层比较：
+1. 决策：symbol/timeframe/timestamp、signal、reason_code/reason。
+2. 决策证据：truth/reasons、native decision、strategy bindings、risk state、feature/market snapshot、证据 hash。
+3. 订单：side、quantity、limit、状态、拒绝码、幂等键、signal timestamp。
+4. 成交：timestamp、side、quantity、price、fee、slippage、order lineage。
+5. 现金：逐决策 cash、available cash、frozen cash、reserve/release 事件。
+6. FIFO：lot lineage、分配数量、entry/exit fill、realized PnL、open lots。
+7. 权益曲线：逐 timestamp cash/frozen/market value/equity/peak/drawdown/quality/revision。
+8. 报告指标：return、drawdown、trade loss、fees、fill/trade count、ledger/FIFO reconciliation、blockers。
+
+规范化后输出所有字段级 mismatch path。时间统一 ISO、Decimal 统一规范字符串、映射键排序；仅显式允许的浮点指标可设容差。订单/成交数量、资金冻结、FIFO 数量、证据身份必须精确一致。
+
+场景至少覆盖：无交易、买卖完整往返、部分成交、未成交/撤单、冻结资金、已有持仓加仓、风险拒绝、末 Bar 未成交、跨交易日。每组使用独立数据库与 runtime。Windows 本机 pytest 结果由用户运行并回传。
+
+### 11.3 Timestamp Batch：Prepare → Evaluate → Allocate → Execute/Commit
+
+**Prepare（无交易副作用）**
+- 按 timestamp 分组，验证唯一的 (symbol,timeframe,timestamp)。
+- 收齐批次内所有 completed Bar 的可信 Mark，验证 timestamp/source/source_revision/price_basis/freshness。
+- 账户账本只读取一次，冻结 cash、frozen_cash、positions、FIFO lots、open orders、ledger/equity revision。
+- 对账户所有持仓验证同 timestamp Mark；任何 Mark 缺失或不可信，组合 market value/equity=UNKNOWN，禁止新增风险，不得回退旧价。
+- 生成不可变 `PreTradePortfolioSnapshot`，含 account/run/suite/timestamp、ledger/equity revision、positions、marks、cash/frozen、open orders、FIFO digest、content hash。所有 DecisionContext 引用相同 snapshot identity/hash。
+
+**Evaluate（纯决策）**
+- 全批评估，不提交订单、不预留资金、不撤单、不写 Fill。
+- runtime 跨 Bar signal state 必须有原子提交和幂等重试语义，批次失败不能留下部分 symbol 已推进状态。
+- 输入顺序打乱不能改变每个 symbol 的决策/证据；evidence 绑定共享 snapshot hash。
+
+**Allocate（纯组合分配）**
+- 先处理 SELL/REDUCE 等风险降低决策，再处理 BUY。
+- 新增风险候选按冻结策略 rank 排序；无 rank 时采用明确、版本化的 deterministic tie-break，不能依赖输入遍历顺序。
+- 统一计算风险预算、单券/组合仓位上限、现金/冻结资金、费用/滑点、整手、参与率。
+- 资金预留总量不得超过 pre-trade 可用资金；每个候选记录分配量、排序依据、缩量/拒绝原因和剩余预算。
+- allocation plan 必须为纯函数输出，输入相同 snapshot+decisions+policy 得到完全相同结果。
+
+**Execute/Commit（事务副作用）**
+- 账户级锁/CAS 校验 ledger revision；revision 变化则整批重算，禁止使用过期 allocation。
+- 订单、资金预留、Fill、FIFO lot、现金冻结/释放保持一致事务语义；幂等键绑定 run/snapshot/timestamp/symbol/strategy version。
+- 每个 symbol 只消费自身下一根 completed Bar，future key 为 (symbol, signal_timestamp)。
+- 每批仅写一份账户级 equity snapshot，且包含所有持仓同 timestamp 可信 Mark；缺失 mark 则质量降级并禁止增加风险。
+- 持久化 batch_id、snapshot hash、allocation plan hash、游标和提交结果；恢复时先对账，禁止重复订单/Fill/equity snapshot。
+
+### 11.4 顺序无关、并发与恢复门禁
+
+同一输入至少以原序、逆序、固定随机种子 shuffle 执行；比较 decisions/evidence/allocation/orders/fills/cash/frozen/FIFO/equity/report hash。业务优先级和 tie-break 必须明确、版本化。
+
+必须测试多标的同时买入竞争现金、买卖同批、冻结订单与撤单释放、并发提交、账户 revision/CAS、部分成交、重复/乱序 Bar、成交撤单竞态，以及在 Prepare/Evaluate/Allocate/Reserve/Fill commit/Equity commit 各阶段崩溃后的真实数据库重启恢复。恢复后对账账户、现金、冻结、订单、成交、FIFO、批次游标、权益和报告 lineage；mock 测试不足以关闭门禁。
+
+### 11.5 严格实施顺序
+
+1. 独立 scalar oracle 与固定输入基准。
+2. 单券完整 parity。
+3. Prepare 与不可变 pre-trade snapshot，单券重新 parity。
+4. Evaluate 与 runtime 状态原子性/幂等。
+5. 纯 Allocate 与输入顺序无关测试。
+6. Execute/Commit 与单 timestamp equity snapshot。
+7. 组合账本/FIFO、并发、崩溃恢复门禁。
+8. 以上全部通过后，才评估移除多标的 guard；再单独扩展 Submission/Job/Worker/API/UI。
+
+不得以“evaluate_batch 能接收多个 context”作为组合回测完成证据。
