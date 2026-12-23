@@ -26,6 +26,7 @@ class FeatureSpec:
     golden_vector_status: str = "pending"
     unit_semantics: str = ""
     allowed_values: tuple[str, ...] = ()
+    warmup_required: bool = True
 
     def __post_init__(self) -> None:
         if not self.feature_id.strip() or not self.semantic_version.strip():
@@ -36,8 +37,14 @@ class FeatureSpec:
             raise ValueError(f"feature inputs are required: {self.feature_id}")
         if not self.formula.strip() or not self.window_semantics.strip():
             raise ValueError(f"formula and window semantics are required: {self.feature_id}")
-        if self.warmup_bars < 1:
-            raise ValueError(f"warmup_bars must be positive: {self.feature_id}")
+        if type(self.warmup_bars) is not int or self.warmup_bars < 0:
+            raise ValueError(f"warmup_bars must be a non-negative integer: {self.feature_id}")
+        if type(self.warmup_required) is not bool:
+            raise ValueError(f"warmup_required must be boolean: {self.feature_id}")
+        if self.warmup_required and self.warmup_bars < 1:
+            raise ValueError(f"computed feature requires positive warmup_bars: {self.feature_id}")
+        if not self.warmup_required and self.warmup_bars != 0:
+            raise ValueError(f"source-field feature must use zero warmup_bars: {self.feature_id}")
         if self.output_type not in {"number", "boolean", "string"}:
             raise ValueError(f"unsupported output type: {self.feature_id}")
         if self.output_type != "number" and self.value_range is not None:
@@ -291,6 +298,7 @@ def build_multi_timeframe_indicator_feature_specs(
                 parameters=(),
                 unit="volume" if raw_key == "volume" else "price",
                 warmup_bars=0,
+                warmup_required=False,
                 window_semantics="Latest completed source-timeframe OHLCV bar; never read a forming bar.",
                 missing_policy="unknown",
                 implementation_version="v2-mtf-bar-fields-1",
