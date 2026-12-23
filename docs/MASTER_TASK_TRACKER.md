@@ -1188,3 +1188,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `ScalarReferenceBacktestRunner` 已改为实例化该历史引擎。Runner 与 Engine 均为测试专用副本，当前应用 Runner/Engine 不被引用；StrategyRuntime、ExecutionModel、Repository 和数据库驱动仍作为底层确定性依赖共享代码，但每次 parity 执行必须分别实例化并使用不同 DB/runtime。
 - 独立性契约测试已增强：检查 Runner 与 Engine 均非当前类子类，Runner 逐 Bar 调用历史 engine，历史 engine 直接调用 runtime.evaluate，且 reference 模块不导入当前 Runner/Engine。
 - **重要限制：** 当前恢复的是 timestamp-batch / evaluate-execute 拆分前的编排与执行引擎；StrategyRuntime 和 ExecutionModel 使用当前版本，因此在真正双跑前仍需盘点这两个依赖从历史基线至今的行为变化，并将必要的安全修复显式纳入两侧。尚未生成固定输入基准或 parity diff。
+**Reference 包导入与类型隔离修正：**
+- 为适配当前测试目录不是 Python package 的布局，reference Runner 使用 pytest 将测试目录加入 import path 后的模块导入（`from scalar_reference_engine import ...`），避免依赖不存在的 `tests/__init__.py`。
+- 历史引擎中的 EngineResult 与 Adapter 类型注解统一重命名为 ScalarReferenceEngineResult / ScalarReferenceExecutionEngine，避免测试 reference 与正式引擎类型混淆。
+- 修复 reference Runner 模块文档字符串的换行格式。
