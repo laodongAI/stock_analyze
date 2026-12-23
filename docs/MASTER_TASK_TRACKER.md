@@ -1143,3 +1143,17 @@ python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/
 **下一步固定顺序：** 独立 scalar oracle → 单券完整 parity → Prepare → Evaluate → Allocate → Execute/Commit → 组合账本/FIFO → 并发/恢复 → 最后评估 guard。
 
 本次只完成代码审计与详细规格补充，不宣称 parity 或真正 timestamp batch 已实现/验收。未运行 pytest、前端 build 或 GitHub Actions；后续只在 main 修改，Windows 本地验收由用户执行并回传日志。
+
+
+### 2026-12-23 本机回归：止损原因码被紧急绕过路径覆盖
+
+**用户本机结果：** `test_backtest_runner.py` + `test_v1_backtest_context_builder.py`：45 passed、1 failed。失败为 `test_runner_derives_stop_trigger_from_paper_position_not_context_risk`，预期 `MAX_TRADE_LOSS_EXIT`，实际 `RISK_EMERGENCY_EXIT_FEATURE_BYPASS`。
+
+**根因：** `StrategyRuntime.evaluate()` 在任何特征质量/时间戳校验前，只要 `position_quantity > 0` 且 `stop_triggered=True` 就立即返回 `RISK_EMERGENCY_EXIT_FEATURE_BYPASS`。这使可信、完整的 completed-Bar 特征也绕过了原生风险评估，覆盖了规范的 `MAX_TRADE_LOSS_EXIT` 原因码。后续 risk-policy emergency bypass 也没有限制在特征快照不可用的场景。
+
+**修复提交：** `ae9b5218e56baab5a49302b0af51f7732f6a3ef6`。
+- 在 `decision_runtime.py` 统一判定特征快照是否可信：completed Bar、fresh、valid/partial、warmup、source/source_revision/price_basis、timeframe、bar_timestamp、as_of。
+- 只有特征快照不可用时，才允许 emergency feature bypass；可信快照继续走原生决策路径，保留 `MAX_TRADE_LOSS_EXIT` 的规范原因码和证据。
+- 保留缺失/陈旧/无效特征下的紧急退出能力，避免为修复原因码而削弱风险降低通道。
+
+**验收状态：** 代码已提交；未运行测试。等待用户重跑定向 pytest，重点确认本次失败用例和 `test_trusted_emergency_exit_bypasses_missing_or_stale_market_features` 均通过。
