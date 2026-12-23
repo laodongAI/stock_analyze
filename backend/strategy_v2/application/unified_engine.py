@@ -293,13 +293,13 @@ class UnifiedExecutionEngine:
         return context, self.runtime.evaluate(context)
 
     def execute_decision(
-    self, context: DecisionContext, decision: DecisionResult, *,
-    account_id: str, future_bars: Sequence[ExecutionBar],
-    order_quantity: int | None = None,
-    participation_rate: float = 0.05, slippage_bps: float = 5.0,
-    fee_rate: float = 0.0005, max_wait_bars: int = 3,
-    worker_fence: Mapping[str, Any] | None = None,
-) -> EngineResult:
+        self, context: DecisionContext, decision: DecisionResult, *,
+        account_id: str, future_bars: Sequence[ExecutionBar],
+        order_quantity: int | None = None,
+        participation_rate: float = 0.05, slippage_bps: float = 5.0,
+        fee_rate: float = 0.0005, max_wait_bars: int = 3,
+        worker_fence: Mapping[str, Any] | None = None,
+    ) -> EngineResult:
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
             return EngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
