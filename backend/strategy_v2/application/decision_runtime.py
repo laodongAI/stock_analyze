@@ -220,15 +220,38 @@ class StrategyRuntime:
 
         if not context.run_id or not context.snapshot_id or not context.symbol or not context.timeframe:
             return result(SignalType.BLOCKED, "CONTEXT_INCOMPLETE", "运行上下文缺少 run/snapshot/symbol/timeframe")
-        # A trusted account risk stop must remain actionable even when market
-        # feature snapshots are stale or unavailable. This path only reduces risk.
-        if context.position_quantity > 0 and context.risk_state.get("stop_triggered") is True:
+        # Preserve the canonical native stop-loss reason when completed-bar
+        # features are trustworthy. Emergency bypass is reserved for unusable
+        # feature snapshots, where it is safer to reduce risk than to block exit.
+        metadata = context.features.get("__meta__", {})
+        feature_snapshot_trusted = (
+            isinstance(metadata, Mapping)
+            and context.closed_bar is True
+            and metadata.get("closed_bar") is True
+            and metadata.get("fresh") is True
+            and metadata.get("validity") in {"valid", "partial"}
+            and metadata.get("warmup_complete") is True
+            and bool(metadata.get("source"))
+            and bool(metadata.get("source_revision"))
+            and bool(metadata.get("price_basis"))
+            and metadata.get("timeframe") in {None, context.timeframe}
+            and context.as_of.tzinfo is not None
+            and context.bar_timestamp.tzinfo is not None
+            and context.bar_timestamp <= context.as_of
+            and _timestamp_matches_instant(metadata.get("bar_timestamp"), context.bar_timestamp)
+            and _timestamp_matches_instant(metadata.get("as_of"), context.as_of)
+        )
+        if (
+            context.position_quantity > 0
+            and context.risk_state.get("stop_triggered") is True
+            and not feature_snapshot_trusted
+        ):
             return result(
                 SignalType.SELL, "RISK_EMERGENCY_EXIT_FEATURE_BYPASS",
-                "账户风控已触发强制退出；市场特征质量不得阻止风险降低",
+                "账户风控已触发强制退出；特征快照不可用，绕过特征评估以优先降低风险",
                 evidence={"stop_triggered": True, "feature_snapshot_bypassed": True},
             )
-        if context.position_quantity > 0:
+        if context.position_quantity > 0 and not feature_snapshot_trusted:
             try:
                 emergency_snapshot = self.suite_repository.get_snapshot(context.snapshot_id)
                 emergency_binding = emergency_snapshot.get("bindings", {}).get("risk", {})
