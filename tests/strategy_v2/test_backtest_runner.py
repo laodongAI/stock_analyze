@@ -12,6 +12,7 @@ from backend.strategy_v2.infrastructure.backtest_report_repository import Backte
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.indicators.feature_specs import FeatureSpec, build_all_feature_specs
 from backend.strategy_v2.application.decision_runtime import DecisionContext, DecisionResult, SignalType, StrategyRuntime
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
 from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
@@ -551,3 +552,63 @@ def test_engine_evaluate_batch_rejects_mixed_timestamp_or_duplicate_symbol():
             _batch_context("123001", timestamp),
             _batch_context("123001", timestamp),
         ))
+
+
+def test_feature_specs_allow_zero_warmup_only_for_explicit_source_fields():
+    specs = {spec.feature_id: spec for spec in build_all_feature_specs()}
+    assert specs["open_5m"].warmup_bars == 0
+    assert specs["open_5m"].warmup_required is False
+    assert specs["volume_5m"].warmup_bars == 0
+    assert specs["volume_5m"].warmup_required is False
+    assert specs["macd_hist_5m"].warmup_bars > 0
+    assert specs["macd_hist_5m"].warmup_required is True
+
+
+def test_feature_spec_rejects_negative_or_non_integer_warmup():
+    spec = next(item for item in build_all_feature_specs() if item.feature_id == "open_5m")
+    values = {field: getattr(spec, field) for field in spec.__dataclass_fields__}
+    values["warmup_bars"] = -1
+    with pytest.raises(ValueError, match="non-negative integer"):
+        FeatureSpec(**values)
+    values["warmup_bars"] = True
+    with pytest.raises(ValueError, match="non-negative integer"):
+        FeatureSpec(**values)
+
+
+def test_feature_spec_rejects_zero_warmup_for_computed_features():
+    spec = next(item for item in build_all_feature_specs() if item.feature_id == "macd_hist_5m")
+    values = {field: getattr(spec, field) for field in spec.__dataclass_fields__}
+    values["warmup_bars"] = 0
+    with pytest.raises(ValueError, match="requires positive warmup"):
+        FeatureSpec(**values)
+
+
+def test_buy_sizing_returns_unavailable_for_invalid_position_and_account_shape():
+    policy = {
+        "max_trade_loss_pct": 2, "stop_loss_pct": 1.5,
+        "max_single_bond_position_pct": 30, "max_total_position_pct": 70,
+    }
+    base = dict(
+        account_state={"cash": 90000, "frozen_cash": 0}, current_position=None,
+        equity=100000, market_value=0, current_mark=100, risk_policy=policy,
+        fee_rate=0.0005, slippage_bps=5,
+    )
+    assert BacktestRunner._buy_sizing(**{**base, "account_state": None})["status"] == "DATA_UNAVAILABLE"
+    assert BacktestRunner._buy_sizing(**{**base, "current_position": {"quantity": 0, "average_price": 100}})["status"] == "DATA_UNAVAILABLE"
+    assert BacktestRunner._buy_sizing(**{**base, "current_position": {"quantity": 100, "average_price": float("nan")}})["status"] == "DATA_UNAVAILABLE"
+
+
+def test_buy_sizing_uses_decimal_inputs_for_existing_position_and_frozen_cash():
+    sized = BacktestRunner._buy_sizing(
+        account_state={"cash": 90000.0, "frozen_cash": 1000.0},
+        current_position={"quantity": 100, "average_price": 100.0},
+        equity=100000.0, market_value=10000.0, current_mark=100.0,
+        risk_policy={
+            "max_trade_loss_pct": 2.0, "stop_loss_pct": 1.5,
+            "max_single_bond_position_pct": 30.0, "max_total_position_pct": 70.0,
+        },
+        fee_rate=0.0005, slippage_bps=5,
+    )
+    assert sized["max_quantity"] > 0
+    assert sized["quantity_caps"]["single_bond"] < 200
+    assert sized["quantity_caps"]["cash"] == 880
