@@ -1067,3 +1067,41 @@ python -m pytest -q tests/strategy_v2/test_backtest_runner.py tests/strategy_v2/
 ```
 
 此后再执行完整 V2 Backtest、Paper ledger/FIFO/并发恢复测试。前端 build 暂不属于本阶段。以上命令未由助手执行；当前没有测试通过结论。
+
+
+### V2 Runner 阶段 1 追加：统一 timestamp decision batch 入口（静态提交，待本机验收）
+
+本轮 main 增量：
+
+- `UnifiedExecutionEngine.evaluate_batch()` 新增确定性批量决策入口：拒绝空批次、混合 bar_timestamp、混合 as_of、run/snapshot/timeframe/execution_mode/account_id 不一致、可用资金或执行前账户快照不一致，以及重复 symbol。
+- 批次按 symbol 稳定排序后调用既有 `evaluate_context()`，返回每个成员的 prepared context + DecisionResult。该入口不调用订单提交、资金预留、撤单或 Fill 写入。
+- `BacktestRunner` 当前单券路径已改为调用 `evaluate_batch((execution_context,))`，因此合法单券输入仍是一元素批次；多标的 guard 保持不变。
+- 新增单条 batch 与 scalar evaluate 结果相同、批次稳定排序、混合时间戳和重复 symbol 拒绝测试。
+
+**重要边界：** 当前 Runner 仍逐 context 准备账户状态、记录 equity/account snapshot 并执行订单；本轮尚未实现一个 timestamp 的所有 symbol 共享同一份 pre-trade portfolio snapshot，也没有批次级统一风险分配/执行事务。因此阶段 1 仍为进行中，不能宣称批量决策与单券端到端 parity 已验收。另需处理 `StrategyRuntime.evaluate()` 对 Bar signal state 的持久化推进，明确批次评估失败/重试时的幂等与恢复规则。
+
+**下一增量：** 抽取单 timestamp 的 mark collection 与 pre-trade snapshot builder；先在单券路径把“准备批次→evaluate_batch→execute”分层，确保一元素批次与既有逐 Bar 行为一致；补 decision/order/fill/cash/frozen cash/FIFO/equity/report 的基准 parity 证据后，再开放多 symbol batch preparation。
+
+### 策略前端深度审计：重复入口与 V1 退役规格
+
+新增 `docs/strategy-v2/frontend-consolidation-audit.md`，记录路由、页面职责、重复功能、数据源冲突、目标导航、V1 删除门禁和 FE-01 至 FE-07 任务。
+
+核心审计结论：
+
+- `/backtest` 的 `BacktestView.vue` 同时承载多个 V1 单券/组合/日内/融合/实验回测模式，并调用多套旧 API；不能再作为正式策略定义/运行主入口。
+- `/strategy-assets` 的 `StrategyAssetManagementView.vue` 应成为唯一正式策略定义、版本、套餐和数据文件导入入口。
+- `/strategy-runtime` 的 `StrategyV2WorkbenchView.vue` 应成为唯一正式 V2 运行/报告/复盘入口；目前后端仍单券，页面需保留能力提示。
+- `/paper-live` 仍混合 Fusion 自动 Paper 与 Manual Paper API；在 V2 Worker、账本、恢复验收前不能直接删除或把旧状态伪装成 V2。
+- `/strategy-v2`、`/strategy-center`、`/strategy-combinations`、`/strategy-selection` 应保留为兼容 redirect，不应作为重复一级导航。
+- 先完成前端 route/component/API/DB lineage 依赖清单，再隐藏旧导航、只读归档、验证无调用，最后分批删除 V1 组件；本轮未删除页面、接口或历史数据。
+
+前端任务状态：
+- FE-01 路由/菜单/组件/API 全量依赖清单：进行中（已完成核心策略页面首轮审查，其他研究/监控/闭环页面仍需逐一读取）。
+- FE-02 正式策略定义入口收敛：未开始。
+- FE-03 正式回测入口与 V1 只读归档：未开始。
+- FE-04 研究/监控/闭环/回归面板合并：未开始。
+- FE-05 Paper 页面重构：未开始，等待 Worker/账本门禁。
+- FE-06 API client/DTO/状态统一：未开始。
+- FE-07 无引用 V1 组件清理：未开始。
+
+本轮没有运行 pytest、前端 build 或 GitHub Actions。Windows 本机定向验收仍需用户执行并回传日志。
