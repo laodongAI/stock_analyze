@@ -24,7 +24,7 @@ from backend.strategy_v2.domain.account_state import build_account_state_snapsho
 
 
 @dataclass(frozen=True, slots=True)
-class ScalarReferenceScalarReferenceEngineResult:
+class ScalarReferenceEngineResult:
     decision: DecisionResult
     execution: ExecutionResult | None
     order: dict | None
@@ -289,7 +289,7 @@ class ScalarReferenceExecutionEngine:
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
                     participation_rate: float = 0.05, slippage_bps: float = 5.0,
                     fee_rate: float = 0.0005, max_wait_bars: int = 3,
-                    worker_fence: Mapping[str, Any] | None = None) -> ScalarReferenceScalarReferenceEngineResult:
+                    worker_fence: Mapping[str, Any] | None = None) -> ScalarReferenceEngineResult:
         if context.execution_mode == "paper":
             context = self.prepare_account_context(context, account_id)
         context = replace(
@@ -298,7 +298,7 @@ class ScalarReferenceExecutionEngine:
         )
         decision = self.runtime.evaluate(context)
         if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
-            return ScalarReferenceScalarReferenceEngineResult(decision, None, None, ())
+            return ScalarReferenceEngineResult(decision, None, None, ())
         side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
         pending_orders = self.accounts.list_open_orders(
             account_id, run_id=context.run_id, symbol=context.symbol,
