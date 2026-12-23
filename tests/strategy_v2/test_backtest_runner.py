@@ -12,8 +12,9 @@ from backend.strategy_v2.infrastructure.backtest_report_repository import Backte
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
-from backend.strategy_v2.application.decision_runtime import DecisionContext, StrategyRuntime
-from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.application.decision_runtime import DecisionContext, DecisionResult, SignalType, StrategyRuntime
+from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
+from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
 from backend.strategy_v2.application.native_review import V2NativeReviewContextBuilder
 
 
@@ -496,3 +497,57 @@ def test_portfolio_capacity_deducts_pending_buys_without_discounting_equity():
     assert sized["quantity_caps"] == {"stop_risk": 1000, "single_bond": 400, "portfolio": 10, "cash": 510}
     assert sized["max_quantity"] == 10
     assert sized["pending_cash"] == "29000"
+
+
+class _DeterministicBatchRuntime:
+    def evaluate(self, context):
+        return DecisionResult(
+            signal=SignalType.HOLD,
+            reason_code="BATCH_TEST",
+            reason="deterministic test decision",
+            run_id=context.run_id,
+            snapshot_id=context.snapshot_id,
+            symbol=context.symbol,
+            timeframe=context.timeframe,
+            bar_timestamp=context.bar_timestamp,
+            strategy_bindings={},
+            evidence={"symbol": context.symbol},
+        )
+
+
+def test_engine_evaluate_batch_is_deterministic_and_matches_single_context_evaluation():
+    timestamp = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    contexts = (
+        _batch_context("123002", timestamp),
+        _batch_context("123001", timestamp),
+    )
+    engine = UnifiedExecutionEngine(
+        _DeterministicBatchRuntime(), NextBarExecutionModel(), accounts=None,
+    )
+
+    batch_results = engine.evaluate_batch(contexts)
+    scalar_context, scalar_decision = engine.evaluate_context(contexts[1])
+
+    assert [item[0].symbol for item in batch_results] == ["123001", "123002"]
+    assert batch_results[0] == (scalar_context, scalar_decision)
+    assert batch_results[0][1].signal is SignalType.HOLD
+    assert batch_results[1][1].evidence == {"symbol": "123002"}
+
+
+def test_engine_evaluate_batch_rejects_mixed_timestamp_or_duplicate_symbol():
+    timestamp = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    later = timestamp + timedelta(minutes=5)
+    engine = UnifiedExecutionEngine(
+        _DeterministicBatchRuntime(), NextBarExecutionModel(), accounts=None,
+    )
+
+    with pytest.raises(ValueError, match="one bar timestamp"):
+        engine.evaluate_batch((
+            _batch_context("123001", timestamp),
+            _batch_context("123002", later),
+        ))
+    with pytest.raises(ValueError, match="duplicate symbol/bar identity"):
+        engine.evaluate_batch((
+            _batch_context("123001", timestamp),
+            _batch_context("123001", timestamp),
+        ))
