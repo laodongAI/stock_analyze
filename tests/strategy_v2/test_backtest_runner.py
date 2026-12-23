@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backend.strategy_v2.application.backtest_runner import BacktestRunner
+from backend.strategy_v2.application.backtest_runner import BacktestRunner, _group_contexts_by_timestamp
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
@@ -21,6 +21,44 @@ def _comparison(key, operator, value):
     return {"type": "operator", "op": operator, "args": [
         {"type": "feature", "key": key}, {"type": "literal", "value": value},
     ]}
+
+
+def _batch_context(symbol, timestamp):
+    return DecisionContext(
+        run_id="batch-run", snapshot_id="batch-snapshot", symbol=symbol,
+        timeframe="5m", as_of=timestamp, bar_timestamp=timestamp,
+        closed_bar=True, features={}, execution_mode="backtest",
+    )
+
+
+def test_runner_groups_equal_timestamps_and_preserves_deterministic_symbol_order():
+    first = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    second = first + timedelta(minutes=5)
+    contexts = (
+        _batch_context("123002", second),
+        _batch_context("123002", first),
+        _batch_context("123001", first),
+    )
+
+    batches = _group_contexts_by_timestamp(contexts)
+
+    assert [batch.timestamp for batch in batches] == [first, second]
+    assert [[item.symbol for item in batch.contexts] for batch in batches] == [
+        ["123001", "123002"], ["123002"],
+    ]
+    flattened = tuple(item for batch in batches for item in batch.contexts)
+    assert [(item.bar_timestamp, item.symbol) for item in flattened] == [
+        (first, "123001"), (first, "123002"), (second, "123002"),
+    ]
+
+
+def test_runner_timestamp_grouping_rejects_duplicate_symbol_bar_identity():
+    timestamp = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="duplicate symbol/bar timestamp"):
+        _group_contexts_by_timestamp((
+            _batch_context("123001", timestamp),
+            _batch_context("123001", timestamp),
+        ))
 
 
 def _setup(path):
