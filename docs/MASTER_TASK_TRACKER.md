@@ -1022,7 +1022,7 @@ pnpm run build
 
 ### 本轮执行约束与证据
 
-- 当前 main 基线：`adfa9f93e6dd20466198a5a3bb1ff1efeb55e29f`（V2 Runner timestamp-batch scaffold + decision/execution separation）。
+- 当前 main 基线：`42f376c791881a4f2e50920b21613cbbb816a7a6`（V2 Runner timestamp-batch scaffold + decision/execution separation + multi-symbol guard regression case）。
 - 多标的设计基准：`docs/strategy-v2/multi-symbol-backtest-design.md`。该设计明确首期只做固定池组合回测；历史动态池、横截面 Top-N、混合周期不混入首期。
 - 当前 `V1BacktestContextBuilder.build_many()` 仅完成多标的 PIT 输入组装；`BacktestRunner.run()` 仍拒绝多 symbol。不得删除该 guard，也不得将多标的结果按独立账户收益相加。
 - 动态池 PIT profile 历史读取与不可覆盖快照已实现，但尚未把逐日快照绑定到 V2 Run 的逐日/逐 Bar candidate universe；此项继续保持未完成。
@@ -1043,7 +1043,7 @@ pnpm run build
 
 - 新增 `BacktestTimestampBatch` 与纯函数 `_group_contexts_by_timestamp()`，按 `bar_timestamp` 分组、组内按 symbol 稳定排序，并在组装阶段拒绝重复 `(symbol, bar_timestamp)`。
 - `BacktestRunner.run()` 现在先构造 canonical timestamp batches，再按原来的 `(bar_timestamp, symbol)` 顺序展平执行。对当前合法单券输入，执行顺序与旧实现一致；单标的 guard 保持不变。
-- 新增测试：相同 timestamp 的多 symbol 被放入同一 batch、batch 顺序确定、展平顺序稳定、重复 symbol/bar identity 被拒绝。
+- 新增测试：相同 timestamp 的多 symbol 被放入同一 batch、batch 顺序确定、展平顺序稳定、重复 symbol/bar identity 被拒绝；另验证多标的 Runner 在读取快照/创建账户前仍明确拒绝执行。
 - **边界声明：** 这是时间戳批处理的安全结构入口，不是多标的组合执行完成。现有执行主体仍逐 context 更新账本/风险/权益快照；多标的 guard 不得删除。下一增量必须把决策评估与成交副作用分离，确保一个 timestamp 的所有标的先共享同一 pre-trade portfolio snapshot，再进入组合资金分配与执行。
 - 本轮没有运行 pytest 或 build；单券 parity 仍待 Windows 本地定向测试证明。新增本地命令见本节下一次验收清单。
 
