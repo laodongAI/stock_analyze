@@ -221,7 +221,7 @@ def test_risk_advisor_adds_data_block_until_both_index_inputs_are_healthy(env):
     assert "MARKET_DATA_HEALTH" in {row["rule_id"] for row in blocked["rule_results"]}
 
     from time import monotonic
-    for component in ("index_399006_15m", "index_399006_daily"):
+    for component in ("index_399006_15m", "index_399006_daily", "market_tick"):
         registry.record_attempt(
             component, provider_id="eastmoney", success=True,
             started_at=monotonic(), quality_status="complete",
