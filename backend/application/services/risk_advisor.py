@@ -51,7 +51,7 @@ class RiskAdvisor:
             row["component_id"]: row["status"]
             for row in (health_snapshot or {}).get("components", [])
         }
-        required_health = ("index_399006_15m", "index_399006_daily")
+        required_health = ("index_399006_15m", "index_399006_daily", "market_tick")
         market_data_blocked = any(
             health_components.get(component) != "HEALTHY"
             for component in required_health
@@ -59,7 +59,7 @@ class RiskAdvisor:
         if market_data_blocked:
             issue(
                 "MARKET_DATA_HEALTH",
-                "创业板指数15分钟或日线行情链路未通过健康门禁，禁止新增风险",
+                "创业板指数15分钟/日线或全市场实时行情链路未通过健康门禁，禁止新增风险",
                 "检查数据源、Bar完成状态和异常日志；恢复并补数后重新评估",
                 "market_data_health",
                 {key: health_components.get(key, "UNKNOWN") for key in required_health},
