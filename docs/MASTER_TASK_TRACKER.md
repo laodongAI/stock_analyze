@@ -1273,3 +1273,5 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 日线链路已有 IndexDailyHistoryService 按 code 分页和 EastMoney→Sina→Tencent fallback；399006 的 runtime Provider 请求、日线 symbol、历史覆盖及真实本机可用性仍待验证。
 - Bar completion 仍未解决：canonical adapter 的 DataQuality(status="complete") 同时带有 source_timestamp_not_provided 与 bar_completion_not_provided warning，且 MarketBar.completed=None。结构完整不等于已收盘；当前不能据此放行风控 BUY。
 - 本轮未运行 pytest、前端 build 或 GitHub Actions；未做数据库 DDL/账本修改。下一步：用户先重跑 Provider 定向测试与新增的 tests/test_bonds_application_facades.py；通过后继续统一 15m canonical path、明确 Bar completion 判定依赖和 FeatureSpec warmup 契约。
+
+- 测试后续修订提交：b6db7bf900c1662af5f99fbdc86fa0cb5d8b4332；fallback 用例现验证 EastMoney→Sina（失败）→Tencent 成功的完整顺序，两个备用源均收到 sz399006 与 15 分钟参数。
