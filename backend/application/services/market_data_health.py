@@ -13,7 +13,6 @@ import time
 from uuid import uuid4
 
 
-SHANGHAI = timezone.utc  # timestamps are serialized in UTC; clients render Asia/Shanghai
 _COMPONENTS = {
     "index_399006_15m": "创业板指数 15 分钟行情",
     "index_399006_daily": "创业板指数日线行情",
@@ -93,7 +92,7 @@ class MarketDataHealthRegistry:
                 state["last_error"] = None
             else:
                 state["consecutive_failures"] += 1
-                state["status"] = "FAILED" if state["last_success_at"] else "UNKNOWN"
+                state["status"] = "FAILED"
                 state["reason_codes"] = ["PROVIDER_ATTEMPT_FAILED"]
             self._events.append({
                 "event_id": uuid4().hex, "component_id": component_id,
