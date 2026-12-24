@@ -1308,3 +1308,13 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 风控联动：关键输入FAILED/UNKNOWN或质量/新鲜度不合格时BLOCKED_DATA + DATA_INVALID；DEGRADED默认阻断新增BUY，只有版本化规则明确容忍且证据完整时才可例外。数据故障不得转成BEARISH，不得屏蔽风险降低通道；恢复后需补数、校验、重算。
 - 点击状态项打开只读诊断详情，展示最近采集尝试、脱敏异常日志、correlation ID、切源/fallback、重试和恢复记录及风控影响；不允许强制绿灯/忽略错误/绕过门禁。复用既有heartbeat、Provider health、sync state、结构化日志与审计设施；P0-05/P0-06完成前不新增DDL。
 - 当前仅完成需求规格和任务记录，尚未审计现有实现、未新增API/表/UI、未声称运行时可用。下一步先盘点现有健康监控、Worker心跳、同步状态和日志查询能力，再细化到文件/方法/API与测试。
+
+### 2026-12-24 数据健康监控现状初审
+
+- 已发现可复用基础：backend/stock_analysis/market_sync.py 的 MarketTickSync.status() 暴露 thread_alive、last_ts、last_rows、total_rows、error、interval；sync_once() 检查 comparison_last_ok_age 并在旧数据时跳过 market_tick 落库；backend/stock_analysis/store.py 有 market_tick_health()，测试确认它直接查 market_tick 数据库而非只信 sync_state。
+- 已发现能力缺口：当前 market_sync.status() 只覆盖全市场 market_tick 同步，不覆盖创业板指数专属15m/日线链路；last_ts代表最近落库时间，不能替代 last_bar_timestamp/last_received_at；status()没有last_attempt、last_success、source revision、fallback、quality、latency、连续失败计数和状态更新时间。
+- backend/app/worker_supervisor.py 负责启动/停止多个后台Worker，但当前没有统一可查询的Worker health registry/heartbeat；backend/inventory/workers.md也将结构化健康报告列为后续生命周期改进。
+- backend/infrastructure/observability/logging.py 目前是按天轮转文件日志（7天），有账号/密码脱敏过滤；本轮未发现可直接按component/correlation_id分页查询的结构化日志API。不能仅把日志文件路径暴露给前端。
+- backend/infrastructure/persistence/repositories/v1_sync_state.py 是通用sync_state KV仓储，可用于读取现有同步状态，但不应把它误当作完整健康事件历史。
+- 初审结论：可以复用market_tick数据库新鲜度诊断、现有sync status、Worker生命周期边界和日志系统；但必须先实现统一的只读Health Query/Application层和结构化诊断记录/日志查询适配。先继续查找指数日线/15m各自同步入口及其异常日志归属，再冻结API契约；P0-05/P0-06前不新增DDL。
+- 本初审为静态代码审计，未执行本地测试或验证实时行情终端连接。
