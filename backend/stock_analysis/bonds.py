@@ -354,8 +354,20 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
         "source": "eastmoney_push2his", "unit": "手",
         "mode": "per_bar", "period": str(period),
     }
+    from application.services.market_data_health import market_data_health
+    health_component = "index_399006_15m" if code == "399006" and str(period) == "15" else None
+    correlation_id = __import__("uuid").uuid4().hex
+
+    def record_provider(provider: str, started: float, *, success: bool, error=None):
+        if health_component:
+            market_data_health.record_attempt(
+                health_component, provider_id=provider, success=success,
+                started_at=started, fallback_used=provider != "eastmoney_push2his",
+                quality_status="unknown", error=error, correlation_id=correlation_id,
+            )
 
     def _window(beg: str, end: str) -> pd.DataFrame:
+        started = time.monotonic()
         try:
             if period == "1":
                 frame = em_trends(secid)
@@ -365,26 +377,37 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
             else:
                 frame = em_kline(secid, str(period), fq="1", beg=beg, end=end)
             source_used["source"] = "eastmoney_push2his"
+            record_provider("eastmoney_push2his", started, success=True)
             return frame
         except Exception as exc:
+            record_provider("eastmoney_push2his", started, success=False, error=exc)
             # 东财不可用 → 新浪（指数成交量在 Sina adapter 出口换算为手）
             log.info("index %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
+            sina_started = time.monotonic()
             try:
                 frame = _sina.minute_window(
                     "index", ("sh" if code == "000001" else "sz") + code,
                     int(period), beg, end,
                 )
                 source_used["source"] = "sina_kline"
+                record_provider("sina_kline", sina_started, success=True)
                 return frame
             except Exception as sina_exc:
+                record_provider("sina_kline", sina_started, success=False, error=sina_exc)
                 # 新浪也失败 → 腾讯指数分钟线（成交量已是手口径）
                 log.info("index %s %s分钟 新浪失败（%s），改用腾讯", code, period, sina_exc)
-                frame = _tencent.minute_window(
-                    "index", ("sh" if code == "000001" else "sz") + code,
-                    int(period), beg, end,
-                )
-                source_used["source"] = "tencent_kline"
-                return frame
+                tencent_started = time.monotonic()
+                try:
+                    frame = _tencent.minute_window(
+                        "index", ("sh" if code == "000001" else "sz") + code,
+                        int(period), beg, end,
+                    )
+                    source_used["source"] = "tencent_kline"
+                    record_provider("tencent_kline", tencent_started, success=True)
+                    return frame
+                except Exception as tencent_exc:
+                    record_provider("tencent_kline", tencent_started, success=False, error=tencent_exc)
+                    raise
 
     return accumulate_minute(
         "index", code, period, _window,
