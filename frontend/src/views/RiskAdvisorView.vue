@@ -72,6 +72,9 @@ async function inspectMarketHealth(component: MarketHealthComponent, offset = 0)
   } finally {
     healthBusy.value = false;
   }
+function pageHealthDiagnostics(offset: number) {
+  if (healthSelected.value) void inspectMarketHealth(healthSelected.value, offset);
+}
 }
 const alerts = computed(()=>rules.value.filter(r=>r.code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION","STOP_UNKNOWN","STOP_BUDGET"].includes(r.rule_id)));
 function riskTag(code:string) {
@@ -314,10 +317,10 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
         </article>
         <div class="health-pagination">
           <el-button size="small" :disabled="healthOffset<=0 || healthBusy"
-            @click="inspectMarketHealth(healthSelected!,Math.max(0,healthOffset-50))">更新记录</el-button>
+            @click="pageHealthDiagnostics(Math.max(0,healthOffset-50))">更新记录</el-button>
           <span>{{ Math.min(healthOffset+healthDiagnostics.length,healthTotal) }} / {{ healthTotal }}</span>
           <el-button size="small" :disabled="healthOffset+50>=healthTotal || healthBusy"
-            @click="inspectMarketHealth(healthSelected!,healthOffset+50)">更早记录</el-button>
+            @click="pageHealthDiagnostics(healthOffset+50)">更早记录</el-button>
         </div>
       </template>
     </el-drawer>
