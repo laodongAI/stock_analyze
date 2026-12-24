@@ -2,7 +2,7 @@
 import ConvertibleBondSelector from "@/components/ConvertibleBondSelector.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { freshnessSummary, freshness } from "@/utils/riskFreshness";
-import { apiGet } from "@/api/http";
+import { apiGet, ApiError } from "@/api/http";
 import type { MinutePeriod } from "@/utils/swing";
 import { useRoute } from "vue-router";
 import PriceStructure from "@/components/PriceStructure.vue";
@@ -53,7 +53,11 @@ async function refreshMarketHealth() {
     marketHealth.value = await getMarketDataHealth();
     healthError.value = "";
   } catch (e) {
-    healthError.value = e instanceof Error ? e.message : "数据健康状态读取失败";
+    if (e instanceof ApiError && e.status === 404) {
+      healthError.value = "健康状态接口未注册（HTTP 404）。后端代码已包含该接口，请先确认本机已更新 main 并完整重启 FastAPI 服务。";
+    } else {
+      healthError.value = e instanceof Error ? e.message : "数据健康状态读取失败";
+    }
   }
 }
 async function inspectMarketHealth(component: MarketHealthComponent, offset = 0) {
@@ -68,7 +72,9 @@ async function inspectMarketHealth(component: MarketHealthComponent, offset = 0)
     healthSelected.value = result.current;
   } catch (e) {
     healthDiagnostics.value = [];
-    healthError.value = e instanceof Error ? e.message : "异常记录读取失败";
+    healthError.value = e instanceof ApiError && e.status === 404
+      ? "诊断接口未注册（HTTP 404）：请确认本机后端版本已更新并重启。"
+      : e instanceof Error ? e.message : "异常记录读取失败";
   } finally {
     healthBusy.value = false;
   }
@@ -230,7 +236,11 @@ let clock=0, poll=0;
 onMounted(() => {
   window.addEventListener("keydown",switchKey);
   void load(true);
-  void refreshMarketHealth();
+  void refreshMarketHealth().then(() => {
+    const requestedId = String(route.query.health_component || "");
+    const requested = marketHealth.value?.components.find(item => item.component_id === requestedId);
+    if (requested) void inspectMarketHealth(requested);
+  });
   clock=window.setInterval(()=>time.value=new Date(),1000);
   poll=window.setInterval(()=>{ if(Date.now()-lastHeartbeat >= (phase.value==="盘中时段"?10000:60000)) void heartbeat(); },1000);
 });
@@ -280,8 +290,11 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
         </el-tag>
         <el-button link size="small" @click="refreshMarketHealth">刷新</el-button>
       </div>
-      <el-alert v-if="marketHealth?.risk_impact.entry_blocked" type="error" :closable="false"
-        title="关键指数行情健康门禁未通过：暂停新增风险；退出、止损等风险降低动作不受此状态灯限制。" />
+      <el-alert v-if="marketHealth?.risk_impact.entry_blocked"
+        :type="marketHealth.overall_status === 'FAILED' ? 'error' : 'warning'" :closable="false"
+        :title="marketHealth.overall_status === 'FAILED'
+          ? '关键行情数据链路故障：暂停新增风险；退出、止损等风险降低动作不受此状态灯限制。'
+          : '关键行情数据尚未通过完整质量验证：新增风险保持阻断；这不等同于已确认 Provider 故障。'" />
       <el-alert v-if="healthError" type="warning" :closable="false" :title="healthError" />
       <div class="health-components">
         <button v-for="component in marketHealth?.components || []" :key="component.component_id"
