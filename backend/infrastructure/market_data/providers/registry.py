@@ -42,7 +42,7 @@ def get_canonical_market_data_provider(name: str) -> CanonicalMarketDataProvider
 def get_market_data_provider_spec(name: str) -> ProviderCapabilitySpec:
     """Return conservative, immutable capability metadata for a provider."""
     if name not in _PROVIDERS:
-        raise ValueError(f"unknown market-data provider: {name}")
+        raise ValueError(f"unknown market-data provider capability: {name}")
     return get_provider_capability(name)
 
 
