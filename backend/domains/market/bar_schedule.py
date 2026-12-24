@@ -72,7 +72,7 @@ def is_completed_intraday_bar(
             current = current.tz_convert("Asia/Shanghai")
         if not is_trading_day(end.date()):
             return False
-        expected = bar_grid(end.normalize(), int(period_min))
+        expected = bar_grid(end.tz_localize(None).normalize(), int(period_min))
         if end.tz_localize(None) not in expected:
             return False
         return current > end
