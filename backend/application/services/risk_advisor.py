@@ -27,8 +27,9 @@ class RiskAccountNotFound(LookupError):
 
 
 class RiskAdvisor:
-    def __init__(self, reader, commission, slippage):
+    def __init__(self, reader, commission, slippage, market_health=None):
         self.reader = reader
+        self.market_health = market_health
         self.cost = dict(commission_rate=commission, slippage_rate=slippage)
 
     def assess(self, ledger, key, intent=None):
@@ -44,6 +45,27 @@ class RiskAdvisor:
                   decision="DATA_UNAVAILABLE", as_of=None):
             results.append(dict(rule_id=rule, decision=decision, reason=reason, action=action,
                                 source=source, actual=actual, threshold=threshold, code=code, as_of=as_of))
+
+        health_snapshot = self.market_health.snapshot() if self.market_health else None
+        health_components = {
+            row["component_id"]: row["status"]
+            for row in (health_snapshot or {}).get("components", [])
+        }
+        required_health = ("index_399006_15m", "index_399006_daily")
+        market_data_blocked = any(
+            health_components.get(component) != "HEALTHY"
+            for component in required_health
+        )
+        if market_data_blocked:
+            issue(
+                "MARKET_DATA_HEALTH",
+                "创业板指数15分钟或日线行情链路未通过健康门禁，禁止新增风险",
+                "检查数据源、Bar完成状态和异常日志；恢复并补数后重新评估",
+                "market_data_health",
+                {key: health_components.get(key, "UNKNOWN") for key in required_health},
+                "15m与daily均为HEALTHY",
+                decision="DATA_UNAVAILABLE",
+            )
 
         live = ledger == "live_account"
         manual = ledger == "manual_paper"
@@ -130,6 +152,8 @@ class RiskAdvisor:
         return dict(assessment_id=uuid4().hex, ledger_type=ledger, account_id=key,
                     assessed_at=now.isoformat(), as_of=as_of, decision=results[0]["decision"],
                     execution_authorized=False, guard=None, rule_results=results,
+                    entry_permission="BLOCKED_DATA" if market_data_blocked else "NOT_GRANTED",
+                    market_data_health=health_snapshot,
                     metrics=dict(equity=equity, available_cash=available, frozen_cash=frozen,
                                  position_value=value, exposure=exposure, day_pnl=account.get("day_pnl")),
                     positions=positions, orders=None if live else orders, market=data["market"], trial=trial)
