@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+from uuid import uuid4
 from collections.abc import Callable
 
 import pandas as pd
@@ -38,10 +39,12 @@ class IndexDailyHistoryService:
         beg: str,
         end: str,
         minimum_latest_date: pd.Timestamp | None = None,
+        correlation_id: str | None = None,
     ) -> pd.DataFrame | None:
         """按配置顺序尝试数据源，返回首个通过日期校验的规范化日线窗口。"""
         # 主数据源与备用源共同组成有序故障转移链。
         providers = (("eastmoney", self.fetch_eastmoney), *self.fetch_fallbacks)
+        correlation_id = correlation_id or uuid4().hex
         errors = []
         start_date = pd.to_datetime(beg, format="%Y%m%d")
         end_date = pd.to_datetime(end, format="%Y%m%d")
@@ -68,6 +71,7 @@ class IndexDailyHistoryService:
                             code=code, provider=provider_name, success=True,
                             started_at=started, bar_timestamp=daily["date"].max(),
                             fallback_used=provider_name != "eastmoney",
+                            correlation_id=correlation_id,
                         )
                     except Exception:
                         self.logger.exception("指数行情健康状态记录失败")
@@ -79,6 +83,7 @@ class IndexDailyHistoryService:
                             code=code, provider=provider_name, success=False,
                             started_at=started, error=exc,
                             fallback_used=provider_name != "eastmoney",
+                            correlation_id=correlation_id,
                         )
                     except Exception:
                         self.logger.exception("指数行情健康状态记录失败")
@@ -100,6 +105,7 @@ class IndexDailyHistoryService:
         target = pd.Timestamp(self.repository.last_trading_day())
         if last_date is None or last_date.date() < target.date():
             if time.monotonic() >= self._retry_after.get(str(code), 0.0):
+                correlation_id = uuid4().hex
                 beg = (
                     (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d")
                     if last_date is not None
@@ -108,6 +114,7 @@ class IndexDailyHistoryService:
                 daily = self._fetch_window(
                     code, beg, now.strftime("%Y%m%d"),
                     minimum_latest_date=target,
+                    correlation_id=correlation_id,
                 )
                 if daily is not None and not daily.empty:
                     try:
@@ -118,6 +125,7 @@ class IndexDailyHistoryService:
                                 self.health_observer(
                                     code=code, provider="daily_repository", success=False,
                                     started_at=time.monotonic(), error=exc,
+                                    correlation_id=correlation_id,
                                 )
                             except Exception:
                                 self.logger.exception("指数行情健康状态记录失败")
