@@ -1262,3 +1262,14 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 未完成：Provider 审计、FeatureSpec、信号引擎、持久化、RiskAssessment 接入、UI 和测试。
 - 未运行：pytest、前端 build、GitHub Actions；未执行数据库 DDL 或账本变更。
 - 当前阻塞：MT-00 基础契约测试已由用户本地通过（4 passed），完整独立基准仍未验收；MT-01 Provider 运行时与完成 Bar 契约待验证；P0-05/P0-06 风控契约门禁仍未完成。
+
+
+### 2026-12-24 MT-01 增量：未知 Provider 契约修复与 399006 分钟链路测试
+
+- 用户本机 Provider 定向测试发现 get_market_data_provider_spec("unknown") 异常消息与既有测试正则不一致。已修复 backend/infrastructure/market_data/providers/registry.py，恢复稳定错误文本 unknown market-data provider capability: <name>；拒绝行为未改变。提交：d4e73074090de0b9849f94e5d38e63de2dbaa7ff。
+- 继续核对创业板指数分钟入口：活跃兼容入口 stock_analysis.bonds.fetch_index_minute("399006", "15") 将指数代码转为 EastMoney secid 0.399006，分钟周期作为 15 传入，并以 ("index","399006","15") 写入累计存储；Sina/Tencent fallback 使用 sz399006。该映射目前来自兼容函数的代码前缀约定，仍不是正式 instrument mapping 契约。
+- 新增应用兼容层契约测试：验证 399006 → EastMoney 0.399006、15m 周期和持久化 scope；验证 EastMoney 失败时 fallback 的 Sina symbol 为 sz399006。测试尚未由用户本地执行。
+- 发现仍未解决的路径差异：后台可直接请求 15m；指数图表首屏 fetch_index_kline_initial_page 对 15/30/60 当前使用 5m 重采样；fetch_index_kline 同样由 5m 重采样。MT-01/02 必须统一后台信号与图表的 canonical 15m source，不能直接宣称已统一。
+- 日线链路已有 IndexDailyHistoryService 按 code 分页和 EastMoney→Sina→Tencent fallback；399006 的 runtime Provider 请求、日线 symbol、历史覆盖及真实本机可用性仍待验证。
+- Bar completion 仍未解决：canonical adapter 的 DataQuality(status="complete") 同时带有 source_timestamp_not_provided 与 bar_completion_not_provided warning，且 MarketBar.completed=None。结构完整不等于已收盘；当前不能据此放行风控 BUY。
+- 本轮未运行 pytest、前端 build 或 GitHub Actions；未做数据库 DDL/账本修改。下一步：用户先重跑 Provider 定向测试与新增的 tests/test_bonds_application_facades.py；通过后继续统一 15m canonical path、明确 Bar completion 判定依赖和 FeatureSpec warmup 契约。
