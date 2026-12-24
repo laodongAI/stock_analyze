@@ -1239,5 +1239,5 @@ def get_risk_advisor():
     from app.strategy_v2_composition import market_database_path, strategy_database_path
 
     reader = RiskReader(store.DB_PATH, strategy_database_path(), market_database_path())
-    from application.services.market_data_health import market_data_health
-    return RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage, market_health=market_data_health)
+    market_health = get_market_data_health()
+    return RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage, market_health=market_health)
