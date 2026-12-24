@@ -4,7 +4,8 @@
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElNotification, type TableInstance } from "element-plus";
-import { apiGet, apiPost, apiPut } from "@/api/http";
+import { apiGet, apiPost, apiPut, ApiError } from "@/api/http";
+import { getMarketDataHealth, type MarketHealthSnapshot, type MarketHealthComponent } from "@/api/risk";
 import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
 import { useFavBonds } from "@/composables/useFavBonds";
@@ -152,6 +153,30 @@ const alertReplaySourceCounts = computed(() =>
 
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
   { trading: false, last_scan: null, scanning: false, error: null });
+const marketHealth = ref<MarketHealthSnapshot>();
+const marketHealthError = ref("");
+const marketHealthErrorStatus = ref<number | null>(null);
+const marketHealthAlerts = computed(() => (marketHealth.value?.components || [])
+  .filter(component => component.status !== "HEALTHY"));
+const healthStatusText: Record<string,string> = {
+  HEALTHY: "正常", DEGRADED: "降级", FAILED: "故障", UNKNOWN: "未知",
+};
+const healthTagType = (status: string): "success" | "warning" | "danger" | "info" =>
+  status === "FAILED" ? "danger" : status === "DEGRADED" ? "warning" : "info";
+async function loadMarketHealth() {
+  try {
+    marketHealth.value = await getMarketDataHealth();
+    marketHealthError.value = "";
+    marketHealthErrorStatus.value = null;
+  } catch (error) {
+    marketHealth.value = undefined;
+    marketHealthErrorStatus.value = error instanceof ApiError ? error.status : null;
+    marketHealthError.value = error instanceof Error ? error.message : "数据终端状态读取失败";
+  }
+}
+function openMarketHealth(component?: MarketHealthComponent) {
+  router.push({ path: "/risk", query: component ? { health_component: component.component_id } : {} });
+}
 const alerts = ref<AlertItem[]>([]);
 const stopAlerts = ref<AlertItem[]>([]);
 const otherAlerts = ref<AlertItem[]>([]);
@@ -194,6 +219,7 @@ function notifySignalArrivals(list: AlertItem[]) {
 async function loadOverview() {
   interface OverviewResp { trading: boolean; alerts: AlertItem[]; last_scan: string | null;
                            scanning: boolean; error: string | null; scan_interval?: number; }
+  void loadMarketHealth();
   const d = await apiGet<OverviewResp>("/api/overview");
   overview.value = { trading: d.trading, last_scan: d.last_scan,
                      scanning: d.scanning, error: d.error };
@@ -739,6 +765,28 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     <span v-if="overview.error" class="err">{{ overview.error }}</span>
   </div>
 
+  <!-- 数据终端异常进入首页预警中心；UNKNOWN 只显示灰色待验证，不伪装为 Provider 故障。 -->
+  <section v-if="marketHealthAlerts.length || marketHealthError" class="market-health-alerts">
+    <div class="market-health-head">
+      <b>数据终端告警</b>
+      <span class="hint" v-if="marketHealth">总体状态：{{ healthStatusText[marketHealth.overall_status] }}</span>
+      <el-button link size="small" @click="loadMarketHealth">刷新</el-button>
+    </div>
+    <el-alert v-if="marketHealthError" type="warning" :closable="false" show-icon
+      :title="marketHealthErrorStatus === 404 ? '健康状态接口未注册（HTTP 404）：请更新并重启后端服务' : '健康状态接口暂不可用：' + marketHealthError"
+      description="这是接口访问异常，不等同于行情 Provider 已经失败。风险数据门禁仍按风控评估结果执行。" />
+    <button v-for="component in marketHealthAlerts" :key="component.component_id"
+      class="market-health-alert-row" @click="openMarketHealth(component)">
+      <el-tag size="small" :type="healthTagType(component.status)">{{ healthStatusText[component.status] }}</el-tag>
+      <b>{{ component.display_name }}</b>
+      <span>{{ component.reason_codes.join('、') || component.quality_status }}</span>
+      <small>{{ component.last_error || (component.status === "UNKNOWN" ? "尚无足够证据确认数据健康" : "数据质量或采集状态需要复核") }}</small>
+      <span class="hint">查看诊断 ›</span>
+    </button>
+    <el-button v-if="marketHealthError || marketHealthAlerts.length" link type="primary" size="small"
+      @click="openMarketHealth()">打开风控师健康详情 ›</el-button>
+  </section>
+
   <!-- 止损置顶红条带（D14）：每条带立即卖出直达 -->
   <el-alert v-for="a in stopAlerts" :key="a.time + a.code" type="error" :closable="false"
             style="margin-bottom:6px">
@@ -1200,6 +1248,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .sub { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .err { font-size: 12px; color: var(--el-color-danger); }
+.market-health-alerts { margin:10px 0 12px; padding:10px 12px; border:1px solid var(--el-border-color); border-radius:8px; display:flex; flex-direction:column; gap:8px; }
+.market-health-head { display:flex; align-items:center; gap:12px; }
+.market-health-alert-row { display:grid; grid-template-columns:auto minmax(120px,1fr) minmax(100px,1fr); gap:6px 10px; align-items:center; width:100%; padding:8px; text-align:left; border:1px solid var(--el-border-color-lighter); border-radius:6px; background:var(--el-fill-color-blank); color:var(--el-text-color-primary); cursor:pointer; }
+.market-health-alert-row:hover { border-color:var(--el-color-primary); }
+.market-health-alert-row small { grid-column:2 / 4; color:var(--el-text-color-secondary); overflow-wrap:anywhere; }
+.market-health-alert-row .hint { grid-column:1 / 4; text-align:right; }
 /* 分栏布局：左=预警中心主区，右=K线快览（sticky 跟随滚动） */
 .home-split { display: flex; gap: 12px; align-items: flex-start; }
 .home-main { flex: 1; min-width: 0; }
