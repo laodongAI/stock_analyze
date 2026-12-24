@@ -292,3 +292,11 @@ API Router只做参数校验和调用Application Query Service；不得在Router
 - 安全限制：当前Provider并未提供可证明Bar完成/source revision的统一证据，健康观察器将Provider成功标记为quality_status=unknown，因此显示DEGRADED而非绿色HEALTHY；不得为了显示绿色而放宽。市场tick组件从实际market_tick表读取最新落库时间，并同时检查Worker存活。
 - 诊断事件目前仅存于进程内有界队列，服务重启会丢失；现有app.log仍按7天轮转，但尚无安全的结构化日志分页查询接口。持久化事件历史需等P0-05/P0-06数据库契约审计批准后再设计，不能新增DDL。
 - 尚未完成：按交易日历动态判断15m/日线新鲜度（午休/节假日/盘后）、source_revision与Bar completion完整证据、health snapshot版本持久化、将统一健康门禁接入正式RiskAssessment/ExecutionGuard及所有订单写入口。
+
+### 13.1 首页预警中心展示与接口故障语义
+
+- 首页预警中心复用同一个只读健康快照 API，不新建平行预警引擎。分项 UNKNOWN 以灰色“待验证”呈现，DEGRADED 以黄色提示，FAILED 以红色故障呈现；HEALTHY 不进入异常列表。
+- 点击分项跳转风控师并定位对应组件诊断抽屉，保留 component_id；详情仍使用既有诊断分页 API。
+- 健康 API 返回 HTTP 404 时，前端必须将其标记为“健康状态接口未注册/后端版本未更新或未重启”，不能把 Not Found 解释为行情 Provider 故障，也不能用它替代 provider diagnostic。
+- 风控阻断和视觉严重级别分离：UNKNOWN/DEGRADED/FAILED 是否阻断新增风险由风险门禁契约决定；颜色只表达证据状态，不可因 UNKNOWN 使用灰色就解除 BLOCKED_DATA。退出、止损等降低风险动作不得被该状态灯禁止。
+- 当前首页展示基于轮询快照，不构成持久化告警事件流；状态迁移去重、确认/解除、恢复事件、跨重启审计历史须单独设计，并遵守 P0-05/P0-06 数据库门禁。
