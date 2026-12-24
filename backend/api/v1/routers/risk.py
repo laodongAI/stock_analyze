@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from api.responses import err
 from infrastructure.repositories.advisor_policies import Policy, history
 from application.services.risk_advisor import RiskAccountNotFound
-from app.dependencies import get_advisor_sources, get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query
+from app.dependencies import get_advisor_sources, get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query, get_market_data_health
 
 Ledger = Literal["manual_paper", "v2_paper", "live_account"]
 
@@ -112,6 +112,26 @@ def candidate_list(period: Literal["5","15"], query=Depends(get_candidate_query)
         return query(period)
     except (sqlite3.Error, ValueError, TypeError):
         return err("候选池数据不完整，请核对行情库和在市清单", 409)
+
+
+@bp.get("/market-data/health")
+def market_data_health_snapshot(service=Depends(get_market_data_health)):
+    """Read-only current health evidence for risk-critical market-data paths."""
+    return service.snapshot()
+
+
+@bp.get("/market-data/health/{component_id}/diagnostics")
+def market_data_health_diagnostics(
+    component_id: Literal["index_399006_15m", "index_399006_daily", "market_tick"],
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10000),
+    service=Depends(get_market_data_health),
+):
+    """Read-only, bounded and sanitized diagnostics for one market-data path."""
+    try:
+        return service.diagnostics(component_id, limit=limit, offset=offset)
+    except ValueError:
+        return err("未知的数据健康组件", 404)
 
 
 @bp.get("/accounts")
