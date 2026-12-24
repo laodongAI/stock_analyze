@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from stock_analysis import bonds
+from application.services.market_data_health import market_data_health
 
 
 class FakeService:
@@ -163,6 +164,11 @@ def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeyp
         ("sina", "index", "sz399006", 15, "20261214", "20261214"),
         ("tencent", "index", "sz399006", 15, "20261214", "20261214"),
     ]
+    diagnostics = market_data_health.diagnostics("index_399006_15m", limit=3)
+    assert [event["provider_id"] for event in diagnostics["items"]] == [
+        "tencent_kline", "sina_kline", "eastmoney_push2his",
+    ]
+    assert len({event["correlation_id"] for event in diagnostics["items"]}) == 1
 
 def test_index_kline_initial_page_uses_native_requested_interval(monkeypatch):
     expected = pd.DataFrame({
