@@ -95,3 +95,68 @@ def test_index_daily_compatibility_facade_delegates_to_shared_history_service(
 
     assert bonds.fetch_index_daily("000001") is expected
     assert service.calls == ["000001"]
+
+
+
+def test_growth_index_minute_facade_uses_399006_shenzhen_mapping_and_requested_interval(monkeypatch):
+    calls = []
+    expected = pd.DataFrame({
+        "datetime": [pd.Timestamp("2026-12-14 09:45:00")],
+        "open": [100.0], "high": [101.0], "low": [99.0],
+        "close": [100.5], "volume": [12.0],
+    })
+
+    def em_kline(secid, period, **kwargs):
+        calls.append(("eastmoney", secid, period, kwargs))
+        return expected
+
+    def accumulate(asset, code, period, fetch_window, **kwargs):
+        calls.append(("persist", asset, code, period, kwargs))
+        return fetch_window("20261214", "20261214")
+
+    monkeypatch.setattr(bonds, "em_kline", em_kline)
+    monkeypatch.setattr(bonds, "accumulate_minute", accumulate)
+
+    actual = bonds.fetch_index_minute("399006", "15")
+
+    assert actual is expected
+    assert calls[0][0:3] == ("eastmoney", "0.399006", "15")
+    assert calls[1][0:4] == ("persist", "index", "399006", "15")
+    assert calls[1][4]["volume_metadata"]["period"] == "15"
+
+
+def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeypatch):
+    calls = []
+    expected = pd.DataFrame({
+        "datetime": [pd.Timestamp("2026-12-14 09:45:00")],
+        "open": [100.0], "high": [101.0], "low": [99.0],
+        "close": [100.5], "volume": [12.0],
+    })
+
+    class Provider:
+        def __init__(self, name, fail=False):
+            self.name = name
+            self.fail = fail
+
+        def minute_window(self, asset, symbol, period, beg, end):
+            calls.append((self.name, asset, symbol, period, beg, end))
+            if self.fail:
+                raise RuntimeError(f"{self.name} unavailable")
+            return expected
+
+    monkeypatch.setattr(
+        bonds, "em_kline",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("EastMoney unavailable")),
+    )
+    monkeypatch.setattr(bonds, "_sina", Provider("sina"))
+    monkeypatch.setattr(bonds, "_tencent", Provider("tencent"))
+
+    def accumulate(asset, code, period, fetch_window, **kwargs):
+        return fetch_window("20261214", "20261214")
+
+    monkeypatch.setattr(bonds, "accumulate_minute", accumulate)
+
+    actual = bonds.fetch_index_minute("399006", "15")
+
+    assert actual is expected
+    assert calls == [("sina", "index", "sz399006", 15, "20261214", "20261214")]
