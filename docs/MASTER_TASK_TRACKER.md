@@ -1408,3 +1408,39 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | AL-14 | P0 | Windows端到端验收及tracker证据归档 | 待执行 | 重启后历史保留、告警去重、确认不解除风控、恢复一次性通知 |
 
 当前决策：本轮只冻结生命周期规格与任务依赖；因P0-05/P0-06尚未通过，未新增DDL、未伪造持久化、未把进程内队列当审计日志。下一步先执行AL-01全仓数据模型/仓储审计，再提出复用方案与最小数据库契约评审。
+
+
+### 2026-12-24 AL-01 全仓告警持久化设施审计（静态）
+
+**审计范围：** main 当前递归 Git tree（1,963 个路径）及告警核心实现、应用查询服务、Repository、Risk API、PostgreSQL migration目录与相关测试。未连接用户本地数据库，未执行SQL/pytest/build/Actions。
+
+#### 已发现可复用设施
+
+1. **现有预警引擎与SQLite持久化：** `backend/stock_analysis/alerts.py` 的 `AlertEngine` 使用 `alert_seen(key, ts)` 保存去重窗口，使用 `recent_alert(id,pushed_at,code,name,kind,detail,dedup_extra)` 保存预警展示记录；启动时恢复近期预警与去重状态；扫描周期清理过期数据。预警快照文件存于数据库同目录 `alert_snapshots/<sha256>.json`，记录 point-in-time 输入上下文。
+2. **现有应用查询层：** `backend/application/services/alert_history.py` 提供 `AlertHistoryQueryService`，目前仅封装 list_recent/get_snapshot。
+3. **现有Repository：** `backend/infrastructure/persistence/repositories/v1_alert_history.py` 的 `SQLiteV1AlertHistoryRepository` 读取 recent_alert 并检查快照文件是否存在；当前只读，不支持状态更新、确认、transition或游标分页。
+4. **相关测试：** `tests/test_alert_history_evidence.py` 覆盖历史预警与不可变点时快照；`tests/test_alerts.py` 覆盖部分扫描、去重、保留清理等行为。
+5. **PostgreSQL审计Schema：** migration `0006_audit_schema.sql` 仅执行 `CREATE SCHEMA IF NOT EXISTS audit`。migration runner 自身创建 `audit.schema_migrations` 记录迁移版本/校验和；这不是业务告警事件表，也不能当作告警历史。
+6. **风险API：** `backend/api/v1/routers/risk.py` 目前有市场健康快照和诊断只读接口，没有统一的 alerts list/detail/acknowledge API。主Router组合注册 risk.bp。
+
+#### 已确认的关键缺口
+
+- `recent_alert` 是V1扫描推送记录，不是规范生命周期事件：没有 source/component_id/rule_key/rule_version/severity/lifecycle_status/dedupe_key/first_seen/last_seen/resolved_at/ack actor等字段。
+- 当前去重主要是 `AlertEngine._seen` + `alert_seen` 的时间窗口（常规同券同类30分钟）；不是“一个持续故障对应一个活动事件”的跨Worker数据库唯一约束。不能直接复用为健康告警的事件去重保证。
+- 预警记录写入是 best-effort；持久化失败只记录warning，不回滚或阻止内存推送，因此不能作为关键风控事件的强一致写源。
+- 当前清理策略默认24小时、可配1至168小时，且 recent_alert 另有500条硬上限；快照孤儿清理会删除未被recent_alert引用的文件。它不满足永久/长期审计留存，不能直接承载不可变告警transition历史。
+- 快照JSON是文件系统证据，不是事件状态变更审计；不能用它替代状态迁移表/审计日志。
+- `AlertHistoryQueryService` 仅有 list/get，无事务性命令服务；Repository固定读取SQLite V1 store，没有PostgreSQL/UoW接入。
+- 本次仓库路径搜索未发现独立 alert_event/notification/acknowledge 业务模块；这属于仓库静态检索结论，不代表用户本机数据库绝对不存在未迁移表。
+
+#### AL-01 结论与设计决策建议
+
+**结论：存在可复用的“普通预警展示历史 + 30分钟去重 + 点时证据快照”，但不存在可直接复用的“告警事件生命周期/确认/恢复/长期审计”设施。** 因此不得把 recent_alert 改名或扩列后直接宣称满足生命周期，也不得把 audit.schema_migrations 当业务审计。
+
+建议：
+1. 保留现有 AlertEngine/recent_alert 处理既有交易信号预警，不改变其30分钟去重和现有清理语义。
+2. 健康告警在应用层接入正式 AlertLifecycleService，但其持久化后端必须由P0-05/P0-06审计后的唯一权威写源决定；目标优先PostgreSQL（若该门禁已确定PostgreSQL为唯一权威写源），不得写入V1 SQLite再异步猜测同步。
+3. 复用现有统一审计设施（若后续盘点发现）记录ACK操作者和transition；如无则评审最小事件表与transition表。状态事件、transition、ACK必须在同一事务边界内幂等提交。
+4. 需要用户本地只读数据库schema报告确认V1 SQLite表结构/数量和PostgreSQL实际迁移版本；当前代码DDL仅证明应用会创建/使用recent_alert与alert_seen，不证明用户本机实际库结构及数据量。
+
+**AL-01 状态：静态代码审计完成；本地数据库实况核对待用户执行。** AL-05仍阻塞，未新增DDL或改生产告警代码。
