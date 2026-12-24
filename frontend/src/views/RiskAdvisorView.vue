@@ -317,7 +317,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
         </article>
         <div class="health-pagination">
           <el-button size="small" :disabled="healthOffset<=0 || healthBusy"
-            @click="pageHealthDiagnostics(Math.max(0,healthOffset-50))">更新记录</el-button>
+            @click="pageHealthDiagnostics(Math.max(0,healthOffset-50))">较新记录</el-button>
           <span>{{ Math.min(healthOffset+healthDiagnostics.length,healthTotal) }} / {{ healthTotal }}</span>
           <el-button size="small" :disabled="healthOffset+50>=healthTotal || healthBusy"
             @click="pageHealthDiagnostics(healthOffset+50)">更早记录</el-button>
