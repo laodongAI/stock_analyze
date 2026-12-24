@@ -1318,3 +1318,37 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - backend/infrastructure/persistence/repositories/v1_sync_state.py 是通用sync_state KV仓储，可用于读取现有同步状态，但不应把它误当作完整健康事件历史。
 - 初审结论：可以复用market_tick数据库新鲜度诊断、现有sync status、Worker生命周期边界和日志系统；但必须先实现统一的只读Health Query/Application层和结构化诊断记录/日志查询适配。先继续查找指数日线/15m各自同步入口及其异常日志归属，再冻结API契约；P0-05/P0-06前不新增DDL。
 - 本初审为静态代码审计，未执行本地测试或验证实时行情终端连接。
+
+### 2026-12-24 风控数据健康监控实施进展（第一阶段，待本机验收）
+
+#### 六项任务状态
+
+| 项目 | 状态 | 本轮交付 / 剩余门禁 |
+|---|---|---|
+| 1. 盘点指数15m/日线采集入口与异常处理 | 静态审计完成 | 15m：bonds.fetch_index_minute → EastMoney/Sina/Tencent → MarketDataSyncService → V1 minute repository；日线：IndexDailyHistoryService → EastMoney/Sina/Tencent → V1 daily repository。确认原有fallback/冷却/本地数据回退，之前没有统一健康状态。真实运行时仍待本机验收。 |
+| 2. 统一数据健康查询服务 | 第一阶段完成 | 新增 application/services/market_data_health.py，复用现有采集路径和market_tick实际落库查询，不新增DDL。进程内线程安全状态、组件状态及总体风险影响。交易日历动态新鲜度和完成Bar证据未完成。 |
+| 3. 异常记录查询、脱敏、分页、关联ID | 第一阶段完成 | Provider每次尝试/回退/repository失败形成结构化诊断事件；消息脱敏、correlation ID、最近优先分页、单页最多100条。事件队列最多1000条且仅进程内，重启丢失；不是持久化审计日志。 |
+| 4. 只读API | 第一阶段完成 | GET /api/v1/risk/market-data/health；GET /api/v1/risk/market-data/health/{component_id}/diagnostics。组件ID白名单、limit/offset边界、no-store响应。 |
+| 5. 风控中心状态灯与异常详情 | 已实现，待前端验收 | RiskAdvisorView增加绿/黄/红/灰状态标签、15m/日线/market_tick分项、最后成功/Bar/延迟/来源/fallback/连续失败、点击抽屉查看异常及correlation ID、分页。当前Provider质量证据unknown，正常请求也只能DEGRADED，不能提前显示绿灯。 |
+| 6. 接入RiskAssessment并阻断新增风险 | 部分完成，执行门禁未完成 | RiskAdvisor只读报告增加market_data_health、MARKET_DATA_HEALTH和entry_permission=BLOCKED_DATA；15m/daily/market_tick任一非HEALTHY时报告DATA_UNAVAILABLE。全仓未发现统一RiskAssessment/ExecutionGuard实现；RiskAdvisor自身execution_authorized=False，因此尚不能声称实际订单写入口已被统一阻断。需依赖P0-06/RQ-02/RQ-03完成正式Admission接入。 |
+
+#### 关键实现提交
+
+- d83580fb：新增进程内MarketDataHealthRegistry。
+- 3469fafc、faa71845、1df5fc66：399006/15m Provider尝试、Bar时间、fallback与持久化异常监控。
+- c7232c3f、d67366aa、129901e7、0d895703：指数日线Provider/fallback/repository监控与请求关联ID。
+- e84ec4e2、15029ffe、4e50c986、8e305f67：health dependency、market_tick实际落库时间、时区规范。
+- 45aae1f6、65071ceb：RiskAdvisor评估健康门禁和entry_permission。
+- e9b00639：只读健康状态/诊断API。
+- 6ae49134、080a4062、326cff2d、c45ee805、90433b2b：前端API类型、风险报告类型、状态面板/诊断抽屉及分页处理。
+- fa677c86、52359034、eefb2e2b、54972665：健康注册表、API、RiskAdvisor和日线fallback关联测试。
+- 7e1abd94：规格实现记录；1bba6839：market-data inventory更新。
+
+#### 验收边界与下一步
+
+- 本轮没有运行pytest、前端build、GitHub Actions，也没有运行本地服务器或真实行情请求。所有新增测试待用户Windows本机执行。
+- 当前诊断事件是内存环形队列，重启会丢失；不可称为持久化异常日志。P0-05/P0-06前不新增DDL。
+- 目前Provider成功仅证明请求和规范化通过；Bar completion/source_revision未证实，quality_status保持unknown，状态为DEGRADED。不得手工标绿。
+- 风险报告层已阻断entry_permission，但实际订单Admission/ExecutionGuard并不存在统一实现；下一阶段必须盘点全部BUY写入口并依赖RQ-02/RQ-03做统一门禁，不得新建平行风控引擎。
+- 下一步：本机执行新增回归测试和前端build；修复结果后继续实现交易日历感知的新鲜度判定、source revision/Bar完成证据，以及在P0-06允许后把健康快照接入正式RiskAssessment/ExecutionGuard。
+- 本轮所有修改均直接提交main；无分支、无DDL、无订单/账本写入。
