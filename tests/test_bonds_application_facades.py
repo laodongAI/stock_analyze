@@ -163,3 +163,43 @@ def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeyp
         ("sina", "index", "sz399006", 15, "20261214", "20261214"),
         ("tencent", "index", "sz399006", 15, "20261214", "20261214"),
     ]
+
+def test_index_kline_initial_page_uses_native_requested_interval(monkeypatch):
+    expected = pd.DataFrame({
+        "datetime": [pd.Timestamp("2026-12-14 09:45:00")],
+        "open": [100.0], "high": [101.0], "low": [99.0],
+        "close": [100.5], "volume": [12.0],
+    })
+    calls = []
+
+    def fetch(code, period, page_limit=None):
+        calls.append((code, period, page_limit))
+        return expected
+
+    monkeypatch.setattr(bonds, "fetch_index_minute", fetch)
+
+    actual, has_more = bonds.fetch_index_kline_initial_page("399006", "15", limit=100)
+
+    assert actual.equals(expected)
+    assert has_more is False
+    assert calls == [("399006", "15", 101)]
+
+
+def test_index_kline_full_history_uses_native_requested_interval(monkeypatch):
+    expected = pd.DataFrame({
+        "datetime": [pd.Timestamp("2026-12-14 09:45:00")],
+        "open": [100.0], "high": [101.0], "low": [99.0],
+        "close": [100.5], "volume": [12.0],
+    })
+    calls = []
+
+    def fetch(code, period, page_limit=None):
+        calls.append((code, period))
+        return expected
+
+    monkeypatch.setattr(bonds, "fetch_index_minute", fetch)
+
+    actual = bonds.fetch_index_kline("399006", "15")
+
+    assert actual.equals(expected)
+    assert calls == [("399006", "15")]
