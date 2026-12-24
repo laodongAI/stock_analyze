@@ -130,7 +130,7 @@ class MarketDataHealthRegistry:
                 state["last_bar_timestamp"] = str(last_bar_timestamp or last_success_at)
                 state["last_received_at"] = stamp
             if error:
-                state["status"] = "FAILED" if state["last_success_at"] else "UNKNOWN"
+                state["status"] = "FAILED"
                 state["last_error"] = _sanitize(error)
                 state["reason_codes"] = ["WORKER_OR_SYNC_ERROR"]
             elif not running:
