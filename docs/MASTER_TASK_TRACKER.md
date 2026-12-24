@@ -1299,3 +1299,12 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 新增 canonical quality 断言与 Bar completion 边界/时区测试，提交：8b0bdea78b0bd43160745d7635875156617fe54a、995f15e09ddcb63308f7827e3dce5f848ddb46b6。均待用户本机执行。
 - 该函数目前是保守判定策略，不代表已接入所有策略 Worker 或 API；日线完成状态、source timestamp/revision、provider delay/修订窗口，以及数据质量到 BUY gate 的端到端传递仍待审计。完成接入和集成测试前，MT-03/04 不得放行 BUY。
 - 本轮未运行 pytest、前端 build 或 GitHub Actions；未执行 DDL、账本写入或实盘操作。
+
+### 2026-12-24 新增需求：风控中心数据终端健康状态与异常日志
+
+- 用户确认需要在风控建模/风控中心显示关键实时数据获取链路状态：正常绿色、失败红色，点击可查看异常日志。
+- 已扩展 docs/MARKET_TREND_RISK_SPEC.md 第13节，明确绿/黄/红/灰四态（HEALTHY/DEGRADED/FAILED/UNKNOWN），15m、日线、终端连接、Provider主备源、落库/缓存链路分项展示；显示最后成功、最近Bar、延迟、当前Provider、fallback、连续失败次数和错误摘要。
+- 已明确健康监控必须基于真实采集、Bar时间/完成状态、质量校验和持久化结果；非交易时段/午休/节假日按交易日历处理，不能因无新Bar误报故障，也不能无限沿用旧绿色状态。
+- 风控联动：关键输入FAILED/UNKNOWN或质量/新鲜度不合格时BLOCKED_DATA + DATA_INVALID；DEGRADED默认阻断新增BUY，只有版本化规则明确容忍且证据完整时才可例外。数据故障不得转成BEARISH，不得屏蔽风险降低通道；恢复后需补数、校验、重算。
+- 点击状态项打开只读诊断详情，展示最近采集尝试、脱敏异常日志、correlation ID、切源/fallback、重试和恢复记录及风控影响；不允许强制绿灯/忽略错误/绕过门禁。复用既有heartbeat、Provider health、sync state、结构化日志与审计设施；P0-05/P0-06完成前不新增DDL。
+- 当前仅完成需求规格和任务记录，尚未审计现有实现、未新增API/表/UI、未声称运行时可用。下一步先盘点现有健康监控、Worker心跳、同步状态和日志查询能力，再细化到文件/方法/API与测试。
