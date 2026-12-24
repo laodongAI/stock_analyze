@@ -73,7 +73,10 @@ def market_bars_from_frame(
             source_version=source_version,
             conversion_version=VOLUME_CONVERSION_VERSION,
             quality=DataQuality(
-                status="complete",
+                # OHLCV fields are structurally present, but temporal provenance
+                # and exchange-confirmed completion are not supplied by legacy APIs.
+                status="unknown",
+                missing_fields=("source_timestamp", "completed"),
                 warnings=("source_timestamp_not_provided", "bar_completion_not_provided"),
             ),
         ))
