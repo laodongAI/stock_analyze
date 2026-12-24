@@ -119,9 +119,16 @@ class MarketDataHealthRegistry:
             if provider_id:
                 state["provider_id"] = provider_id
             if last_success_at:
-                state["last_success_at"] = str(last_success_at)
+                stamp = str(last_success_at)
+                try:
+                    parsed = datetime.fromisoformat(stamp)
+                    if parsed.tzinfo is None:
+                        stamp = parsed.replace(tzinfo=timezone.utc).isoformat()
+                except ValueError:
+                    pass
+                state["last_success_at"] = stamp
                 state["last_bar_timestamp"] = str(last_bar_timestamp or last_success_at)
-                state["last_received_at"] = str(last_success_at)
+                state["last_received_at"] = stamp
             if error:
                 state["status"] = "FAILED" if state["last_success_at"] else "UNKNOWN"
                 state["last_error"] = _sanitize(error)
