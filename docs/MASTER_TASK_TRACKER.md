@@ -1281,3 +1281,12 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 - 用户执行新增测试后发现 399006 15m 测试失败，原因是测试误假设 Provider 回调先于 accumulate_minute。实际生产调用契约是 accumulate_minute 先接收 fetch_window 回调，再由累计流程调用回调取数；因此先记录 persist 参数、再记录 EastMoney 参数才是正确顺序。
 - 已仅修正测试断言顺序，未改生产代码。新提交：76f75e98b87d9cb19cde40d69612c23044edf10f。需用户本机重跑确认。
+
+### 2026-12-24 MT-01 增量：指数图表统一读取原生分钟周期
+
+- 用户本机执行 Provider 定向测试：54 passed，0 failed。覆盖 Provider capabilities、EastMoney、Provider contract、canonical adapter、market data contracts、指数日线历史/实时行情及 bonds application facades。该结果仅证明现有测试契约通过，不代表外部行情运行时可用。
+- 静态审计确认指数图表首屏 fetch_index_kline_initial_page 和完整读取 fetch_index_kline 对 15/30/60 分钟均从 5m 重采样；而后台可直接调用 fetch_index_minute(code, period)。这会导致图表与后台 evaluator 可能使用不同的 Bar 聚合/修订路径。
+- 已在 main 修正：15/30/60 分钟图表入口改为读取相同周期的原生持久化分钟 Bar，不再临时从 5m 重采样；首屏仍保留有限窗口分页。提交：564d30f4a0bae25b2c74c7aa66c9ec488e96fe7d。
+- 新增两个 facade 回归用例，分别验证首屏与完整读取均将 period="15" 原样传给 fetch_index_minute，不降级为 5m。提交：badaeda264af89cdf552d019079a6c6d01b567ba。尚待用户本机执行。
+- 重要限制：本次只统一了图表入口和后台可用的原生周期读取方式；尚未证明 Worker 实际消费同一 Repository/数据快照，也未解决 MarketBar.completed=None / Provider completion metadata 缺失。未知完成状态仍必须阻断 BUY。399006 正式 instrument mapping、日线真实覆盖和外部 Provider 运行时仍待验收。
+- 本轮未运行 pytest、前端 build 或 GitHub Actions；未执行 DDL、账本写入或实盘操作。下一步继续审计交易时段 Bar 完成判定，不进入信号状态机。
