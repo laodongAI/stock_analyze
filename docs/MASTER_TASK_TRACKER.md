@@ -1290,3 +1290,12 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 新增两个 facade 回归用例，分别验证首屏与完整读取均将 period="15" 原样传给 fetch_index_minute，不降级为 5m。提交：badaeda264af89cdf552d019079a6c6d01b567ba。尚待用户本机执行。
 - 重要限制：本次只统一了图表入口和后台可用的原生周期读取方式；尚未证明 Worker 实际消费同一 Repository/数据快照，也未解决 MarketBar.completed=None / Provider completion metadata 缺失。未知完成状态仍必须阻断 BUY。399006 正式 instrument mapping、日线真实覆盖和外部 Provider 运行时仍待验收。
 - 本轮未运行 pytest、前端 build 或 GitHub Actions；未执行 DDL、账本写入或实盘操作。下一步继续审计交易时段 Bar 完成判定，不进入信号状态机。
+
+### 2026-12-24 MT-01 增量：Bar 完成状态保守判定
+
+- 复核发现 canonical legacy adapter 虽保留 MarketBar.completed=None，但 DataQuality.status 仍标记 complete，容易让调用方把 OHLCV 字段齐全误解为时间质量与收盘状态可信。
+- 已将 legacy canonical Bar 的 quality.status 改为 unknown，并显式记录 missing_fields=(source_timestamp, completed)；不再把结构完整误报为整体数据质量 complete。MarketBar.completed 仍为 None，不制造 Provider 未提供的事实。提交：4537234d8b9b08a4f823e7649f075149874fc8e6。
+- 新增纯领域策略 is_completed_intraday_bar：要求时间戳为 Asia/Shanghai 交易日的合法 session bar-end、周期与 bar_grid 对齐，且 as_of 严格晚于 bar_end；缺少交易日历、无效时间戳、非交易日或非网格时间均返回 false。提交：8f029deccb8ab14bd408a5e2fb851cec7f871c24；时区归一修正提交：c8bdd5be820366c4acc1352b26fa0cb9db9ddacc。
+- 新增 canonical quality 断言与 Bar completion 边界/时区测试，提交：8b0bdea78b0bd43160745d7635875156617fe54a、995f15e09ddcb63308f7827e3dce5f848ddb46b6。均待用户本机执行。
+- 该函数目前是保守判定策略，不代表已接入所有策略 Worker 或 API；日线完成状态、source timestamp/revision、provider delay/修订窗口，以及数据质量到 BUY gate 的端到端传递仍待审计。完成接入和集成测试前，MT-03/04 不得放行 BUY。
+- 本轮未运行 pytest、前端 build 或 GitHub Actions；未执行 DDL、账本写入或实盘操作。
