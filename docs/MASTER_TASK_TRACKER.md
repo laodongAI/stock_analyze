@@ -1211,8 +1211,8 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 | ID | 任务 | 状态 | 依赖 / 验收要求 | 下一步 |
 |---|---|---|---|---|
-| MT-00 | Scalar Reference 独立基准本地验收 | 阻塞 | 当前 main 已恢复独立 Runner/Engine，但用户本机测试尚无结果；先运行 `python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py`，失败先修复。不得以静态检查替代 | 等待用户回传完整日志 |
-| MT-01 | 创业板指数 Provider 能力审计 | 未开始 | 审计指数代码映射、日线/15m历史覆盖、实时性、分页/限流、数据修订、失败语义、Bar 完成标记、交易日历；形成真实调用链和契约测试。指数代码不得散落硬编码 | MT-00 通过后，依 P1-01 执行 |
+| MT-00 | Scalar Reference 独立基准本地验收 | 部分通过 | 当前 main 已恢复独立 Runner/Engine，但用户本机测试尚无结果；先运行 `python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py`，失败先修复。不得以静态检查替代 | 等待用户回传完整日志 |
+| MT-01 | 创业板指数 Provider 能力审计 | 审计中（发现阻断项） | 审计指数代码映射、日线/15m历史覆盖、实时性、分页/限流、数据修订、失败语义、Bar 完成标记、交易日历；形成真实调用链和契约测试。指数代码不得散落硬编码 | MT-00 通过后，依 P1-01 执行 |
 | MT-02 | 日线/15m 时间对齐与 FeatureSpec | 未开始 | 复用 P1-04/P1-05；MACD(12,26,9) 两周期独立计算；冻结 EMA seed、warmup、histogram=2*(DIF-DEA)、as_of、Asia/Shanghai 交易日历和 UTC 持久化；禁止未完成 Bar/未来日线 | 依 MT-01 与 P0-06 |
 | MT-03 | DailyTrendFilter | 未开始 | 日线最近已完成 Bar：DIF>DEA 且 histogram>0 才 BULLISH；NON_BULLISH/DATA_INVALID 均禁止新增风险；不得仅因日线转弱伪造 EXIT | 依 MT-02 |
 | MT-04 | 15m MarketTrendEvaluator 与状态机 | 未开始 | BUY：前值 histogram<=0、当前>0 且 DIF>DEA>0、日线通过；HOLD：DIF>DEA 且 histogram>0；红柱缩短只提示动能减弱；EXIT：前值 DIF>DEA、当前 DIF<=DEA，且不受日线过滤屏蔽；同 Bar 幂等 | 依 MT-02/03 |
@@ -1231,6 +1231,26 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 6. BUY 不等于订单；EXIT 不等于成交；市场状态不得覆盖个券止损和账户风险。
 7. 首阶段 OBSERVE_ONLY；未通过统一风控、账本、并发及恢复门禁不得启用自动下单。
 8. MACD 指标口径、指数映射、数据新鲜度和规则版本须通过现有数据/规则治理流程管理，不允许只改代码常量。
+
+### 30.4 2026-12-24 本地验收与 Provider 静态审计补充
+
+**Scalar Reference 用户本地结果：**
+- 命令：`python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py`
+- 结果：`4 passed`（用户在 Windows PowerShell / E:\\stock-analysis 执行）。
+- MT-00 更新为“基础契约测试通过；完整独立基准仍未验收”。不得将 4 项契约测试解释为固定输入包、双 DB/Runtime 或字段级 Parity 已通过。
+
+**MT-01 Provider 静态审计发现（基于 main 当前代码）：**
+1. Provider 注册表已有 EastMoney/Sina/Tencent，能力声明允许 asset=index、15m、daily；EastMoney 每次请求上限声明 5000 根，历史窗口走日期参数，1m 走近期 trends。该能力声明明确是 static_code、not_runtime_verified，不能证明实时可用或历史覆盖。
+2. EastMoney 低层 `minute_window(asset, symbol, period_min, beg, end)` 可将 15 分钟周期传入 K 线接口；`daily(symbol, asset, bars)` 可请求日线。代码路径上具备初步调用能力，但尚无创业板指数运行时数据证据。
+3. `_secid()` 对 399006 这类 3 开头代码映射到深市市场前缀，符合需要进一步验证的预期；不得仅凭字符串规则就视为指数映射已验收。
+4. AkShare `AkShareDailyProvider.fetch_index_daily()` 当前硬编码 `sh000001`（上证指数），不能直接复用作创业板指数日线源；必须改为显式 index code 输入并测试，或使用已有 EastMoney index daily adapter。
+5. 现有 `DailyMarketDataService.fetch_index_daily()` 缓存键硬编码 `index_sh000001`，且回调无 code 参数；若用于创业板会造成错误数据/缓存污染，必须改为 code-scoped API/cache key，禁止直接复用当前默认实现。
+6. `IndexDailyHistoryService` 已提供 code 参数、分页同步、最近交易日检查和有序 fallback，可作为候选复用服务；仍需核对 Composition Root 装配的具体 fetch callable、Repository asset/code 语义、持久化字段和实际调用方。
+7. Provider capability 明确 `completed_bar_status="not_provided"`；Canonical adapter 虽把 OHLCV 包装成 `DataQuality(status="complete")`，同时 warning 明确 source timestamp / bar completion 未提供，且 `MarketBar.completed=None`。对交易信号而言不能把 OHLCV 结构完整误当作 K 线已完成。必须增加可信完成状态判定（基于交易日历+当前交易所时间+bar_end 语义，或其他有证据的数据源字段），未知时禁止新 BUY。
+8. canonical MarketBar 目前保留 Asia/Shanghai、bar_end、source_timestamp=None、ingested_at=None、source_version 可空；市场风控事件需要补齐来源修订/抓取时间/质量证据，或在上层明确将缺失信息标为 unknown，不可伪造。
+9. 已有共享 MACD 纯函数 `domains.market.indicator_math.macd_values` 与 pandas facade `domains.market.indicators.macd`，默认 12/26/9，hist=2*(DIF-DEA)，EMA 使用 pandas-compatible adjust=False；但 warmup 参数默认 0。实现前须核对现有 FeatureSpec 对 raw/indicator warmup 的规则，明确 risk 专用 FeatureSpec，不能直接假定预热充足。
+
+**MT-01 当前结论：** 部分代码能力存在，但创业板指数数据链路尚未通过；当前至少有指数日线硬编码上证、缓存键硬编码上证、完成 Bar 状态缺失三项阻断性问题。下一步先完成 Composition Root / provider callable / repository 的完整调用映射，再设计最小修复和运行时验证。暂不开发交易信号，不进行 DB DDL。
 
 ### 30.3 本轮已完成与未完成
 
