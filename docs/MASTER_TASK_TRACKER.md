@@ -1243,13 +1243,16 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 1. Provider 注册表已有 EastMoney/Sina/Tencent，能力声明允许 asset=index、15m、daily；EastMoney 每次请求上限声明 5000 根，历史窗口走日期参数，1m 走近期 trends。该能力声明明确是 static_code、not_runtime_verified，不能证明实时可用或历史覆盖。
 2. EastMoney 低层 `minute_window(asset, symbol, period_min, beg, end)` 可将 15 分钟周期传入 K 线接口；`daily(symbol, asset, bars)` 可请求日线。代码路径上具备初步调用能力，但尚无创业板指数运行时数据证据。
 3. `_secid()` 对 399006 这类 3 开头代码映射到深市市场前缀，符合需要进一步验证的预期；不得仅凭字符串规则就视为指数映射已验收。
-4. AkShare `AkShareDailyProvider.fetch_index_daily()` 当前硬编码 `sh000001`（上证指数），不能直接复用作创业板指数日线源；必须改为显式 index code 输入并测试，或使用已有 EastMoney index daily adapter。
-5. 现有 `DailyMarketDataService.fetch_index_daily()` 缓存键硬编码 `index_sh000001`，且回调无 code 参数；若用于创业板会造成错误数据/缓存污染，必须改为 code-scoped API/cache key，禁止直接复用当前默认实现。
-6. `IndexDailyHistoryService` 已提供 code 参数、分页同步、最近交易日检查和有序 fallback，可作为候选复用服务；仍需核对 Composition Root 装配的具体 fetch callable、Repository asset/code 语义、持久化字段和实际调用方。
+4. 当前活跃的指数日线路径不是 `AkShareDailyProvider.fetch_index_daily()`：`stock_analysis.bonds.fetch_index_daily(code)` 走 `IndexDailyHistoryService`，代码参数贯穿分页、仓储和 Provider fallback；其中 AkShare 的无参 `fetch_index_daily()` 固定 `sh000001`，但当前该 AkShare adapter 并未装入指数历史 fallback 链，不能误判为创业板活跃路径，也不应被新功能复用。
+5. `DailyMarketDataService.fetch_index_daily()` 的旧式缓存键固定为 `index_sh000001` 且无 code 参数；目前创业板实现应走 `bonds.fetch_index_daily(code)`，不得误用这个旧 helper。若后续复用，先改成 code-scoped cache key。
+6. 活跃 `IndexDailyHistoryService` 使用 `fetch_eastmoney(code,beg,end)`，并按顺序 fallback 到 Sina/Tencent；调用处用 `_index_secid(code)`，对 399006 映射为 `0.399006`，Sina/Tencent 使用 `sz399006`。代码静态路径正确，但尚未用 mock 契约测试和本机运行时行情证明响应字段、历史覆盖及 fallback 实际可用。
 7. Provider capability 明确 `completed_bar_status="not_provided"`；Canonical adapter 虽把 OHLCV 包装成 `DataQuality(status="complete")`，同时 warning 明确 source timestamp / bar completion 未提供，且 `MarketBar.completed=None`。对交易信号而言不能把 OHLCV 结构完整误当作 K 线已完成。必须增加可信完成状态判定（基于交易日历+当前交易所时间+bar_end 语义，或其他有证据的数据源字段），未知时禁止新 BUY。
 8. canonical MarketBar 目前保留 Asia/Shanghai、bar_end、source_timestamp=None、ingested_at=None、source_version 可空；市场风控事件需要补齐来源修订/抓取时间/质量证据，或在上层明确将缺失信息标为 unknown，不可伪造。
 9. 已有共享 MACD 纯函数 `domains.market.indicator_math.macd_values` 与 pandas facade `domains.market.indicators.macd`，默认 12/26/9，hist=2*(DIF-DEA)，EMA 使用 pandas-compatible adjust=False；但 warmup 参数默认 0。实现前须核对现有 FeatureSpec 对 raw/indicator warmup 的规则，明确 risk 专用 FeatureSpec，不能直接假定预热充足。
 
+**MT-01 当前结论：** 活跃指数历史路径具备按代码取数及多源 fallback 的静态实现，399006 的代码映射路径可追踪；但 15m/日线运行时覆盖、完成 Bar 语义和数据质量仍未通过验收。另有旧式 AkShare/CSV helper 固定上证指数，必须避免误用。下一步完成 Composition Root / provider callable / repository 的完整映射和 Mock 契约测试，再进行本地运行时验证。暂不开发交易信号，不进行 DB DDL。
+11. `fetch_index_kline_initial_page` 对 15/30/60 周期当前以 5m 数据重采样构造首屏；而直接 15m 历史链可单独抓取。风控师应选定一个统一的 15m canonical source path（优先统一到持久化后的标准 15m Bar），不得把 UI 首屏临时重采样结果和后台信号引擎的另一条路径混用。
+12. `_index_secid(code)` 当前仅特殊处理 000001，其余代码统一按深市前缀；对当前 399006 可得到预期 secid，但该规则对其他交易所指数并不通用。风控师必须通过正式 instrument mapping/显式 exchange 字段解析，不把该兼容函数推广为通用指数映射。
 **MT-01 当前结论：** 部分代码能力存在，但创业板指数数据链路尚未通过；当前至少有指数日线硬编码上证、缓存键硬编码上证、完成 Bar 状态缺失三项阻断性问题。下一步先完成 Composition Root / provider callable / repository 的完整调用映射，再设计最小修复和运行时验证。暂不开发交易信号，不进行 DB DDL。
 
 ### 30.3 本轮已完成与未完成
@@ -1258,4 +1261,4 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 已完成：本任务拆解及依赖门禁写入本跟踪文件。
 - 未完成：Provider 审计、FeatureSpec、信号引擎、持久化、RiskAssessment 接入、UI 和测试。
 - 未运行：pytest、前端 build、GitHub Actions；未执行数据库 DDL 或账本变更。
-- 当前阻塞：MT-00 本地 scalar reference 契约测试尚无用户结果；P0-05/P0-06 风控契约门禁仍未完成。
+- 当前阻塞：MT-00 基础契约测试已由用户本地通过（4 passed），完整独立基准仍未验收；MT-01 Provider 运行时与完成 Bar 契约待验证；P0-05/P0-06 风控契约门禁仍未完成。
