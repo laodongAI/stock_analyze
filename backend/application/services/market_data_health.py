@@ -6,7 +6,7 @@ added only after the database contract gate is approved.
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 import threading
 import time
@@ -123,7 +123,7 @@ class MarketDataHealthRegistry:
                 try:
                     parsed = datetime.fromisoformat(stamp)
                     if parsed.tzinfo is None:
-                        stamp = parsed.replace(tzinfo=timezone.utc).isoformat()
+                        stamp = parsed.replace(tzinfo=timezone(timedelta(hours=8))).isoformat()
                 except ValueError:
                     pass
                 state["last_success_at"] = stamp
