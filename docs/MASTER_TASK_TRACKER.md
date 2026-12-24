@@ -1360,3 +1360,15 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - RiskAdvisor创建时先刷新market_tick Worker/数据库状态，再将15m、daily、market_tick三项全部纳入entry_permission健康门禁。该门禁仍只影响只读RiskAdvisor报告；没有伪称实际订单写入口已接Admission。
 - 新增/扩展测试：tests/test_market_data_health_registry.py；tests/test_index_daily_history_service.py（provider fallback correlation）；tests/test_bonds_application_facades.py（15m fallback diagnostics correlation）；tests/test_risk_advisor.py（只读API分页及三项健康门禁）；原有tests/test_market_sync.py与tests/test_market_tick_health.py建议一并回归。
 - 最新静态核对基线：main 2a99175cb35993602e2cfb06b5b5ffc1615c349c；其后补充提交：aa9db16b8698c231c78165af243185cda3f121c7。未运行任何本地测试或前端build。
+
+### 2026-12-24 首页预警中心接入数据终端健康告警与 404 诊断
+
+- 用户提供运行截图：风控师页面的“行情数据终端健康状态”显示 HTTP 错误文本 Not Found，顶部另有“行情过期”和 BLOCK·缺证不评分。截图只能证明健康查询接口访问失败，不能证明某个行情 Provider 已失败。
+- 对 main 当前代码进行静态核对：前端 `frontend/src/api/risk.ts` 请求 `GET /api/v1/risk/market-data/health`；后端 `backend/api/v1/routers/risk.py` 定义同一路径；`backend/app/routers.py` 将 `risk.bp` 注册到 FastAPI；`backend/app/main.py` 调用 `include_routers(app)`。现有 `tests/test_risk_advisor.py` 已包含健康 API 200、诊断分页测试。因此仓库当前代码不存在明显路径拼写或漏注册问题。
+- 初步根因判断：若本机确实对该路径返回 HTTP 404，优先怀疑 8000 端口仍由更新前启动的旧 FastAPI 进程提供服务、运行目录/端口不是当前仓库，或本机没有拉取到包含路由的 main。静态检查不能确认用户本机运行进程；必须通过重启后请求接口验证。
+- 已在首页 `frontend/src/views/HomeView.vue` 增加“数据终端告警”区，显示 UNKNOWN（灰/待验证）、DEGRADED（黄）、FAILED（红）组件；健康接口 404 单独显示“接口未注册/需更新并重启后端”，明确这不是 Provider 故障结论。点击分项跳转 `/risk?health_component=<component_id>`。
+- 已在 `frontend/src/views/RiskAdvisorView.vue` 增加 404 可操作诊断提示；支持从首页告警跳转后自动打开对应组件诊断抽屉。风险门禁提示颜色调整：只有明确 FAILED 才显示红色故障，其余未验证/降级状态用黄色说明；entry_blocked 仍保持阻断，不因视觉颜色变化放行。
+- 本轮提交：`3640fce5dc0a817afda526630876e4a13d0e7f2f`（首页预警中心健康告警）；`a4a12b335b8eaccfe7165ff54c1ca91e3a87acf4`（404诊断与状态语义）。均直接提交 main。
+- 未运行 pytest、前端 build、GitHub Actions 或用户本机服务；未做 DDL、账本修改或交易操作。当前告警中心集成是对健康快照的只读展示，不是持久化告警事件/确认工作流；尚未实现状态迁移去重、acknowledge、恢复事件和跨重启历史。
+- 本机验收命令：先更新 main 并完整重启 FastAPI，再执行 `Invoke-RestMethod http://127.0.0.1:8000/api/v1/risk/market-data/health`；预期 HTTP 200 且 JSON 包含 `overall_status`、`components`、`risk_impact`。再执行 `Invoke-RestMethod http://127.0.0.1:8000/api/v1/risk/market-data/health/index_399006_15m/diagnostics?limit=10&offset=0`；预期 HTTP 200。最后运行前端 build 并在首页检查数据终端告警卡，点击后应进入风控师对应诊断抽屉。
+- 验收前状态：代码已提交，运行时与前端构建均待用户 Windows 本机确认；不得将静态实现标记为验收完成。
