@@ -1352,3 +1352,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 风险报告层已阻断entry_permission，但实际订单Admission/ExecutionGuard并不存在统一实现；下一阶段必须盘点全部BUY写入口并依赖RQ-02/RQ-03做统一门禁，不得新建平行风控引擎。
 - 下一步：本机执行新增回归测试和前端build；修复结果后继续实现交易日历感知的新鲜度判定、source revision/Bar完成证据，以及在P0-06允许后把健康快照接入正式RiskAssessment/ExecutionGuard。
 - 本轮所有修改均直接提交main；无分支、无DDL、无订单/账本写入。
+
+### 2026-12-24 实施后静态复核补充
+
+- 399006/15m每次Provider调用共享correlation ID，记录EastMoney/Sina/Tencent尝试、实际返回Bar时间；minute repository抛错时单独记录失败。日线Provider尝试及daily repository失败也共享一次同步correlation ID。
+- 健康查询同步读取market_tick实际数据库最新ts，而不只依赖Worker内存last_ts；旧的无时区本地时间按Asia/Shanghai解释。market_tick Worker未运行或异常时标记FAILED。
+- RiskAdvisor创建时先刷新market_tick Worker/数据库状态，再将15m、daily、market_tick三项全部纳入entry_permission健康门禁。该门禁仍只影响只读RiskAdvisor报告；没有伪称实际订单写入口已接Admission。
+- 新增/扩展测试：tests/test_market_data_health_registry.py；tests/test_index_daily_history_service.py（provider fallback correlation）；tests/test_bonds_application_facades.py（15m fallback diagnostics correlation）；tests/test_risk_advisor.py（只读API分页及三项健康门禁）；原有tests/test_market_sync.py与tests/test_market_tick_health.py建议一并回归。
+- 最新静态核对基线：main 2a99175cb35993602e2cfb06b5b5ffc1615c349c；其后补充提交：aa9db16b8698c231c78165af243185cda3f121c7。未运行任何本地测试或前端build。
