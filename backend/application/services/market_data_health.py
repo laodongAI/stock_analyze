@@ -172,9 +172,9 @@ class MarketDataHealthRegistry:
                 "health_snapshot_id": uuid4().hex, "observed_at": _now(),
                 "overall_status": overall, "components": components,
                 "risk_impact": {
-                    "entry_blocked": any(c["status"] != "HEALTHY" for c in components[:2]),
-                    "affected_timeframes": ["15m", "daily"],
-                    "reason_codes": sorted({r for c in components[:2] for r in c["reason_codes"]}),
+                    "entry_blocked": any(c["status"] != "HEALTHY" for c in components),
+                    "affected_timeframes": ["15m", "daily", "realtime_tick"],
+                    "reason_codes": sorted({r for c in components for r in c["reason_codes"]}),
                 },
             }
 
