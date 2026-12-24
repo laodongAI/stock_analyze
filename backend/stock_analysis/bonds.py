@@ -409,10 +409,21 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
                     record_provider("tencent_kline", tencent_started, success=False, error=tencent_exc)
                     raise
 
-    return accumulate_minute(
-        "index", code, period, _window,
-        volume_metadata=source_used, page_limit=page_limit,
-    )
+    persist_started = time.monotonic()
+    try:
+        return accumulate_minute(
+            "index", code, period, _window,
+            volume_metadata=source_used, page_limit=page_limit,
+        )
+    except Exception as exc:
+        if health_component:
+            market_data_health.record_attempt(
+                health_component, provider_id="minute_bar_repository",
+                success=False, started_at=persist_started,
+                quality_status="unknown", error=exc,
+                correlation_id=correlation_id,
+            )
+        raise
 
 
 def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
