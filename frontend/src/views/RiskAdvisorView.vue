@@ -45,7 +45,7 @@ const healthBusy = ref(false);
 const healthStatusText: Record<string,string> = {
   HEALTHY: "正常", DEGRADED: "降级", FAILED: "故障", UNKNOWN: "未知",
 };
-const healthTagType = (status:string) =>
+const healthTagType = (status:string): "success" | "warning" | "danger" | "info" =>
   status==="HEALTHY" ? "success" : status==="DEGRADED" ? "warning" :
     status==="FAILED" ? "danger" : "info";
 async function refreshMarketHealth() {
