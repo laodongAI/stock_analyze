@@ -295,15 +295,20 @@ def stop_sync(timeout: float = 10.0) -> bool:
 
 
 def status() -> dict:
-    """同步状态（供运维/诊断展示）；线程存活不等于数据持续落库。"""
+    """同步状态（供运维/诊断展示）；同时核对数据库实际最新落库时间。"""
     thread = market_sync._thread
+    persisted_latest = None
+    try:
+        persisted_latest = store.market_tick_health().get("latest_ts")
+    except Exception as exc:
+        log.warning("读取 market_tick 实际健康状态失败：%s", exc)
     return {
         "thread_alive": bool(thread and thread.is_alive()),
-        "last_ts": market_sync.last_ts,
+        "last_ts": persisted_latest or market_sync.last_ts,
         "last_rows": market_sync.last_rows,
         "total_rows": market_sync.total_rows,
         "error": market_sync.error,
-        "interval": get_quote_interval(),   # 需求3：实际生效周期（用户可配 10/20/30）
+        "interval": get_quote_interval(),
         "valid_intervals": list(VALID_QUOTE_INTERVALS),
         "retain_days": store.TICK_RETAIN_DAYS,
     }
