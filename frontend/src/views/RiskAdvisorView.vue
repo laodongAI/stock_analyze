@@ -20,7 +20,7 @@ const accounts = ref<Account[]>([]);
 const unavailable = ref<string[]>([]);
 const selected = ref("");
 const report = ref<RiskReport>();
-const busy = ref(false);
+const busy = ref(true);
 const error = ref("");
 const tab = ref("checks");
 const filter = ref("");
@@ -36,7 +36,8 @@ const sortBy = ref("风险");
 const holdingsOpen=ref(false), timesOpen=ref(false);
 const marketHealth = ref<MarketHealthSnapshot>();
 const healthError = ref("");
-const healthDrawer = ref(false);
+const diagnosticsError = ref("");
+const healthDrawer = ref(false), healthOverview = ref(false);
 const healthSelected = ref<MarketHealthComponent>();
 const healthDiagnostics = ref<MarketHealthDiagnostic[]>([]);
 const healthTotal = ref(0);
@@ -61,9 +62,11 @@ async function refreshMarketHealth() {
   }
 }
 async function inspectMarketHealth(component: MarketHealthComponent, offset = 0) {
+  healthOverview.value = false;
   healthSelected.value = component;
   healthDrawer.value = true;
   healthBusy.value = true;
+  diagnosticsError.value = "";
   healthOffset.value = offset;
   try {
     const result = await getMarketDataDiagnostics(component.component_id, 50, offset);
@@ -72,7 +75,7 @@ async function inspectMarketHealth(component: MarketHealthComponent, offset = 0)
     healthSelected.value = result.current;
   } catch (e) {
     healthDiagnostics.value = [];
-    healthError.value = e instanceof ApiError && e.status === 404
+    diagnosticsError.value = e instanceof ApiError && e.status === 404
       ? "诊断接口未注册（HTTP 404）：请确认本机后端版本已更新并重启。"
       : e instanceof Error ? e.message : "异常记录读取失败";
   } finally {
@@ -280,11 +283,15 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       <span>{{ local.slice(11) }} 北京时间 · {{ phase }}（时钟估计）</span>
       <span v-if="live && !critical.includes('东财'+broker)">{{ broker }}</span>
       <el-button v-if="report" link size="small" type="primary" @click="holdingsOpen=true">持仓巡检 {{ ordered.length }} · 最近查看 ›</el-button>
-      <span v-if="report">↑ ↓ / 1–9 切换持仓</span>
+      <el-button link size="small" @click="healthOverview=true">
+        <span :class="{red:marketHealth?.risk_impact.entry_blocked,yellow:healthError||marketHealth?.overall_status==='DEGRADED'}">
+          行情健康 · {{ healthError ? '读取失败' : healthStatusText[marketHealth?.overall_status || 'UNKNOWN'] }}
+          {{ marketHealth?.risk_impact.entry_blocked ? ' · 指数证据阻断' : '' }} ›
+        </span>
+      </el-button>
     </div>
-    <section class="panel market-health-panel">
+    <el-drawer v-model="healthOverview" title="行情数据终端健康状态" append-to-body size="min(720px,96vw)">
       <div class="section-head">
-        <h2>行情数据终端健康状态</h2>
         <el-tag :type="healthTagType(marketHealth?.overall_status || 'UNKNOWN')">
           {{ healthStatusText[marketHealth?.overall_status || 'UNKNOWN'] }}
         </el-tag>
@@ -293,8 +300,8 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       <el-alert v-if="marketHealth?.risk_impact.entry_blocked"
         :type="marketHealth.overall_status === 'FAILED' ? 'error' : 'warning'" :closable="false"
         :title="marketHealth.overall_status === 'FAILED'
-          ? '关键行情数据链路故障：暂停新增风险；退出、止损等风险降低动作不受此状态灯限制。'
-          : '关键行情数据尚未通过完整质量验证：新增风险保持阻断；这不等同于已确认 Provider 故障。'" />
+          ? '关键行情链路故障，暂停增加风险。退出或保护仍需核对账户和交易证据。'
+          : '关键行情质量待核，暂停增加风险。请在诊断中查看已知的数据质量问题。'" />
       <el-alert v-if="healthError" type="warning" :closable="false" :title="healthError" />
       <div class="health-components">
         <button v-for="component in marketHealth?.components || []" :key="component.component_id"
@@ -309,9 +316,10 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
           <small v-if="component.last_error" class="health-error">{{ component.last_error }}</small>
         </button>
       </div>
-    </section>
+    </el-drawer>
     <el-drawer v-model="healthDrawer" :title="healthSelected?.display_name || '行情数据诊断'"
       append-to-body size="min(650px,96vw)">
+      <el-button link type="primary" @click="healthDrawer=false; healthOverview=true">‹ 返回行情健康总览</el-button>
       <template v-if="healthSelected">
         <p><el-tag :type="healthTagType(healthSelected.status)">{{ healthStatusText[healthSelected.status] }}</el-tag>
           当前来源：{{ healthSelected.active_source || healthSelected.provider_id || '未知' }}</p>
@@ -320,6 +328,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
         <p>降级源：{{ healthSelected.fallback_used ? '是' : '否' }} · 连续失败：{{ healthSelected.consecutive_failures }}</p>
         <el-divider content-position="left">采集与异常记录（{{ healthTotal }}）</el-divider>
         <el-skeleton v-if="healthBusy" animated :rows="4" />
+        <el-alert v-else-if="diagnosticsError" :title="diagnosticsError" type="warning" :closable="false" />
         <el-empty v-else-if="!healthDiagnostics.length" description="当前进程没有保留的诊断事件；请查看状态摘要及最近成功时间。" />
         <article v-for="event in healthDiagnostics" :key="event.event_id" class="health-event">
           <div><b>{{ displayTime(event.occurred_at) }}</b>
@@ -475,7 +484,8 @@ header { position:sticky; top:-12px; z-index:5; background:var(--el-bg-color); p
 .old,.session-line{color:var(--el-text-color-secondary);}
 .lag{color:inherit;background:transparent;font:inherit;border:0;margin-left:auto;cursor:pointer;}
 .session-line{font-size:12px;margin:4px 2px;}
-.session-line :deep(.el-button){margin-left:auto;}
+.session-line :deep(.el-button){margin-left:0;}
+.session-line :deep(.el-button:last-child){margin-left:auto;}
 .radar{font-size:14px;}
 .holdings { max-height:40vh; overflow:auto; }
 .radar .holdings button.picked { border-left:3px solid var(--el-color-primary); background:var(--el-color-primary-light-9); }
@@ -510,8 +520,7 @@ summary > span:last-child { margin-left:14px; color:var(--el-text-color-secondar
 .evidence { padding:10px 16px; margin-top:8px; background:var(--el-fill-color-light); overflow-wrap:anywhere; }
 .empty { text-align:center; padding:18px; color:var(--el-text-color-secondary); }
 .el-form-item { margin-bottom:4px; }
-.market-health-panel { margin: 12px 0; }
-.health-components { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; }
+.health-components { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:10px; margin-top:12px; }
 .health-component { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left;
   padding:12px; border:1px solid var(--el-border-color); border-radius:8px; background:var(--el-bg-color);
   color:var(--el-text-color-primary); cursor:pointer; }

@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   options?: BondOption[];
   showStatusFilter?: boolean;
+  compact?: boolean;
 }>(), { mode: "single", status: "active", placeholder: "搜索可转债名称或代码", disabled: false, options: () => [], showStatusFilter: true });
 const emit = defineEmits<{
   (event: "update:modelValue", value: any): void;
@@ -35,7 +36,15 @@ async function search(query = keyword.value): Promise<void> {
   loading.value = true;
   try {
     const params = new URLSearchParams({ q: query.trim(), status: status.value, page: "1", page_size: "100" });
-    const result = await apiGet<{ rows: BondOption[] }>("/api/backtest/universe?" + params.toString());
+    let result = await apiGet<{ rows: BondOption[] }>("/api/backtest/universe?" + params.toString());
+    if (current !== requestId) return;
+    // A direct chart link may identify an archived bond outside the active search scope.
+    if (props.compact && status.value !== "all" && query === singleValue.value && /^\d{6}$/.test(query)
+      && !result.rows.some(row => row.code === query)) {
+      params.set("status", "all");
+      const archive = await apiGet<{ rows: BondOption[] }>("/api/backtest/universe?" + params.toString());
+      result = { rows: [...result.rows, ...archive.rows.filter(row => row.code === query)] };
+    }
     if (current !== requestId) return;
     const byCode = new Map<string, BondOption>();
     for (const row of rows.value) if (row.code === singleValue.value) byCode.set(row.code, row);
@@ -77,8 +86,20 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
       />
     </div>
     <template v-else>
-      <el-select v-model="singleValue" filterable remote clearable reserve-keyword :disabled="disabled"
+      <el-select v-model="singleValue" filterable remote :clearable="!compact" reserve-keyword :disabled="disabled"
+        :size="compact ? 'small' : undefined" :aria-label="placeholder"
+        @visible-change="(open: boolean) => { if (open && compact) search('') }"
         :remote-method="search" :loading="loading" :placeholder="placeholder" style="width:100%" @change="onSelect">
+        <template v-if="compact && showStatusFilter" #header>
+          <div class="search-scope">
+            <span>搜索范围</span>
+            <el-radio-group :model-value="status" size="small" aria-label="转债搜索范围" @update:model-value="changeStatus">
+              <el-radio-button value="active">在市</el-radio-button>
+              <el-radio-button value="delisted">已退市</el-radio-button>
+              <el-radio-button value="all">全部</el-radio-button>
+            </el-radio-group>
+          </div>
+        </template>
         <el-option v-for="bond in rows" :key="bond.code" :value="bond.code" :label="bond.name + ' · ' + bond.code">
           <div class="bond-option">
             <span>{{ bond.name }}</span><span class="bond-code">{{ bond.code }}</span>
@@ -89,7 +110,7 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
           </div>
         </el-option>
       </el-select>
-      <div class="selector-footer">
+      <div v-if="!compact" class="selector-footer">
         <el-radio-group v-if="showStatusFilter" :model-value="status" size="small" @update:model-value="changeStatus">
           <el-radio-button value="active">在市</el-radio-button>
           <el-radio-button value="delisted">已退市</el-radio-button>
@@ -106,6 +127,7 @@ onMounted(() => { if (props.mode === "single") void search(singleValue.value); }
 .convertible-bond-selector { width:100%; min-width:0; }
 .multiple-selector { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .selector-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; color:var(--el-text-color-secondary); font-size:12px; }
+.search-scope { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:12px; color:var(--el-text-color-secondary); }
 .bond-option { display:flex; align-items:center; gap:8px; width:100%; }
 .bond-code { color:var(--el-text-color-secondary); font-variant-numeric:tabular-nums; }
 .bond-stock { margin-left:auto; color:var(--el-text-color-secondary); font-size:12px; }

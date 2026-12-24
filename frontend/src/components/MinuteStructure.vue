@@ -221,6 +221,7 @@ function evidence(initial=false) {
       .finally(()=>{newsBusy=false;});
   }
 }
+let collecting=false;
 async function collect() {
   const profile=data.value?.profile;
   const jobs = [props.period==="1"?"1":"5", ...(props.period==="1"?[]:["1"])].flatMap(p=>{
@@ -236,7 +237,14 @@ async function collect() {
     jobs.push(apiGet("/api/v1/risk/evidence/sector/"+props.code+"?period="+p));
   }
   const result=await Promise.allSettled(jobs);
-  sync.value=result.some(r=>r.status==="rejected")?"行情同步不完整，显示本地记录":"";
+  if (!disposed) sync.value=result.some(r=>r.status==="rejected")?"行情同步不完整，显示本地记录":"";
+}
+function requestCollection() {
+  if (collecting) return;
+  collecting=true;
+  void collect().catch(() => {
+    if (!disposed) sync.value="行情采集失败，显示本地记录";
+  }).finally(() => { collecting=false; });
 }
 function schedule() {
   window.clearTimeout(timer);
@@ -254,10 +262,12 @@ async function refresh(poll=false) {
     const old=data.value;
     // The previous bar expires on the boundary just before the next poll.
     const priorSocket=socket, armed=eligible.value || (Date.now()-lastEligible<20000 && streaming.value && !issue.value && !sync.value);
-    if (props.monitor && inWindow()) await collect();
+    // External providers may take longer than the chart's local read interval.
     if (disposed) return;
     const since = poll && old && ++round%20!==0 ? "&since="+encodeURIComponent(old.as_of) : "";
-    const result=await apiGet<MinuteData>("/api/v1/risk/structure/"+props.asset+"/"+props.code+"/intraday?period="+props.period+since);
+    const reading=apiGet<MinuteData>("/api/v1/risk/structure/"+props.asset+"/"+props.code+"/intraday?period="+props.period+since);
+    if (props.monitor && inWindow()) requestCollection();
+    const result=await reading;
     if (disposed) return;
     const next=mergeMinutes(old,result);
     now.value=Date.now();
@@ -350,12 +360,17 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
           <el-button v-if="data.profile" link type="primary" @click="emit('stock',data.profile.stock_code)">{{ data.profile.stock_name }} {{ data.profile.stock_code }}</el-button>
           <span v-if="monitor">{{ data.checked.slice(11) }} · {{ streaming?'推送已连':'轮询模式' }} · {{ nextRefresh ? '下次 '+Math.max(0,Math.ceil((nextRefresh-now)/1000))+' 秒' : '同步中' }} · 末次成功 {{ refreshed?new Date(refreshed).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai'}):'—' }}</span>
         </div>
-        <div class="ticker quote" v-if="data.profile" :class="{aged:quoteAge.stale}" :title="tick?.ts">
-          <span>快照 <b :key="tick?.price" :class="{flash:effects && eligible}">{{ fmt(tick?.price) }}</b></span>
+        <div class="ticker quote" v-if="data.profile && !quoteAge.stale" :title="tick?.ts">
+          <span>行情快照 <b :key="tick?.price" :class="{flash:effects && eligible}">{{ fmt(tick?.price) }}</b></span>
           <span>买一 / 卖一 {{ fmt(tick?.best_bid) }} / {{ fmt(tick?.best_ask) }}</span>
           <span>溢价 {{ amount(tick?.premium) }}%</span>
-          <span>{{ quoteAge.stale?'已过期或缺失':'距今' }} · {{ quoteAge.text }}</span>
+          <span>距今 · {{ quoteAge.text }}</span>
         </div>
+        <details v-else-if="data.profile && tick?.ts" class="quote aged">
+          <summary>转债行情快照已过期 · {{ quoteAge.text }} · 查看历史值</summary>
+          <div class="ticker">历史快照 {{ tick.ts }} · 价格 {{ fmt(tick.price) }} · 买一 / 卖一 {{ fmt(tick.best_bid) }} / {{ fmt(tick.best_ask) }} · 溢价 {{ amount(tick.premium) }}%</div>
+        </details>
+        <div v-else-if="data.profile" class="ticker quote aged">缺少转债行情快照</div>
     <div v-if="data.gap || data.pending || data.forming" class="amber">
       <span v-if="data.gap">缺口 {{ data.gap }} 后重算。 </span>
       <span v-if="data.pending">截至 {{ data.pending }} 仍缺完整 K 线。 </span>
@@ -387,7 +402,7 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
           :series="data.t_strategy" :now="now" :gate="memory.action" :evidence="!gate.blocked && !issue && !sync && monitor && streaming && !gate.codes.some(c=>c.level==='WARN' && c.code!=='RESONANCE_TIGHTEN')"
           :position="position" :cash="report?.metrics.available_cash??0" :tick="tick" :book="depth?.bond" :code="code" :account="(report?.ledger_type??'none')+'/'+(report?.account_id??'none')" @focus="chart?.focus(data.bars.filter(b=>b.time<=$event).at(-1)?.time??data.as_of)" />
         <div class="technical">
-        <strong :class="{pulse:effects && gate.canPulse && pulse}">{{ issue ? '行情更新失败' : plan.title }}</strong> · {{ plan.state }}
+        <strong :class="{pulse:effects && gate.canPulse && pulse}">{{ issue ? '行情更新失败' : (gate.blocked?'已收盘参考 · ':'')+plan.title }}</strong> · {{ plan.state }}
         <p>{{ plan.action }}</p><b v-if="confluence">{{ confluence }}</b>
         <div class="ruler" v-if="ruler.length">
           <i v-for="p in ruler" :key="p.label" :style="{left:p.left+'%'}" :title="p.label+' '+fmt(p.value)" :class="{price:p.label==='收'}"></i>
@@ -406,8 +421,8 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
           <small>按持仓成本起算，连续监控时保护价只上移。切换或缺口后重算，未计费用，未挂单。</small>
         </div>
         <template v-if="asset==='bond'">
-          <div v-if="!position"><b>买入评估 · {{ gate.blocked?'待核验':'观察' }}</b>　正股涨跌 {{ amount(tick?.stock_chg) }}%</div>
-          <div :class="{aged:quoteAge.stale}">快照转股价值 {{ amount(tick?.convert_value) }}</div>
+          <div v-if="!position"><b>{{ gate.blocked?'买入证据待核验':'买入条件观察' }}</b><template v-if="!quoteAge.stale">　正股涨跌 {{ amount(tick?.stock_chg) }}%</template></div>
+          <div v-if="!quoteAge.stale">快照转股价值 {{ amount(tick?.convert_value) }}</div>
           <el-button v-if="position" size="small" :link="gate.blocked" :disabled="half<10" @click="preview({key:'卖出',price:latest.ohlc[1],detail:'减仓 50%'})">{{ gate.blocked?'只读预览 · 半仓数量':'减仓 50% 草稿' }}</el-button>
           <el-button v-else size="small" :disabled="memory.action!=='ALLOW'" @click="preview({key:'B',price:latest.ohlc[1],detail:'观察价'})">查看工作台草稿</el-button>
         </template>

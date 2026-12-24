@@ -9,6 +9,7 @@ interface Candidate {
   breakout:{time:string;ratio:number;close:number;above_high:boolean}|null;
 }
 const emit=defineEmits<{select:[code:string,period:"5"|"15"]}>();
+defineProps<{ compact?:boolean }>();
 const opened=ref(false), loading=ref(false), error=ref("");
 const period=ref<"5"|"15">("5"), mode=ref("全部"), exclude=ref(false), search=ref("");
 const list=ref<Candidate[]>([]);
@@ -56,8 +57,8 @@ const visible=computed(()=>list.value.filter(c=>{
   .slice(0,mode.value==="双低"?30:undefined));
 </script>
 <template>
-  <el-button size="small" @click="open('自选')">自选 {{ saved.length }}</el-button>
-  <el-button size="small" @click="open('全部')">候选 / 异动</el-button>
+  <el-button v-if="!compact" size="small" @click="open('自选')">自选 {{ saved.length }}</el-button>
+  <el-button size="small" @click="open('全部')">{{ compact ? '候选与自选' : '候选 / 异动' }} ›</el-button>
   <el-drawer v-model="opened" size="min(900px,95vw)" title="候选池 · 本地快照" append-to-body>
     <div class="filters">
       <el-radio-group v-model="mode" size="small">

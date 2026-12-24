@@ -18,6 +18,8 @@ const props = defineProps<{ initial: string; revision?: string; manual: boolean;
 const emit = defineEmits<{ trial: [code: string]; signal:[code:string,period:MinutePeriod,message:string,time:string] }>();
 const code = ref("");
 const asset = ref<"stock" | "bond">("bond");
+const lastBond = ref("");
+const stockInput = ref("");
 const period = ref<"daily" | MinutePeriod>("15");
 const minuteCode = ref("");
 const runId = ref(0);
@@ -33,7 +35,7 @@ function focus(symbol:string, frame:MinutePeriod, time:string) {
     root.value?.scrollIntoView({block:"start"});
   } else {
     period.value=frame;
-    select(symbol);
+    select(symbol, "bond", false);
   }
 }
 const data = ref<StructureInput>();
@@ -103,8 +105,21 @@ async function load() {
 function select(symbol: string, kind: "stock" | "bond" = "bond", scroll = true) {
   asset.value = kind;
   code.value = symbol;
+  if (kind === "bond") lastBond.value = symbol;
+  else stockInput.value = symbol;
   if (scroll) root.value?.scrollIntoView({ behavior:"smooth", block:"start" });
   if (symbol) load();
+}
+function changeAsset(kind: string) {
+  if (kind === "bond") select(lastBond.value, "bond", false);
+  if (kind === "stock") select(stockInput.value, "stock", false);
+}
+function submitStock() {
+  if (!/^\d{6}$/.test(stockInput.value)) {
+    error.value = "请输入六位股票代码";
+    return;
+  }
+  select(stockInput.value, "stock", false);
 }
 const status=computed(()=>minute.value?.status);
 defineExpose({ select, focus, selectedCode, status });
@@ -130,23 +145,33 @@ const chart = computed(() => {
 
 <template>
   <section ref="root" class="structure">
-    <div class="market-tools">
-    <div class="row">
-      <RiskCandidates @select="(symbol,frame)=>focus(symbol,frame,'')" />
-      <el-radio-group v-model="asset" size="small" aria-label="资产类别">
-        <el-radio-button value="bond">转债</el-radio-button><el-radio-button value="stock">股票</el-radio-button>
-      </el-radio-group>
-      <ConvertibleBondSelector v-if="asset === 'bond'" v-model="code" mode="single" status="all" placeholder="搜索转债" style="width:220px" @select="() => load()" />
-       <el-input v-else v-model.trim="code" size="small" aria-label="股票分析代码" placeholder="股票代码" maxlength="6" style="width:110px" @keyup.enter="load" />
-      <el-button size="small" :loading="busy" @click="load">分析价位</el-button>
-      <el-button v-if="manual && asset === 'bond' && (analysis || minuteCode)" type="primary" plain @click="emit('trial',code)">带入代码试算</el-button>
-    </div>
-    <div v-if="ordered?.length" class="pills">
-      <button v-for="(p,i) in ordered" :key="p.code" :aria-pressed="selectedCode===p.code" @click="select(p.code)">
-        {{ i<9?i+1+' · ':'' }}{{ p.name }} {{ p.code }}　<span :class="{old:report?.rule_results.some(r=>r.code===p.code && r.rule_id==='QUOTE_TIME')}">{{ amount(report?.market[p.code]?.tick?.chg_pct) }}%</span>
-        <span class="alarm" v-if="report?.rule_results.some(r=>r.code===p.code && ['EVENT_CONFLICT','REDEMPTION','SELLBACK_WINDOW'].includes(r.rule_id))">⚠</span>
-      </button>
-    </div>
+    <div class="market-tools" aria-label="行情标的">
+      <div v-if="ordered?.length" class="holding-strip">
+        <span class="tool-label">持仓 <small>{{ ordered.length }}</small></span>
+        <div class="pills" role="group" aria-label="持仓快捷切换">
+          <button v-for="(p,i) in ordered" :key="p.code" :aria-pressed="selectedCode===p.code" @click="select(p.code,'bond',false)">
+            <kbd v-if="i<9">{{ i+1 }}</kbd> {{ p.name }} <small>{{ p.code }}</small>
+            <span class="alarm" v-if="report?.rule_results.some(r=>r.code===p.code && ['EVENT_CONFLICT','REDEMPTION','SELLBACK_WINDOW'].includes(r.rule_id))"
+              role="img" aria-label="条款待核">⚠</span>
+          </button>
+        </div>
+      </div>
+      <div class="lookup-row">
+        <span class="tool-label">查行情</span>
+        <el-radio-group :model-value="asset" size="small" aria-label="资产类别" @change="changeAsset(String($event))">
+          <el-radio-button value="bond">转债</el-radio-button><el-radio-button value="stock">股票</el-radio-button>
+        </el-radio-group>
+        <ConvertibleBondSelector v-if="asset === 'bond'" v-model="code" compact class="lookup-picker"
+          placeholder="转债名称或代码" @select="lastBond=code; load()" />
+        <form v-else class="stock-lookup" @submit.prevent="submitStock">
+          <el-input v-model.trim="stockInput" size="small" aria-label="股票分析代码" placeholder="六位股票代码" maxlength="6" inputmode="numeric" />
+          <el-button size="small" native-type="submit" :loading="busy">查看</el-button>
+        </form>
+        <div class="lookup-actions">
+          <RiskCandidates compact @select="(symbol,frame)=>focus(symbol,frame,'')" />
+          <el-button v-if="manual && asset === 'bond' && (analysis || minuteCode)" size="small" @click="emit('trial',code)">带入试算</el-button>
+        </div>
+      </div>
     </div>
     <div v-if="eventRisk && (period==='daily' || eventRisk.rule_id!=='SELLBACK_WINDOW')" class="warning" :class="{blocked:eventRisk.rule_id==='EVENT_CONFLICT'}">
       {{ selectedCode }} · {{ eventRisk.reason }}　{{ eventRisk.actual }} · {{ eventRisk.action }}
@@ -253,19 +278,25 @@ const chart = computed(() => {
 </template>
 
 <style scoped>
-.market-tools { display:flex; align-items:center; gap:16px; }
-.market-tools .row { flex-shrink:0; }
-.market-tools :deep(.el-button+.el-button) {margin-left:0}
-.pills { display:flex; overflow:auto; gap:6px; }
-@media(max-width:980px){.market-tools{display:grid;gap:5px}}
+.market-tools { display:grid; gap:6px; padding-bottom:6px; border-bottom:1px solid var(--el-border-color-lighter); }
+.holding-strip,.lookup-row { display:flex; align-items:center; gap:6px 10px; min-width:0; }
+.lookup-row { flex-wrap:wrap; }
+.tool-label { flex:none; min-width:3.25rem; color:var(--el-text-color-secondary); font-size:12px; font-weight:600; }
+.lookup-picker { flex:0 1 15rem; width:15rem; max-width:100%; }
+.stock-lookup,.lookup-actions { display:flex; align-items:center; gap:6px; }
+.stock-lookup { max-width:100%; }
+.stock-lookup :deep(.el-input) { width:9rem; min-width:0; }
+.lookup-actions :deep(.el-button+.el-button) { margin-left:0; }
+.pills { display:flex; min-width:0; overflow:auto; gap:6px; padding:2px; }
 .daily-hints { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:5px; font-size:12px; background:var(--el-fill-color-light); color:var(--el-text-color-secondary); }
 .daily-hints button { color:inherit; background:transparent; font:inherit; border:1px dashed; border-radius:4px; cursor:pointer; }
 .daily-line { color:var(--el-text-color-secondary); cursor:pointer; }
 .daily-line text { paint-order:stroke; stroke:var(--el-bg-color); stroke-width:3px; }
-.pills button { flex:none; font:inherit; border-radius:4px; padding:3px 9px; color:inherit; background:transparent; border:1px solid transparent; cursor:pointer; }
+.pills button { flex:none; font:inherit; font-size:12px; white-space:nowrap; border-radius:5px; padding:3px 8px; color:inherit; background:var(--el-fill-color-light); border:1px solid transparent; cursor:pointer; }
 .pills button[aria-pressed=true] { color:var(--el-color-primary); border-color:currentColor; }
+.pills button:focus-visible { outline:2px solid var(--el-color-primary); outline-offset:0; }
+.pills kbd,.pills small { color:var(--el-text-color-secondary); font-size:11px; }
 .pills .alarm,.warning { color:var(--el-color-warning); }
-.pills .old {color:var(--el-text-color-secondary)}
 .warning { margin-top:6px; padding:4px 9px; border-left:3px solid; background:var(--el-color-warning-light-9); }
 .blocked {color:var(--el-color-danger);background:var(--el-color-danger-light-9);}
 .structure { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--el-border-color-lighter); border-radius:9px; background:var(--el-bg-color); }

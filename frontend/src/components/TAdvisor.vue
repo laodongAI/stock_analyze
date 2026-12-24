@@ -47,12 +47,15 @@ watch([signal,enabled],()=>{
   <section class="t-advisor">
     <header><b>四指标做 T · {{ T_LABEL[signal.action] }}</b><small>{{ T_VERSION }}</small></header>
     <p :class="{blocked:signal.action==='BLOCK'}">{{ signal.reason }}</p>
+    <details :open="signal.action!=='BLOCK' || !!paper.open || enabled">
+    <summary>{{ signal.action==='BLOCK' ? '查看历史指标与模拟记录' : '指标与模拟记录' }}</summary>
     <p :class="{aged:signal.action==='BLOCK'}">{{ signal.action==='BLOCK'?'历史参考 · ':'' }}量比 {{ amount(signal.ratio) }} · {{ volumeState }} · OBV 近5根变化 {{ amount(signal.obv,0) }} · 均价参考 {{ amount(signal.vwap,3) }}</p>
     <table v-if="signal.flags.length"><thead><tr><th>指标</th><th>低吸</th><th>高抛</th></tr></thead><tbody><tr v-for="f in signal.flags" :key="f.name"><td>{{ f.name }} {{ f.weight }}%</td><td>{{ labels(f.low) }}</td><td>{{ labels(f.high) }}</td></tr></tbody></table>
     <p v-if="signal.quantity">推演 {{ signal.quantity }} 张 · 保护 {{ amount(signal.protection,3) }} · 14:50 核对回补 · {{ Math.max(0, (14*60+50-Number(date.slice(11,13))*60-Number(date.slice(14,16)))) }} 分钟</p>
     <button v-if="signal.time" class="link" @click="emit('focus',signal.time)">5 分 {{ signal.time.slice(5,16) }} / 15 分 {{ signal.confirmation.slice(5,16) }} ›</button>
     <div class="paper"><el-checkbox v-model="enabled" size="small">实时模拟验证（本机浏览器）</el-checkbox><small>只用 15 秒内可核实买卖一档且数量充足的报价作假设成交，费用、滑点按研究配置估算，不调用券商下单。启用后才记录。</small><p>今日 {{ count }}/2 次 · 已闭合 {{ paper.trades.length }} 次 · 净收益 {{ amount(realized) }}</p><p v-if="paper.open">未闭合模拟腿 {{ paper.open.side==='buy'?'先买':'先卖' }} {{ paper.open.quantity }} 张 · {{ amount(paper.open.price,3) }} · {{ paper.open.time }}</p><small v-if="problem" class="blocked">{{ problem }}</small>
       <details v-if="paper.events.length"><summary>模拟记录 {{ paper.events.length }} 条</summary><el-button link size="small" @click="exportAudit">导出记录 JSON</el-button><p v-for="e in paper.events.slice(-8).reverse()" :key="e.at+e.action">{{ e.at }} · {{ e.action }} · {{ amount(e.price,3) }} × {{ e.quantity }} · {{ e.gate }}</p></details></div>
+    </details>
   </section>
 </template>
 <style scoped>
