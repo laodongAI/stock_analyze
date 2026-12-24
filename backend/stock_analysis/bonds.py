@@ -884,6 +884,22 @@ def _get_index_daily_history_service() -> IndexDailyHistoryService:
             load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
             merge_daily=lambda *args, **kwargs: store.merge_daily(*args, **kwargs),
         )
+        from application.services.market_data_health import market_data_health
+
+        def _observe_index_daily(**event):
+            if str(event.get("code")) != "399006":
+                return
+            market_data_health.record_attempt(
+                "index_399006_daily",
+                provider_id=event.get("provider"),
+                success=event["success"],
+                started_at=event["started_at"],
+                bar_timestamp=event.get("bar_timestamp"),
+                fallback_used=event.get("fallback_used", False),
+                quality_status="unknown",
+                error=event.get("error"),
+            )
+
         _index_daily_history_service = create_bond_domain_service(
             "index_daily_history",
             repository=repository,
@@ -903,6 +919,7 @@ def _get_index_daily_history_service() -> IndexDailyHistoryService:
             normalizer=normalize_ohlc,
             logger=log,
             now=pd.Timestamp.now,
+            health_observer=_observe_index_daily,
         )
     return _index_daily_history_service
 
