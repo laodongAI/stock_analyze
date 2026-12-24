@@ -8,9 +8,10 @@ import pytest
 
 from api.auth.auth import set_auth_cookie
 from api.v1.routers.risk import bp
-from app.dependencies import get_risk_advisor
+from app.dependencies import get_risk_advisor, get_market_data_health
 from app.middleware import install_middleware
 from application.services.risk_advisor import RiskAdvisor, fresh
+from application.services.market_data_health import MarketDataHealthRegistry
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
 from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
@@ -185,3 +186,46 @@ def test_freshness_assumes_china_time_and_rejects_future():
     assert not fresh("2026-01-01 09:56:59", now)
     assert not fresh("2026-01-01 10:01:00", now)
     assert not fresh(None, now)
+
+def test_market_data_health_api_is_read_only_and_diagnostics_are_paginated(env):
+    client, *_ = env
+    registry = MarketDataHealthRegistry()
+    from time import monotonic
+    for i in range(3):
+        registry.record_attempt(
+            "index_399006_15m", provider_id="eastmoney", success=False,
+            started_at=monotonic(), error=RuntimeError(f"provider failure {i}"),
+        )
+    client.app.dependency_overrides[get_market_data_health] = lambda: registry
+
+    snapshot = client.get(ROOT + "/market-data/health")
+    assert snapshot.status_code == 200
+    assert snapshot.json()["risk_impact"]["entry_blocked"] is True
+
+    first = client.get(ROOT + "/market-data/health/index_399006_15m/diagnostics?limit=2&offset=0")
+    second = client.get(ROOT + "/market-data/health/index_399006_15m/diagnostics?limit=2&offset=2")
+    assert first.status_code == second.status_code == 200
+    assert first.json()["total"] == 3
+    assert len(first.json()["items"]) == 2
+    assert len(second.json()["items"]) == 1
+
+
+def test_risk_advisor_adds_data_block_until_both_index_inputs_are_healthy(env):
+    _, key, _, _, path = env
+    registry = MarketDataHealthRegistry()
+    reader = RiskReader(path, env[3].database_path, path)
+    service = RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage, market_health=registry)
+
+    blocked = service.assess("manual_paper", key)
+    assert blocked["entry_permission"] == "BLOCKED_DATA"
+    assert "MARKET_DATA_HEALTH" in {row["rule_id"] for row in blocked["rule_results"]}
+
+    from time import monotonic
+    for component in ("index_399006_15m", "index_399006_daily"):
+        registry.record_attempt(
+            component, provider_id="eastmoney", success=True,
+            started_at=monotonic(), quality_status="complete",
+        )
+    recovered = service.assess("manual_paper", key)
+    assert recovered["entry_permission"] == "NOT_GRANTED"
+    assert "MARKET_DATA_HEALTH" not in {row["rule_id"] for row in recovered["rule_results"]}
