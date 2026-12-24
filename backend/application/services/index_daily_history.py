@@ -21,10 +21,12 @@ class IndexDailyHistoryService:
         logger: logging.Logger | None = None,
         now: Callable[[], pd.Timestamp] | None = None,
         fetch_fallbacks: tuple[tuple[str, Callable[[str, str, str], pd.DataFrame]], ...] = (),
+        health_observer: Callable[..., None] | None = None,
     ):
         self.repository = repository
         self.fetch_eastmoney = fetch_eastmoney
         self.fetch_fallbacks = tuple(fetch_fallbacks)
+        self.health_observer = health_observer
         self.normalizer = normalizer
         self.logger = logger or logging.getLogger(__name__)
         self.now = now or pd.Timestamp.now
@@ -44,6 +46,7 @@ class IndexDailyHistoryService:
         start_date = pd.to_datetime(beg, format="%Y%m%d")
         end_date = pd.to_datetime(end, format="%Y%m%d")
         for provider_name, fetch in providers:
+            started = time.monotonic()
             try:
                 raw = fetch(code, beg, end)
                 if raw is None or raw.empty:
@@ -59,8 +62,26 @@ class IndexDailyHistoryService:
                     raise ValueError("provider daily window does not reach the latest expected trading date")
                 daily.attrs.update(getattr(raw, "attrs", {}))
                 daily.attrs["source_provider"] = provider_name
+                if self.health_observer:
+                    try:
+                        self.health_observer(
+                            code=code, provider=provider_name, success=True,
+                            started_at=started, bar_timestamp=daily["date"].max(),
+                            fallback_used=provider_name != "eastmoney",
+                        )
+                    except Exception:
+                        self.logger.exception("指数行情健康状态记录失败")
                 return daily
             except Exception as exc:
+                if self.health_observer:
+                    try:
+                        self.health_observer(
+                            code=code, provider=provider_name, success=False,
+                            started_at=started, error=exc,
+                            fallback_used=provider_name != "eastmoney",
+                        )
+                    except Exception:
+                        self.logger.exception("指数行情健康状态记录失败")
                 errors.append(f"{provider_name}: {type(exc).__name__}: {exc}")
         if errors:
             self.logger.warning(
@@ -89,7 +110,18 @@ class IndexDailyHistoryService:
                     minimum_latest_date=target,
                 )
                 if daily is not None and not daily.empty:
-                    self.repository.merge_daily("index", code, daily)
+                    try:
+                        self.repository.merge_daily("index", code, daily)
+                    except Exception as exc:
+                        if self.health_observer:
+                            try:
+                                self.health_observer(
+                                    code=code, provider="daily_repository", success=False,
+                                    started_at=time.monotonic(), error=exc,
+                                )
+                            except Exception:
+                                self.logger.exception("指数行情健康状态记录失败")
+                        raise
                     self._retry_after.pop(str(code), None)
                 else:
                     # Avoid turning a provider outage into a request-rate storm.
