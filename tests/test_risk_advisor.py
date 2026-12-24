@@ -210,7 +210,7 @@ def test_market_data_health_api_is_read_only_and_diagnostics_are_paginated(env):
     assert len(second.json()["items"]) == 1
 
 
-def test_risk_advisor_adds_data_block_until_both_index_inputs_are_healthy(env):
+def test_risk_advisor_blocks_until_all_required_market_inputs_are_healthy(env):
     _, key, _, _, path = env
     registry = MarketDataHealthRegistry()
     reader = RiskReader(path, env[3].database_path, path)
