@@ -48,3 +48,32 @@ def test_expected_last_bar_uses_injected_trading_calendar():
     assert bar_schedule.expected_last_bar(
         15, pd.Timestamp("2026-12-14 10:00"), last_trading_day
     ) == pd.Timestamp("2026-12-11 15:00")
+
+@pytest.mark.parametrize(
+    ("bar_end", "as_of", "expected"),
+    [
+        ("2026-12-14 09:45", "2026-12-14 09:45", False),
+        ("2026-12-14 09:45", "2026-12-14 09:45:01", True),
+        ("2026-12-14 11:30", "2026-12-14 12:00", True),
+        ("2026-12-14 13:15", "2026-12-14 12:30", False),
+        ("2026-12-14 13:15", "2026-12-14 13:16", True),
+        ("2026-12-14 09:46", "2026-12-14 10:00", False),
+        ("2026-12-13 09:45", "2026-12-14 10:00", False),
+    ],
+)
+def test_intraday_bar_completion_requires_valid_session_bar_end_and_elapsed_boundary(
+    bar_end, as_of, expected,
+):
+    is_trading_day = lambda day: day.weekday() < 5 and day.isoformat() != "2026-12-13"
+    assert bar_schedule.is_completed_intraday_bar(
+        bar_end, 15, as_of, is_trading_day,
+    ) is expected
+
+
+def test_intraday_bar_completion_normalizes_timezone_aware_timestamps():
+    assert bar_schedule.is_completed_intraday_bar(
+        pd.Timestamp("2026-12-14 01:45", tz="UTC"),
+        15,
+        pd.Timestamp("2026-12-14 01:46", tz="UTC"),
+        lambda _day: True,
+    ) is True
