@@ -120,9 +120,9 @@ def test_growth_index_minute_facade_uses_399006_shenzhen_mapping_and_requested_i
     actual = bonds.fetch_index_minute("399006", "15")
 
     assert actual is expected
-    assert calls[0][0:3] == ("eastmoney", "0.399006", "15")
-    assert calls[1][0:4] == ("persist", "index", "399006", "15")
-    assert calls[1][4]["volume_metadata"]["period"] == "15"
+    assert calls[0][0:4] == ("persist", "index", "399006", "15")
+    assert calls[0][4]["volume_metadata"]["period"] == "15"
+    assert calls[1][0:3] == ("eastmoney", "0.399006", "15")
 
 
 def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeypatch):
