@@ -221,3 +221,62 @@ HOLD 是持续状态/快照，不应每个轮询周期产生一条新的交易�
 - Windows 本地测试与 UI 冒烟由用户执行并回传日志。
 
 完成标准：所有规则、数据、时间、幂等、风险集成、审计和前端验收通过；只有代码存在或单元测试通过不得标记完成。
+
+## 13. 数据终端健康状态与异常诊断（新增需求）
+
+### 13.1 产品目标
+
+风控中心必须显式展示实时行情数据链路/数据终端的健康状态。行情链路是市场趋势判断的关键输入，不能只展示最终 MACD 数值而隐藏数据获取故障。状态面板用于发现故障、定位原因和判断是否允许新增风险；它不是行情 Provider 的替代监控平台，也不直接控制券商连接。
+
+### 13.2 展示状态与颜色
+
+每个关键数据链路单独展示，不得只给一个总状态掩盖局部故障。首期至少包括：创业板指数15m行情、创业板指数日线行情、实时行情终端/推送连接（若系统存在）、Provider主源与fallback源、数据落库/缓存/读取链路（若趋势服务依赖这些环节）。
+
+状态枚举：
+- HEALTHY：绿色。最近一次预期采集成功，Bar时间/接收时间/数据质量满足契约，延迟在动态阈值内，且无未解决的连续失败。
+- DEGRADED：黄色。仍有可用数据，但发生主源切换、fallback生效、延迟接近/超过软阈值、局部字段质量下降、重试或数据补齐中。必须说明是否允许继续计算；默认不得仅凭DEGRADED状态放行新增BUY，除非对应数据契约明确证明质量仍满足要求。
+- FAILED：红色。连接失败、请求持续失败、无可用Provider、数据过期超过硬阈值、数据冲突/非法、落库失败或必要数据不可读。
+- UNKNOWN：灰色。尚未初始化、从未成功、状态过期或监控自身失联。不得显示为绿色，也不得允许新增BUY。
+
+颜色只表达状态，不可作为唯一信息；每项同时显示文字状态、最后成功时间、最近Bar时间、数据延迟、当前Provider、连续失败次数和最近错误摘要。状态灯不得用“行情正常”代替明确的数据时间。
+
+### 13.3 状态判断与数据契约
+
+- 健康检查必须以实际数据获取/校验/持久化结果为依据，不能只检查TCP可连接、Provider对象存在、HTTP返回200或缓存中有旧数据。
+- 分开记录last_attempt_at、last_success_at、last_bar_timestamp、last_received_at、source_revision、provider_id、fallback_used、consecutive_failures、latency_ms、freshness_age、quality_status、error_code。
+- 15m与日线分别根据交易日历、Provider能力、预期Bar时间和各自数据新鲜度契约计算阈值；盘中、午休、收盘后、节假日不能套用一个固定秒数。非交易时段没有新Bar不应误报故障，但必须显示“非采集窗口/等待下一Bar”。
+- 主Provider失败但fallback成功：状态至少DEGRADED，显示实际数据来源和切源原因；不能把fallback隐藏为主源成功。
+- 请求成功但Bar未完成、时间戳缺失、source revision不明、数据落库失败或读取到旧快照：不得标记HEALTHY。
+- 监控心跳自身超时、Worker未启动、Worker卡死或状态更新时间过旧：标记UNKNOWN或FAILED，不能沿用最后一次绿色状态无限期显示。
+
+### 13.4 与风控决策联动
+
+- 15m或日线任一关键输入为FAILED/UNKNOWN，或其DataQuality/freshness不满足契约：entry_permission=BLOCKED_DATA，trend_action=DATA_INVALID，禁止新增BUY。
+- DEGRADED默认BLOCKED_DATA。仅在规则版本明确列出可容忍的降级条件、且当前Bar完整/新鲜/无冲突时才可允许计算；不得由UI或人工点击绕过。
+- 数据故障不得自动推断为BEARISH，也不得屏蔽已确认EXIT、个券止损、撤单及其他风险降低通道。若无法确认新的EXIT，必须展示“市场信号数据不可用”，不能伪造无退出风险。
+- 健康状态与市场趋势状态分开保存、分开展示；健康恢复不自动恢复BUY。必须先补齐缺失数据、校验完成Bar、重算指标并确认数据质量后才恢复entry permission。
+- 风控审计证据必须记录本次决策引用的health_snapshot_id/version，保证历史信号可重现。
+
+### 13.5 点击状态灯查看异常日志
+
+每个状态项可点击打开只读诊断详情（抽屉/弹窗），包含：当前状态、数据链路名称、Provider/终端、主备源及当前生效源；最近N次采集/校验尝试的时间、耗时、结果、Bar时间和fallback情况；异常日志时间、级别、错误码、异常类型、脱敏消息、correlation ID；重试次数、连续失败次数、最后成功时间和恢复时间；影响的15m趋势/日线过滤及被阻断的entry permission；最近恢复/切源事件和当前待处理问题。
+
+日志必须来自后端结构化日志/事件记录，按链路、时间范围和correlation ID查询；不得由前端自行拼凑，也不得将完整堆栈或敏感凭证直接暴露给普通UI。详情默认只读，不提供忽略错误、强制绿灯或绕过风控按钮。可提供复制脱敏诊断摘要。日志保留期限和分页上限沿用现有日志治理标准，先审计，不另建重复日志表。
+
+### 13.6 API与数据模型边界
+
+先审计现有Worker heartbeat、Provider health、market sync state、structured logging、event/audit repository，能复用则复用；P0-05/P0-06门禁完成前不得新增DDL。
+
+建议只读应用输出：health_snapshot_id、observed_at、overall_status；components数组包含component_id、display_name、status、provider_id、active_source、last_attempt_at、last_success_at、last_bar_timestamp、last_received_at、freshness_age_ms、latency_ms、consecutive_failures、fallback_used、quality_status、reason_codes；recent_attempts/recent_errors提供分页游标、时间、级别、error_code、exception_type、sanitized_message、correlation_id、duration_ms；risk_impact提供entry_blocked、affected_timeframes、reason_codes。
+
+API Router只做参数校验和调用Application Query Service；不得在Router/UI中探测Provider或计算健康状态。健康查询与日志查询必须只读、分页、限流并进行权限检查。
+
+### 13.7 UI展示与验收
+
+- 风控中心顶部/数据质量区域显示总体状态及分项状态：绿/黄/红/灰；优先显示15m、日线两条关键链路。
+- 每个分项展示“15分钟指数行情：正常/降级/故障/未知”、最后成功、最近Bar、延迟、当前数据源；点击打开异常诊断。
+- 总状态按最差关键组件聚合，但必须保留分项，避免一个绿色总灯掩盖日线故障。
+- 有异常时明确展示“暂停新增风险/数据异常”，不能只显示红灯而不解释风控影响。
+- 验收覆盖：主源成功、主源失败fallback成功、全部源失败、数据过期、Bar未完成、时间戳缺失、落库失败、Worker停止/卡死、监控心跳失联、非交易时段、午休、节假日、恢复补数、重复错误日志分页及脱敏。
+- 点击状态项必须能定位对应异常日志；无异常时显示最近成功记录和健康证据，不显示空白死链。
+- 所有状态必须由真实后端证据驱动；前端假数据、mock health或静态绿色状态不算验收通过。
