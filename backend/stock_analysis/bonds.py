@@ -359,12 +359,13 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
     health_component = "index_399006_15m" if code == "399006" and str(period) == "15" else None
     correlation_id = uuid4().hex
 
-    def record_provider(provider: str, started: float, *, success: bool, error=None):
+    def record_provider(provider: str, started: float, *, success: bool, error=None, bar_timestamp=None):
         if health_component:
             market_data_health.record_attempt(
                 health_component, provider_id=provider, success=success,
                 started_at=started, fallback_used=provider != "eastmoney_push2his",
                 quality_status="unknown", error=error, correlation_id=correlation_id,
+                bar_timestamp=bar_timestamp,
             )
 
     def _window(beg: str, end: str) -> pd.DataFrame:
@@ -378,7 +379,10 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
             else:
                 frame = em_kline(secid, str(period), fq="1", beg=beg, end=end)
             source_used["source"] = "eastmoney_push2his"
-            record_provider("eastmoney_push2his", started, success=True)
+            record_provider(
+                "eastmoney_push2his", started, success=True,
+                bar_timestamp=frame["datetime"].max() if not frame.empty and "datetime" in frame else None,
+            )
             return frame
         except Exception as exc:
             record_provider("eastmoney_push2his", started, success=False, error=exc)
@@ -391,7 +395,10 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
                     int(period), beg, end,
                 )
                 source_used["source"] = "sina_kline"
-                record_provider("sina_kline", sina_started, success=True)
+                record_provider(
+                    "sina_kline", sina_started, success=True,
+                    bar_timestamp=frame["datetime"].max() if not frame.empty and "datetime" in frame else None,
+                )
                 return frame
             except Exception as sina_exc:
                 record_provider("sina_kline", sina_started, success=False, error=sina_exc)
@@ -404,7 +411,10 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
                         int(period), beg, end,
                     )
                     source_used["source"] = "tencent_kline"
-                    record_provider("tencent_kline", tencent_started, success=True)
+                    record_provider(
+                        "tencent_kline", tencent_started, success=True,
+                        bar_timestamp=frame["datetime"].max() if not frame.empty and "datetime" in frame else None,
+                    )
                     return frame
                 except Exception as tencent_exc:
                     record_provider("tencent_kline", tencent_started, success=False, error=tencent_exc)
