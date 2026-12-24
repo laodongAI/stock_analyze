@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `7680c0ec8c6d88ea4e31351e099bdd5f16d0faaf`<br>
+> **> **最近核对基线：** `8108f7e83af059ff15658992a499b9587872f053`  
 > **最近更新：** 2026-12-23
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -1197,3 +1197,45 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 
 **Scalar reference 双层基线身份补充：** 测试现同时断言 Runner 与 Engine 的历史基线提交相同，并检查 Runner 构造函数实际实例化 `ScalarReferenceExecutionEngine`；engine 内部历史直接 `runtime.evaluate()` 路径由独立契约测试保护。未执行测试。
+
+
+---
+
+## 30. 创业板指数市场趋势风控师（RISK-MARKET-TREND）
+
+**需求来源：** 用户确认主周期为 15 分钟，日线过滤启用。详细规格见 `docs/MARKET_TREND_RISK_SPEC.md`（提交 `8108f7e83af059ff15658992a499b9587872f053`）。
+
+**定位：** 15 分钟 MACD(12,26,9) 产生市场 BUY/HOLD/EXIT 趋势信号；日线 MACD 只过滤新增开仓。BUY 是市场许可，不是直接下单；EXIT 是市场退出提醒，实际卖出必须基于指定账本的真实持仓和风险降低通道。不得新建平行风险引擎，不得绕过 P4 统一 RiskAssessment/ExecutionGuard。
+
+### 30.1 子任务与状态
+
+| ID | 任务 | 状态 | 依赖 / 验收要求 | 下一步 |
+|---|---|---|---|---|
+| MT-00 | Scalar Reference 独立基准本地验收 | 阻塞 | 当前 main 已恢复独立 Runner/Engine，但用户本机测试尚无结果；先运行 `python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py`，失败先修复。不得以静态检查替代 | 等待用户回传完整日志 |
+| MT-01 | 创业板指数 Provider 能力审计 | 未开始 | 审计指数代码映射、日线/15m历史覆盖、实时性、分页/限流、数据修订、失败语义、Bar 完成标记、交易日历；形成真实调用链和契约测试。指数代码不得散落硬编码 | MT-00 通过后，依 P1-01 执行 |
+| MT-02 | 日线/15m 时间对齐与 FeatureSpec | 未开始 | 复用 P1-04/P1-05；MACD(12,26,9) 两周期独立计算；冻结 EMA seed、warmup、histogram=2*(DIF-DEA)、as_of、Asia/Shanghai 交易日历和 UTC 持久化；禁止未完成 Bar/未来日线 | 依 MT-01 与 P0-06 |
+| MT-03 | DailyTrendFilter | 未开始 | 日线最近已完成 Bar：DIF>DEA 且 histogram>0 才 BULLISH；NON_BULLISH/DATA_INVALID 均禁止新增风险；不得仅因日线转弱伪造 EXIT | 依 MT-02 |
+| MT-04 | 15m MarketTrendEvaluator 与状态机 | 未开始 | BUY：前值 histogram<=0、当前>0 且 DIF>DEA>0、日线通过；HOLD：DIF>DEA 且 histogram>0；红柱缩短只提示动能减弱；EXIT：前值 DIF>DEA、当前 DIF<=DEA，且不受日线过滤屏蔽；同 Bar 幂等 | 依 MT-02/03 |
+| MT-05 | 信号证据、规则版本与持久化审计 | 未开始 | 复用 P4-02 版本化规则文件/importer 和现有事件/快照仓储；先审计可复用表，P0-05/P0-06 前禁止 DDL；保存 Bar 时间、as_of、DIF/DEA/MACD、daily filter、数据质量、source revision、feature/rule hash | 依 P0-05/P0-06/P4-02 |
+| MT-06 | 统一 RiskAssessment 接入 | 未开始 | BUY 许可进入选债/个券/账户风险门禁，不得直接下单；日线失败/数据异常阻止新增风险；EXIT 走风险降低通道并查询真实持仓/可卖数量；不得改变 Manual/Fusion/V1/V2/Live 账本语义 | 依 P0-03/P0-06/P4-03/P4-04 |
+| MT-07 | 风控中心显著展示 | 未开始 | 展示市场状态、日线过滤、15m指标、Bar完成时间、数据质量、规则版本；区分市场信号/账户阻断/委托/成交；前端不得重算 MACD | 依 MT-03 至 MT-06 |
+| MT-08 | 回放、并发、恢复和 Windows 验收 | 未开始 | 覆盖金叉/死叉边界、未完成Bar、日线未完成、未来数据、数据缺失/过期、同Bar重复、Worker重启、Paper退出和部分成交；用户本地 Windows 回归通过并保存日志 | 依全部前置任务 |
+
+### 30.2 不可变业务规则
+
+1. 日线过滤：最近已完成日线 DIF>DEA 且 histogram>0。
+2. 15m BUY：前一根 histogram<=0、当前>0，且当前 DIF>DEA>0，并且日线通过。
+3. 15m HOLD：DIF>DEA 且 histogram>0；红柱缩短只发提示。
+4. 15m EXIT：前一根 DIF>DEA，当前 DIF<=DEA；日线状态不能抑制 EXIT。
+5. 数据缺失/过期/冲突/预热不足时为 DATA_INVALID，不等同 BEARISH；禁止新增风险。
+6. BUY 不等于订单；EXIT 不等于成交；市场状态不得覆盖个券止损和账户风险。
+7. 首阶段 OBSERVE_ONLY；未通过统一风控、账本、并发及恢复门禁不得启用自动下单。
+8. MACD 指标口径、指数映射、数据新鲜度和规则版本须通过现有数据/规则治理流程管理，不允许只改代码常量。
+
+### 30.3 本轮已完成与未完成
+
+- 已完成：在 main 新增详细需求规格 `docs/MARKET_TREND_RISK_SPEC.md`，提交 `8108f7e83af059ff15658992a499b9587872f053`。
+- 已完成：本任务拆解及依赖门禁写入本跟踪文件。
+- 未完成：Provider 审计、FeatureSpec、信号引擎、持久化、RiskAssessment 接入、UI 和测试。
+- 未运行：pytest、前端 build、GitHub Actions；未执行数据库 DDL 或账本变更。
+- 当前阻塞：MT-00 本地 scalar reference 契约测试尚无用户结果；P0-05/P0-06 风控契约门禁仍未完成。
