@@ -101,7 +101,7 @@ class MarketDataHealthRegistry:
                 state["reason_codes"] = ["PROVIDER_ATTEMPT_FAILED"]
             self._events.append({
                 "event_id": uuid4().hex, "component_id": component_id,
-                "occurred_at": now, "level": "INFO" if success else "ERROR",
+                "occurred_at": now, "level": ("WARNING" if fallback_used else "INFO") if success else "ERROR",
                 "success": bool(success), "provider_id": provider_id,
                 "fallback_used": bool(fallback_used), "latency_ms": round(latency, 2),
                 "bar_timestamp": str(bar_timestamp) if bar_timestamp is not None else None,
