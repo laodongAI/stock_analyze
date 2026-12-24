@@ -7,6 +7,7 @@ import os
 import time
 from collections import deque
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 import pandas as pd
 
@@ -356,7 +357,7 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
     }
     from application.services.market_data_health import market_data_health
     health_component = "index_399006_15m" if code == "399006" and str(period) == "15" else None
-    correlation_id = __import__("uuid").uuid4().hex
+    correlation_id = uuid4().hex
 
     def record_provider(provider: str, started: float, *, success: bool, error=None):
         if health_component:
@@ -909,6 +910,7 @@ def _get_index_daily_history_service() -> IndexDailyHistoryService:
                 fallback_used=event.get("fallback_used", False),
                 quality_status="unknown",
                 error=event.get("error"),
+                correlation_id=event.get("correlation_id"),
             )
 
         _index_daily_history_service = create_bond_domain_service(
