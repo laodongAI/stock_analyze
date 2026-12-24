@@ -148,7 +148,7 @@ def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeyp
         bonds, "em_kline",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("EastMoney unavailable")),
     )
-    monkeypatch.setattr(bonds, "_sina", Provider("sina"))
+    monkeypatch.setattr(bonds, "_sina", Provider("sina", fail=True))
     monkeypatch.setattr(bonds, "_tencent", Provider("tencent"))
 
     def accumulate(asset, code, period, fetch_window, **kwargs):
@@ -159,4 +159,7 @@ def test_growth_index_minute_fallback_uses_sz399006_for_sina_and_tencent(monkeyp
     actual = bonds.fetch_index_minute("399006", "15")
 
     assert actual is expected
-    assert calls == [("sina", "index", "sz399006", 15, "20261214", "20261214")]
+    assert calls == [
+        ("sina", "index", "sz399006", 15, "20261214", "20261214"),
+        ("tencent", "index", "sz399006", 15, "20261214", "20261214"),
+    ]
