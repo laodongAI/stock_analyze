@@ -44,7 +44,7 @@ class MarketDataHealthRegistry:
                 "component_id": key, "display_name": label, "status": "UNKNOWN",
                 "provider_id": None, "active_source": None, "last_attempt_at": None,
                 "last_success_at": None, "last_bar_timestamp": None,
-                "last_received_at": None, "freshness_age_ms": None, "latency_ms": None,
+                "last_received_at": None, "source_revision": None, "freshness_age_ms": None, "latency_ms": None,
                 "consecutive_failures": 0, "fallback_used": False,
                 "quality_status": "unknown", "reason_codes": ["NOT_YET_OBSERVED"],
                 "last_error": None, "updated_at": None,
@@ -57,6 +57,7 @@ class MarketDataHealthRegistry:
         started_at: float, bar_timestamp=None, received_at: str | None = None,
         fallback_used: bool = False, quality_status: str = "unknown",
         error: BaseException | str | None = None, correlation_id: str | None = None,
+        source_revision: str | None = None,
     ) -> str:
         if component_id not in self._states:
             raise ValueError(f"unknown market-data health component: {component_id}")
@@ -78,8 +79,12 @@ class MarketDataHealthRegistry:
                 state["last_bar_timestamp"] = str(bar_timestamp)
             if received_at is not None:
                 state["last_received_at"] = received_at
+            if source_revision is not None:
+                state["source_revision"] = source_revision
             if success:
                 state["last_success_at"] = now
+                if received_at is None:
+                    state["last_received_at"] = now
                 state["consecutive_failures"] = 0
                 if fallback_used or quality_status != "complete":
                     state["status"] = "DEGRADED"
@@ -100,6 +105,7 @@ class MarketDataHealthRegistry:
                 "success": bool(success), "provider_id": provider_id,
                 "fallback_used": bool(fallback_used), "latency_ms": round(latency, 2),
                 "bar_timestamp": str(bar_timestamp) if bar_timestamp is not None else None,
+                "source_revision": source_revision,
                 "error_code": type(error).__name__ if isinstance(error, BaseException) else ("PROVIDER_ERROR" if error else None),
                 "exception_type": type(error).__name__ if isinstance(error, BaseException) else None,
                 "sanitized_message": error_text, "correlation_id": correlation_id,
