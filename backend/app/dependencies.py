@@ -1215,6 +1215,22 @@ def get_structure_query():
     return partial(structure_inputs, get_risk_advisor().reader)
 
 
+def get_market_data_health():
+    from application.services.market_data_health import market_data_health
+    from stock_analysis import market_sync
+
+    status = market_sync.status()
+    market_data_health.set_runtime_state(
+        "market_tick",
+        running=bool(status.get("thread_alive")),
+        last_success_at=status.get("last_ts"),
+        last_bar_timestamp=status.get("last_ts"),
+        error=status.get("error"),
+        provider_id="market_tick_sync",
+    )
+    return market_data_health
+
+
 def get_risk_advisor():
     from application.services.risk_advisor import RiskAdvisor
     from infrastructure.repositories.risk_reader import RiskReader
@@ -1223,4 +1239,5 @@ def get_risk_advisor():
     from app.strategy_v2_composition import market_database_path, strategy_database_path
 
     reader = RiskReader(store.DB_PATH, strategy_database_path(), market_database_path())
-    return RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage)
+    from application.services.market_data_health import market_data_health
+    return RiskAdvisor(reader, BOND_COST.commission, BOND_COST.slippage, market_health=market_data_health)
