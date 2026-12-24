@@ -425,3 +425,9 @@ sheets for Shenzhen convertible bonds). This complements the individual
 provider parser tests and catches a future accidental double-conversion or
 missing conversion at the adapter boundary. The test is committed but awaits
 execution on a real runner.
+
+## Risk-center market-data health diagnostics
+
+The read-only registry lives at `application.services.market_data_health`. It tracks the 399006 15m and daily acquisition paths plus the all-market `market_tick` sync. The 15m facade reports EastMoney/Sina/Tencent attempts around the existing `MarketDataSyncService` call; the daily `IndexDailyHistoryService` reports provider validation/fallback and repository write failures. Health query endpoints are owned by `api/v1/routers/risk.py`; the UI consumes them from `RiskAdvisorView.vue`.
+
+The current diagnostic event buffer is bounded and process-local (1000 events); it is not a durable log store and is cleared on restart. Do not present it as historical audit storage. No DDL was added. Provider success remains DEGRADED while bar completion/source revision evidence is unknown; only verified quality may become HEALTHY. The RiskAdvisor integration is read-only assessment evidence, not a central order-admission guard. Full ExecutionGuard integration remains gated by the risk/DB contract work.
