@@ -897,10 +897,11 @@ def fetch_index_kline_initial_page(code: str, period: str, limit: int = 500) -> 
     if period in ("1", "5"):
         rows = fetch_index_minute(code, period, page_limit=limit + 1)
     elif period in ("15", "30", "60"):
-        factor = int(period) // 5
-        base = fetch_index_minute(code, "5", page_limit=min(5000, (limit + 2) * factor + factor))
-        rows = resample_minute_from5(base, int(period)) if not base.empty else base
-        rows = rows.tail(limit + 1).reset_index(drop=True)
+        # Use the same persisted native interval as background evaluators.
+        # Resampling 5m here made the chart disagree with the direct 15m history path.
+        rows = fetch_index_minute(
+            code, period, page_limit=min(5000, limit + 1),
+        ).tail(limit + 1).reset_index(drop=True)
     elif period in ("daily", "weekly"):
         daily_limit = limit + 1 if period == "daily" else min(5000, (limit + 3) * 7 + 10)
         daily = _index_daily_page(code, daily_limit)
@@ -918,9 +919,9 @@ def fetch_index_kline_tail(code: str, period: str, warmup_bars: int = 120) -> pd
 
 
 def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
-    """指数K线统一入口（累计架构）：分钟由5分钟重采样；daily 走沉淀；weekly 由沉淀日线聚合。"""
+    """指数K线统一入口：分钟周期读取各自持久化 Bar；weekly 由沉淀日线聚合。"""
     if period in ("15", "30", "60"):
-        return resample_minute_from5(fetch_index_minute(code, "5"), int(period))
+        return fetch_index_minute(code, period)
     if period == "daily":
         return fetch_index_daily(code)
     if period == "weekly":
