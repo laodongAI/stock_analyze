@@ -9,7 +9,9 @@ import PriceStructure from "@/components/PriceStructure.vue";
 import { Refresh, FirstAidKit } from "@element-plus/icons-vue";
 import RiskTrial from "@/components/RiskTrial.vue";
 import { amount, assessAccount, displayTime, ledgerNames, listAccounts,
-  type Account, type Intent, type RiskReport } from "@/api/risk";
+  getMarketDataHealth, getMarketDataDiagnostics,
+  type Account, type Intent, type RiskReport, type MarketHealthSnapshot,
+  type MarketHealthComponent, type MarketHealthDiagnostic } from "@/api/risk";
 
 const route = useRoute();
 const structure = ref<InstanceType<typeof PriceStructure>>();
@@ -32,6 +34,45 @@ const visibleRules = computed(() => rules.value.filter(r => !filter.value || r.c
 const drawer = ref(false);
 const sortBy = ref("风险");
 const holdingsOpen=ref(false), timesOpen=ref(false);
+const marketHealth = ref<MarketHealthSnapshot>();
+const healthError = ref("");
+const healthDrawer = ref(false);
+const healthSelected = ref<MarketHealthComponent>();
+const healthDiagnostics = ref<MarketHealthDiagnostic[]>([]);
+const healthTotal = ref(0);
+const healthOffset = ref(0);
+const healthBusy = ref(false);
+const healthStatusText: Record<string,string> = {
+  HEALTHY: "正常", DEGRADED: "降级", FAILED: "故障", UNKNOWN: "未知",
+};
+const healthTagType = (status:string) =>
+  status==="HEALTHY" ? "success" : status==="DEGRADED" ? "warning" :
+    status==="FAILED" ? "danger" : "info";
+async function refreshMarketHealth() {
+  try {
+    marketHealth.value = await getMarketDataHealth();
+    healthError.value = "";
+  } catch (e) {
+    healthError.value = e instanceof Error ? e.message : "数据健康状态读取失败";
+  }
+}
+async function inspectMarketHealth(component: MarketHealthComponent, offset = 0) {
+  healthSelected.value = component;
+  healthDrawer.value = true;
+  healthBusy.value = true;
+  healthOffset.value = offset;
+  try {
+    const result = await getMarketDataDiagnostics(component.component_id, 50, offset);
+    healthDiagnostics.value = result.items;
+    healthTotal.value = result.total;
+    healthSelected.value = result.current;
+  } catch (e) {
+    healthDiagnostics.value = [];
+    healthError.value = e instanceof Error ? e.message : "异常记录读取失败";
+  } finally {
+    healthBusy.value = false;
+  }
+}
 const alerts = computed(()=>rules.value.filter(r=>r.code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION","STOP_UNKNOWN","STOP_BUDGET"].includes(r.rule_id)));
 function riskTag(code:string) {
   const event=alerts.value.find(r=>r.code===code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION"].includes(r.rule_id));
@@ -109,6 +150,7 @@ let lastHeartbeat=0;
 async function heartbeat() {
   if (updating || document.hidden || busy.value) return;
   lastHeartbeat=Date.now();
+  void refreshMarketHealth();
   updating=true;
   const id=sequence;
   try {
@@ -185,6 +227,7 @@ let clock=0, poll=0;
 onMounted(() => {
   window.addEventListener("keydown",switchKey);
   void load(true);
+  void refreshMarketHealth();
   clock=window.setInterval(()=>time.value=new Date(),1000);
   poll=window.setInterval(()=>{ if(Date.now()-lastHeartbeat >= (phase.value==="盘中时段"?10000:60000)) void heartbeat(); },1000);
 });
@@ -226,6 +269,58 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       <el-button v-if="report" link size="small" type="primary" @click="holdingsOpen=true">持仓巡检 {{ ordered.length }} · 最近查看 ›</el-button>
       <span v-if="report">↑ ↓ / 1–9 切换持仓</span>
     </div>
+    <section class="panel market-health-panel">
+      <div class="section-head">
+        <h2>行情数据终端健康状态</h2>
+        <el-tag :type="healthTagType(marketHealth?.overall_status || 'UNKNOWN')">
+          {{ healthStatusText[marketHealth?.overall_status || 'UNKNOWN'] }}
+        </el-tag>
+        <el-button link size="small" @click="refreshMarketHealth">刷新</el-button>
+      </div>
+      <el-alert v-if="marketHealth?.risk_impact.entry_blocked" type="error" :closable="false"
+        title="关键指数行情健康门禁未通过：暂停新增风险；退出、止损等风险降低动作不受此状态灯限制。" />
+      <el-alert v-if="healthError" type="warning" :closable="false" :title="healthError" />
+      <div class="health-components">
+        <button v-for="component in marketHealth?.components || []" :key="component.component_id"
+          class="health-component" @click="inspectMarketHealth(component)">
+          <span class="health-name">{{ component.display_name }}</span>
+          <el-tag size="small" :type="healthTagType(component.status)">{{ healthStatusText[component.status] }}</el-tag>
+          <small>来源：{{ component.active_source || component.provider_id || '未知' }}
+            · 最近成功：{{ displayTime(component.last_success_at) }}</small>
+          <small>最近 Bar：{{ displayTime(component.last_bar_timestamp) }}
+            · 延迟：{{ component.latency_ms == null ? '未知' : amount(component.latency_ms,0)+' ms' }}
+            · 连续失败：{{ component.consecutive_failures }}</small>
+          <small v-if="component.last_error" class="health-error">{{ component.last_error }}</small>
+        </button>
+      </div>
+    </section>
+    <el-drawer v-model="healthDrawer" :title="healthSelected?.display_name || '行情数据诊断'"
+      append-to-body size="min(650px,96vw)">
+      <template v-if="healthSelected">
+        <p><el-tag :type="healthTagType(healthSelected.status)">{{ healthStatusText[healthSelected.status] }}</el-tag>
+          当前来源：{{ healthSelected.active_source || healthSelected.provider_id || '未知' }}</p>
+        <p>最后尝试：{{ displayTime(healthSelected.last_attempt_at) }} · 最后成功：{{ displayTime(healthSelected.last_success_at) }}</p>
+        <p>最近 Bar：{{ displayTime(healthSelected.last_bar_timestamp) }} · 数据质量：{{ healthSelected.quality_status }}</p>
+        <p>降级源：{{ healthSelected.fallback_used ? '是' : '否' }} · 连续失败：{{ healthSelected.consecutive_failures }}</p>
+        <el-divider content-position="left">采集与异常记录（{{ healthTotal }}）</el-divider>
+        <el-skeleton v-if="healthBusy" animated :rows="4" />
+        <el-empty v-else-if="!healthDiagnostics.length" description="当前进程没有保留的诊断事件；请查看状态摘要及最近成功时间。" />
+        <article v-for="event in healthDiagnostics" :key="event.event_id" class="health-event">
+          <div><b>{{ displayTime(event.occurred_at) }}</b>
+            <el-tag size="small" :type="event.success?'success':'danger'">{{ event.success?'成功':'失败' }}</el-tag>
+            <span>{{ event.provider_id || '未知来源' }} · {{ amount(event.latency_ms,0) }} ms</span></div>
+          <p v-if="event.sanitized_message">{{ event.exception_type }}：{{ event.sanitized_message }}</p>
+          <small>Bar：{{ displayTime(event.bar_timestamp) }} · correlation ID：{{ event.correlation_id }}</small>
+        </article>
+        <div class="health-pagination">
+          <el-button size="small" :disabled="healthOffset<=0 || healthBusy"
+            @click="inspectMarketHealth(healthSelected!,Math.max(0,healthOffset-50))">更新记录</el-button>
+          <span>{{ Math.min(healthOffset+healthDiagnostics.length,healthTotal) }} / {{ healthTotal }}</span>
+          <el-button size="small" :disabled="healthOffset+50>=healthTotal || healthBusy"
+            @click="inspectMarketHealth(healthSelected!,healthOffset+50)">更早记录</el-button>
+        </div>
+      </template>
+    </el-drawer>
     <el-drawer v-model="timesOpen" title="快照时效 · 北京时间" append-to-body size="min(450px,95vw)">
       <p>评估 {{ displayTime(report?.assessed_at) }} · 仅表示计算时间</p>
       <article v-for="r in times.rows" :key="r.name">
@@ -399,4 +494,16 @@ summary > span:last-child { margin-left:14px; color:var(--el-text-color-secondar
 .evidence { padding:10px 16px; margin-top:8px; background:var(--el-fill-color-light); overflow-wrap:anywhere; }
 .empty { text-align:center; padding:18px; color:var(--el-text-color-secondary); }
 .el-form-item { margin-bottom:4px; }
+.market-health-panel { margin: 12px 0; }
+.health-components { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; }
+.health-component { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left;
+  padding:12px; border:1px solid var(--el-border-color); border-radius:8px; background:var(--el-bg-color);
+  color:var(--el-text-color-primary); cursor:pointer; }
+.health-component:hover { border-color:var(--el-color-primary); }
+.health-name { font-weight:600; }
+.health-component small,.health-event small { color:var(--el-text-color-secondary); overflow-wrap:anywhere; }
+.health-error { color:var(--el-color-danger)!important; }
+.health-event { padding:10px 0; border-bottom:1px solid var(--el-border-color-lighter); }
+.health-event p { margin:6px 0; overflow-wrap:anywhere; }
+.health-pagination { display:flex; align-items:center; justify-content:space-between; margin-top:14px; }
 </style>
