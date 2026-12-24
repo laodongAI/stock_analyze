@@ -26,6 +26,9 @@ def test_market_bars_use_only_normalized_lot_volume_and_preserve_unknown_provena
     assert bar.amount == 1212
     assert bar.amount_unit == "CNY"
     assert bar.completed is None
+    assert bar.quality.status == "unknown"
+    assert set(bar.quality.missing_fields) == {"source_timestamp", "completed"}
+    assert "bar_completion_not_provided" in bar.quality.warnings
     assert bar.source_timestamp is None
     assert bar.ingested_at is None
     assert bar.conversion_version == "provider-window-lot-v1"
