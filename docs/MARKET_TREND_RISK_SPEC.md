@@ -300,3 +300,78 @@ API Router只做参数校验和调用Application Query Service；不得在Router
 - 健康 API 返回 HTTP 404 时，前端必须将其标记为“健康状态接口未注册/后端版本未更新或未重启”，不能把 Not Found 解释为行情 Provider 故障，也不能用它替代 provider diagnostic。
 - 风控阻断和视觉严重级别分离：UNKNOWN/DEGRADED/FAILED 是否阻断新增风险由风险门禁契约决定；颜色只表达证据状态，不可因 UNKNOWN 使用灰色就解除 BLOCKED_DATA。退出、止损等降低风险动作不得被该状态灯禁止。
 - 当前首页展示基于轮询快照，不构成持久化告警事件流；状态迁移去重、确认/解除、恢复事件、跨重启审计历史须单独设计，并遵守 P0-05/P0-06 数据库门禁。
+
+
+### 13.9 持久化告警事件生命周期（第二阶段需求冻结，2026-12-24）
+
+#### 目标与边界
+
+首页“数据终端告警”从轮询健康快照升级为可审计事件流。健康快照回答“现在怎么样”；告警事件回答“何时发生了什么、是否仍活动、谁确认过、何时恢复”。两者必须分离：不得把每次轮询快照直接插入事件表，也不得让前端自行推断状态迁移。
+
+P0-05/P0-06 数据库审计与契约门禁尚未通过，因此本节先冻结领域/API/验收契约；当前阶段不得执行DDL、不得把内存队列包装成持久化、不得新增未经审计的平行事件表。持久化实施必须先盘点并复用现有 risk_event、alert、audit/event repository（若存在），确认唯一权威写源、事务边界、保留策略、迁移/回滚及并发约束后再批准最小DDL或复用方案。
+
+#### 事件状态机
+
+告警事件生命周期状态：ACTIVE、ACKNOWLEDGED、RESOLVED。状态含义：
+- ACTIVE：当前故障/降级条件成立，尚未人工确认。
+- ACKNOWLEDGED：操作员已确认知晓；只改变处置状态，不改变数据健康状态、不解除 entry block。
+- RESOLVED：对应条件已恢复并满足恢复判定；恢复是系统事实，不依赖人工确认。已确认事件恢复后直接转 RESOLVED，同时保留 acknowledged_by/at。
+
+UNKNOWN 是信息状态而非故障：可产生低优先级 INFO 事件（如“监控尚未初始化”），但不得伪装成 FAILED。HEALTHY 初始/无事件不产生告警。DEGRADED 产生 WARNING；FAILED 产生 CRITICAL。状态从 FAILED 降为 DEGRADED 时不应直接视为恢复：原事件保持活动，追加状态变化记录或更新 current_severity；仅达到 HEALTHY 且通过恢复证据门槛才 RESOLVED。UNKNOWN/监控失联不自动解除既有活动事件。
+
+#### 去重与事件身份
+
+- 告警规则身份：rule_key + component_id + normalized_reason_group；同一组件的同类持续故障只维护一个活动事件，重复轮询只更新 last_seen_at、occurrence_count、last_evidence，不重复创建新事件。
+- dedupe_key 必须确定性生成，包含 component_id、reason_group、告警规则版本；不得包含每次变化的 timestamp/correlation_id，否则无法去重。
+- 同一事件中每次实际状态/严重级别变化追加不可变 transition/audit 记录；Provider 每次 attempt 仍保留为诊断证据，不等同于新告警。
+- 同一组件同时存在不同根因时允许多个事件，但必须有明确 reason_group；根因消失只关闭对应事件。
+- 并发 Worker、重试、进程重启不得产生重复活动事件；由数据库唯一约束/事务或等价幂等机制最终保证，不能依赖进程内锁。
+
+#### 恢复门槛
+
+恢复必须由后端规则评估，不能由用户点击“清除”。最低条件：组件重新满足对应数据契约；关键Bar时间、接收时间、新鲜度、完成状态和质量证据可信；必要时完成补数并校验连续性；连续成功次数/稳定窗口达到规则版本要求；Worker/监控心跳恢复。恢复事件必须记录 recovered_at、恢复证据摘要、关联原事件ID、恢复时 health_snapshot_id。Provider仅返回HTTP 200或fallback恢复不构成HEALTHY恢复证据。当前 Provider completion/source revision 缺证时不得恢复为 HEALTHY。
+
+#### 确认操作
+
+- API：GET 活动/历史事件分页；GET 事件详情/transition；POST 指定事件 acknowledge（带幂等 request_id、操作者身份、备注可选）。
+- 不提供人工 RESOLVE、忽略、强制绿灯、关闭风控阻断接口。
+- acknowledge 需鉴权、CSRF/同源策略、操作者身份、服务端时间、幂等校验；重复请求返回同一确认结果。确认只表示已读，不改变严重级别、健康状态或风险许可。
+- UI展示发生时间、最近发生时间、持续时长、级别、组件、原因、影响周期、关联 correlation ID、当前状态、确认人/时间、恢复时间；支持按状态/组件/级别/时间分页筛选。历史事件只读，不允许编辑或删除。
+
+#### 持久化模型候选（仅供审计，不是DDL授权）
+
+优先审计复用现有表/仓储。若确实没有可复用能力，再提交最小规范化模型评审：
+- alert_event：event_id、dedupe_key（活动态唯一）、source、component_id、rule_key/rule_version、reason_group/codes、severity、lifecycle_status、first_seen_at、last_seen_at、occurrence_count、resolved_at、current_evidence_json（脱敏/有大小上限）、health_snapshot_id、correlation_id、created_at/updated_at。
+- alert_event_transition：transition_id、event_id、from/to status、from/to severity、transition_type（OPEN/ESCALATE/DEESCALATE/ACKNOWLEDGE/RESOLVE/REOPEN）、actor_type/id、occurred_at、reason/evidence摘要、request_id；只追加，不更新历史行。
+- 如现有 audit log 已可承载 transition，不重复建第二张审计表。大体积原始日志/堆栈不写入事件表，只存脱敏摘要和可追踪引用。
+
+所有时间使用带时区UTC存储；UI按Asia/Shanghai展示。事件保留期、归档/删除策略、用户权限范围、数据脱敏和索引必须在DB契约评审中确定。对历史事件禁止因规则升级重写原始事件；规则版本升级应新建事件关联或保留规则版本快照。
+
+#### 应用层与 API 分层
+
+- MarketDataHealthRegistry 只负责当前进程健康快照/短期诊断，不承担事件持久化职责。
+- 新增 AlertLifecycleService（Application）：接收标准化 health transition，计算规则/去重键，事务性创建或更新活动事件，追加transition；恢复评估单独执行。
+- Repository/UoW：唯一写入口，支持并发幂等、活动事件唯一性、事件与transition同事务提交；查询使用只读分页。
+- Health polling/Provider callbacks 只发布规范化状态变化，不直接操作SQL或在Router里生成事件。
+- API建议：GET /api/v1/alerts?status=&component_id=&severity=&limit=&cursor=；GET /api/v1/alerts/{event_id}；GET /api/v1/alerts/{event_id}/transitions；POST /api/v1/alerts/{event_id}/acknowledge。最终路径遵守P0-06 API契约冻结，不与现有预警API冲突。
+- 首页通过事件API展示 ACTIVE/ACKNOWLEDGED；恢复事件进入历史列表并提供恢复通知。快照API仍负责当前状态灯，事件API负责告警生命周期，两者需用 event_id/component_id 关联。
+
+#### UI行为
+
+- 首页活动告警按 CRITICAL、WARNING、INFO，再按 last_seen_at 倒序；已确认事件仍显示但标记“已确认”，不得从活动列表消失。
+- FAILED红色、DEGRADED黄色、UNKNOWN灰色；颜色与风险阻断独立。HTTP/API错误显示“告警服务不可用”，不得把接口错误创建成行情故障事件。
+- 点击事件打开详情：当前健康快照、事件转换时间线、最近诊断、correlation ID、风险影响、确认人/时间。ACK按钮只在ACTIVE可用；确认后保持事件可见。
+- 恢复通知应明确“数据链路恢复”，同时显示恢复证据；不代表策略/账户风险许可自动解除。RiskAssessment须重新取数、重新评估。
+
+#### 验收门禁
+
+1. 同一持续失败被轮询100次，仅创建1个活动事件，occurrence_count/last_seen更新。
+2. 两个Worker并发处理相同 transition，只存在一个活动事件，transition不重复。
+3. FAILED→DEGRADED仅更新严重级别/追加transition，不误标恢复。
+4. HEALTHY满足稳定窗口及质量证据后产生一次RESOLVE；恢复通知只产生一次。
+5. 进程重启后活动事件、确认人、历史transition仍可查询；内存队列清空不影响持久化历史。
+6. ACK只改变处置状态；entry_blocked仍由健康/风险证据决定，不能因确认而放行。
+7. 重复ACK请求幂等；未授权用户不能确认；不存在手工RESOLVE/忽略/强制绿灯路径。
+8. 事件分页稳定、游标不漏不重；脱敏覆盖账号、token、密码和异常消息；不得返回完整堆栈。
+9. API失败与行情Provider失败严格区分；事件历史与当前快照可交叉定位。
+10. 用户Windows本机后端测试、前端build、UI验收完成后才能标记完成；助手不运行这些测试/构建/Actions。
