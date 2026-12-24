@@ -28,7 +28,33 @@ export interface RiskReport {
     remaining_budget_before_order: string; pending_risk: string; commission_rate: number; slippage_rate: number }) | null;
 }
 
+export type MarketHealthStatus = "HEALTHY" | "DEGRADED" | "FAILED" | "UNKNOWN";
+export interface MarketHealthComponent {
+  component_id: string; display_name: string; status: MarketHealthStatus;
+  provider_id?: string | null; active_source?: string | null;
+  last_attempt_at?: string | null; last_success_at?: string | null;
+  last_bar_timestamp?: string | null; last_received_at?: string | null;
+  freshness_age_ms?: number | null; latency_ms?: number | null;
+  consecutive_failures: number; fallback_used: boolean; quality_status: string;
+  reason_codes: string[]; last_error?: string | null;
+}
+export interface MarketHealthSnapshot {
+  health_snapshot_id: string; observed_at: string; overall_status: MarketHealthStatus;
+  components: MarketHealthComponent[];
+  risk_impact: { entry_blocked: boolean; affected_timeframes: string[]; reason_codes: string[] };
+}
+export interface MarketHealthDiagnostic {
+  event_id: string; component_id: string; occurred_at: string; level: string;
+  success: boolean; provider_id?: string | null; fallback_used: boolean;
+  latency_ms: number; bar_timestamp?: string | null; error_code?: string | null;
+  exception_type?: string | null; sanitized_message?: string | null; correlation_id: string;
+}
 const root = "/api/v1/risk";
+export const getMarketDataHealth = () => apiGet<MarketHealthSnapshot>(root + "/market-data/health");
+export const getMarketDataDiagnostics = (component: string, limit = 50, offset = 0) =>
+  apiGet<{ component_id: string; total: number; limit: number; offset: number;
+    items: MarketHealthDiagnostic[]; current: MarketHealthComponent }>(
+      `${root}/market-data/health/${encodeURIComponent(component)}/diagnostics?limit=${limit}&offset=${offset}`);
 export const listAccounts = () => apiGet<{ accounts: Account[]; unavailable: Ledger[] }>(root + "/accounts");
 export const assessAccount = (a: Account) => apiGet<RiskReport>(
   `${root}/accounts/${a.ledger_type}/${encodeURIComponent(a.account_id)}/assessment`);
