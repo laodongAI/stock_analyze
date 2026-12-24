@@ -280,3 +280,15 @@ API Router只做参数校验和调用Application Query Service；不得在Router
 - 验收覆盖：主源成功、主源失败fallback成功、全部源失败、数据过期、Bar未完成、时间戳缺失、落库失败、Worker停止/卡死、监控心跳失联、非交易时段、午休、节假日、恢复补数、重复错误日志分页及脱敏。
 - 点击状态项必须能定位对应异常日志；无异常时显示最近成功记录和健康证据，不显示空白死链。
 - 所有状态必须由真实后端证据驱动；前端假数据、mock health或静态绿色状态不算验收通过。
+
+### 13.8 第一阶段实现记录（2026-12-24，待本机验收）
+
+- 指数15m入口：stock_analysis.bonds.fetch_index_minute -> EastMoney -> Sina -> Tencent -> application.services.market_data_sync.MarketDataSyncService -> V1 minute-bar repository。Provider异常此前主要写普通日志并在存在本地Bar时回退；现已对399006/15m记录每个Provider尝试及minute repository异常。
+- 指数日线入口：stock_analysis.bonds.fetch_index_daily/_index_daily_page -> IndexDailyHistoryService.fetch_page -> EastMoney/Sina/Tencent -> V1 daily-bar repository。服务原有60秒失败冷却及保留本地数据行为不变；现增加Provider成功/失败、fallback和repository写失败的健康事件观察器。
+- 新增 application.services.market_data_health.MarketDataHealthRegistry，线程安全、进程内有界事件队列（最多1000条），维护15m、日线、market_tick三类状态；记录provider、bar/receive时间、延迟、fallback、质量、连续失败、异常类型、脱敏消息和correlation ID。当前不新增DDL。
+- 新增只读GET接口：/api/v1/risk/market-data/health；/api/v1/risk/market-data/health/{component_id}/diagnostics?limit=&offset=。日志/诊断分页上限100，事件按最近优先；组件ID由Literal白名单限制。
+- 风控师页面增加数据健康分项灯和只读抽屉，显示状态、最近成功/Bar、来源、延迟、连续失败、fallback、异常记录和correlation ID；支持分页查看。
+- RiskAdvisor只读评估增加market_data_health证据和entry_permission。15m、日线、market_tick任一非HEALTHY时报告BLOCKED_DATA/DATA_UNAVAILABLE；该服务原本声明execution_authorized=False，不是订单Admission/ExecutionGuard，因此此项仅完成评估报告门禁，不能声称已拦截所有实际下单入口。
+- 安全限制：当前Provider并未提供可证明Bar完成/source revision的统一证据，健康观察器将Provider成功标记为quality_status=unknown，因此显示DEGRADED而非绿色HEALTHY；不得为了显示绿色而放宽。市场tick组件从实际market_tick表读取最新落库时间，并同时检查Worker存活。
+- 诊断事件目前仅存于进程内有界队列，服务重启会丢失；现有app.log仍按7天轮转，但尚无安全的结构化日志分页查询接口。持久化事件历史需等P0-05/P0-06数据库契约审计批准后再设计，不能新增DDL。
+- 尚未完成：按交易日历动态判断15m/日线新鲜度（午休/节假日/盘后）、source_revision与Bar completion完整证据、health snapshot版本持久化、将统一健康门禁接入正式RiskAssessment/ExecutionGuard及所有订单写入口。
