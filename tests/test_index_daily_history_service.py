@@ -219,3 +219,29 @@ def test_index_daily_history_rejects_stale_eastmoney_window_before_sina_fallback
     assert rows["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-12-14"]
     assert calls == ["eastmoney", "sina"]
     assert repository.merged[0][2].attrs["source_provider"] == "sina"
+
+def test_index_daily_history_health_observer_records_fallback_with_one_correlation_id():
+    repository = FakeIndexDailyRepository()
+    events = []
+
+    def eastmoney(*args):
+        raise RuntimeError("eastmoney unavailable")
+
+    def sina(*args):
+        return _bars("2026-12-14")
+
+    service = IndexDailyHistoryService(
+        repository=repository,
+        fetch_eastmoney=eastmoney,
+        fetch_fallbacks=(("sina", sina),),
+        normalizer=lambda frame, _column: frame.assign(date=pd.to_datetime(frame["date"])),
+        now=lambda: pd.Timestamp("2026-12-15 10:00"),
+        health_observer=lambda **event: events.append(event),
+    )
+    rows = service.fetch_page("399006", limit=10)
+
+    assert len(rows) == 1
+    assert [event["provider"] for event in events] == ["eastmoney", "sina"]
+    assert [event["success"] for event in events] == [False, True]
+    assert events[0]["correlation_id"] == events[1]["correlation_id"]
+    assert events[1]["fallback_used"] is True
