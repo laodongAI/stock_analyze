@@ -37,6 +37,7 @@ export interface MarketHealthComponent {
   last_bar_timestamp?: string | null; last_received_at?: string | null;
   freshness_age_ms?: number | null; latency_ms?: number | null;
   consecutive_failures: number; fallback_used: boolean; quality_status: string;
+  source_revision?: string | null;
   reason_codes: string[]; last_error?: string | null;
 }
 export interface MarketHealthSnapshot {
@@ -48,7 +49,8 @@ export interface MarketHealthDiagnostic {
   event_id: string; component_id: string; occurred_at: string; level: string;
   success: boolean; provider_id?: string | null; fallback_used: boolean;
   latency_ms: number; bar_timestamp?: string | null; error_code?: string | null;
-  exception_type?: string | null; sanitized_message?: string | null; correlation_id: string;
+  exception_type?: string | null; sanitized_message?: string | null; source_revision?: string | null;
+  correlation_id: string;
 }
 const root = "/api/v1/risk";
 export const getMarketDataHealth = () => apiGet<MarketHealthSnapshot>(root + "/market-data/health");
