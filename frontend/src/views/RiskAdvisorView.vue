@@ -72,9 +72,9 @@ async function inspectMarketHealth(component: MarketHealthComponent, offset = 0)
   } finally {
     healthBusy.value = false;
   }
+}
 function pageHealthDiagnostics(offset: number) {
   if (healthSelected.value) void inspectMarketHealth(healthSelected.value, offset);
-}
 }
 const alerts = computed(()=>rules.value.filter(r=>r.code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION","STOP_UNKNOWN","STOP_BUDGET"].includes(r.rule_id)));
 function riskTag(code:string) {
