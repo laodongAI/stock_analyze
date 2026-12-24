@@ -1275,3 +1275,9 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 本轮未运行 pytest、前端 build 或 GitHub Actions；未做数据库 DDL/账本修改。下一步：用户先重跑 Provider 定向测试与新增的 tests/test_bonds_application_facades.py；通过后继续统一 15m canonical path、明确 Bar completion 判定依赖和 FeatureSpec warmup 契约。
 
 - 测试后续修订提交：b6db7bf900c1662af5f99fbdc86fa0cb5d8b4332；fallback 用例现验证 EastMoney→Sina（失败）→Tencent 成功的完整顺序，两个备用源均收到 sz399006 与 15 分钟参数。
+
+
+### 2026-12-24 MT-01 测试断言修正
+
+- 用户执行新增测试后发现 399006 15m 测试失败，原因是测试误假设 Provider 回调先于 accumulate_minute。实际生产调用契约是 accumulate_minute 先接收 fetch_window 回调，再由累计流程调用回调取数；因此先记录 persist 参数、再记录 EastMoney 参数才是正确顺序。
+- 已仅修正测试断言顺序，未改生产代码。新提交：76f75e98b87d9cb19cde40d69612c23044edf10f。需用户本机重跑确认。
