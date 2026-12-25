@@ -6,7 +6,7 @@
   GET  /api/quad /api/quad_tail /api/bond/{code} /api/opening
   POST /api/scan  GET/POST /api/scan/interval
   GET  /api/selfopt/report /api/macro/state
-  POST /api/macro/select
+  POST /api/macro/select /api/macro/select/macd
 """
 from datetime import datetime, timedelta
 import math
@@ -25,7 +25,7 @@ from app.dependencies import (
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
     get_quad_quote_service, get_quad_tail_query_service, get_sub_chart_query_service, get_bond_sr_query_service,
-    get_bond_detail_query_service, get_intraday_query,
+    get_bond_detail_query_service, get_intraday_macd_query,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -823,16 +823,14 @@ def macro_select_macd(body: dict = Body(default={})):
             normalized.append(code)
             seen.add(code)
 
-    query = get_intraday_query()
+    query = get_intraday_macd_query()
     items = []
     for code in normalized:
         try:
-            # 与风控师分钟图使用同一 Intraday Reader；forming bar 不进入 bars。
+            # 复用风控图表的 _closed_bars/_enrich 算法，但只读取 MACD 必需字段。
             snapshot = query("bond", code, period)
-            bars = snapshot.get("bars") or []
-            bar = bars[-1] if bars else None
-            dif = bar.get("dif") if bar else None
-            dea = bar.get("dea") if bar else None
+            dif = snapshot.get("dif")
+            dea = snapshot.get("dea")
             valid = (
                 isinstance(dif, (int, float)) and math.isfinite(float(dif))
                 and isinstance(dea, (int, float)) and math.isfinite(float(dea))
@@ -855,7 +853,7 @@ def macro_select_macd(body: dict = Body(default={})):
                 "code": code, "period": period, "status": status,
                 "eligible": eligible, "dif": float(dif) if valid else None,
                 "dea": float(dea) if valid else None,
-                "bar_time": bar.get("time") if bar else None,
+                "bar_time": snapshot.get("bar_time"),
                 "as_of": snapshot.get("as_of"),
                 "pending": snapshot.get("pending"),
                 "gap": gap, "basis": "closed_bar", "reason": reason,
