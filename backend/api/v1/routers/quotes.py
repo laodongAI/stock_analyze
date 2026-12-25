@@ -9,6 +9,7 @@
   POST /api/macro/select
 """
 from datetime import datetime, timedelta
+import math
 
 import pandas as pd
 from fastapi import APIRouter, Body, Query
@@ -24,7 +25,7 @@ from app.dependencies import (
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
     get_quad_quote_service, get_quad_tail_query_service, get_sub_chart_query_service, get_bond_sr_query_service,
-    get_bond_detail_query_service,
+    get_bond_detail_query_service, get_intraday_query,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -801,6 +802,86 @@ def macro_select(body: dict = Body(default={})):
     except Exception:
         log.exception("宏观选券失败")
         return err("宏观选券失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/macro/select/macd")
+def macro_select_macd(body: dict = Body(default={})):
+    """在当前研究候选池内查询指定分钟周期的 DIF > DEA > 0；只用已完成 Bar。"""
+    period = str(body.get("period", "15")).strip()
+    codes = body.get("codes")
+    if period not in {"5", "15", "30", "60"}:
+        return err("MACD 查询周期仅支持 5/15/30/60 分钟")
+    if not isinstance(codes, list) or not codes or len(codes) > 50:
+        return err("codes 必须是 1 至 50 个候选转债代码")
+    normalized = []
+    seen = set()
+    for raw in codes:
+        code = str(raw or "").strip()
+        if code_error(code):
+            return err(f"无效转债代码：{code or '空'}")
+        if code not in seen:
+            normalized.append(code)
+            seen.add(code)
+
+    query = get_intraday_query()
+    items = []
+    for code in normalized:
+        try:
+            # 与风控师分钟图使用同一 Intraday Reader；forming bar 不进入 bars。
+            snapshot = query("bond", code, period)
+            bars = snapshot.get("bars") or []
+            bar = bars[-1] if bars else None
+            dif = bar.get("dif") if bar else None
+            dea = bar.get("dea") if bar else None
+            valid = (
+                isinstance(dif, (int, float)) and math.isfinite(float(dif))
+                and isinstance(dea, (int, float)) and math.isfinite(float(dea))
+            )
+            gap = snapshot.get("gap")
+            eligible = bool(valid and not gap and float(dif) > float(dea) > 0)
+            if not valid:
+                reason = "完整 Bar 或 MACD 预热数据不足"
+                status = "unavailable"
+            elif gap:
+                reason = "历史分钟线存在缺口，暂不纳入符合条件名单"
+                status = "degraded"
+            elif eligible:
+                reason = "已完成 Bar 满足 DIF > DEA > 0"
+                status = "ready"
+            else:
+                reason = "最新已完成 Bar 不满足 DIF > DEA > 0"
+                status = "ready"
+            items.append({
+                "code": code, "period": period, "status": status,
+                "eligible": eligible, "dif": float(dif) if valid else None,
+                "dea": float(dea) if valid else None,
+                "bar_time": bar.get("time") if bar else None,
+                "as_of": snapshot.get("as_of"),
+                "pending": snapshot.get("pending"),
+                "gap": gap, "basis": "closed_bar", "reason": reason,
+            })
+        except (ValueError, TypeError):
+            items.append({
+                "code": code, "period": period, "status": "unavailable",
+                "eligible": False, "dif": None, "dea": None,
+                "bar_time": None, "as_of": None, "pending": None,
+                "gap": None, "basis": "closed_bar",
+                "reason": "无可用完整分钟线或指标计算失败",
+            })
+        except Exception:
+            log.exception("候选转债 MACD 查询失败：%s %sm", code, period)
+            items.append({
+                "code": code, "period": period, "status": "unavailable",
+                "eligible": False, "dif": None, "dea": None,
+                "bar_time": None, "as_of": None, "pending": None,
+                "gap": None, "basis": "closed_bar",
+                "reason": "行情查询失败，请查看服务端日志",
+            })
+    return {
+        "ok": True, "period": period, "basis": "closed_bar",
+        "matched_count": sum(1 for item in items if item["eligible"]),
+        "items": items,
+    }
 
 
 @bp.get("/api/macro/select/history")
