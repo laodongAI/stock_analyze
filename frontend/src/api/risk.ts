@@ -17,7 +17,10 @@ interface Evidence {
 export interface RiskReport {
   assessment_id: string; ledger_type: Ledger; account_id: string; as_of: string; assessed_at: string;
   decision: string; rule_results: Finding[]; market: Record<string, Evidence>;
-  entry_permission?: "BLOCKED_DATA" | "NOT_GRANTED"; market_data_health?: MarketHealthSnapshot | null;
+  entry_permission?: "BLOCKED_DATA" | "NOT_GRANTED";
+  execution_authorized?: boolean;
+  guard?: { state?: string; reason?: string } | null;
+  market_data_health?: MarketHealthSnapshot | null;
   metrics: Record<string, number | null>;
   positions: { code: string; name?: string; quantity: number; available?: number; cost: number;
     mark: number | null; value: number | null; weight: number | null; as_of: string;
