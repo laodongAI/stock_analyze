@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `8420d0194b54fa90af230a6f3cb0f2bf547963a6`  
+> **最近核对基线：** `e54a9d012b211b7a516503b19d242af7c4581a21`  
 > **最近更新：** 2026-12-25
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -1596,6 +1596,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `df676aafa64a7734a0958abe4b78edffc555941d`：诊断摘要拆分为诊断结论/执行准入/执行守卫；固定只读边界提示；持仓风险巡检前置并按风险优先排序；移除持仓巡检抽屉；结构图共享风险排序；保留最近查看列表。
 - `b4e1447aeb4fc760f09e65b636515b52b0b25e1d`：补充 RiskReport 的 execution_authorized/guard 类型。
 - `8420d0194b54fa90af230a6f3cb0f2bf547963a6`：明确 live_account、manual_paper、v2_paper 三种账本的能力边界；行情健康 entry_blocked 改为诊断建议措辞。
+- `e54a9d012b211b7a516503b19d242af7c4581a21`：持仓风险排序不再依赖用户最近查看图表产生的临时信号，避免浏览行为改变风险优先级。
 
 | UI 任务 | 当前状态 | 未完成门禁 |
 |---|---|---|
