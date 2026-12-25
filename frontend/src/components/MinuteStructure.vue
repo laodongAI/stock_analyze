@@ -352,7 +352,8 @@ const riskSnapshotFresh=computed(()=>{
   const age=now.value-assessed;
   return Number.isFinite(assessed) && age>=0 && age<=180000;
 });
-const clientTradeReady=computed(()=>client.status?.phase==="trade_ready" && !client.status.busy);
+const clientTradeReady=computed(()=>!client.lastError && !!client.status &&
+  client.status.phase==="trade_ready" && !client.status.busy);
 const quickTradeAvailable=computed(()=>props.asset==="bond" &&
   props.report?.ledger_type==="live_account" && riskSnapshotFresh.value &&
   !!data.value && !issue.value && !sync.value && !quoteAge.value.stale &&
@@ -366,8 +367,8 @@ async function quickTrade(side:"buy"|"sell") {
   quickTradeBusy.value=side;
   try {
     await client.pollStatus();
-    if (client.status?.phase!=="trade_ready" || client.status.busy) {
-      ElMessage.warning("东方财富交易端未就绪或 GUI 正忙；未发送快捷键。请先完成登录/人工验证。");
+    if (client.lastError || client.status?.phase!=="trade_ready" || client.status?.busy) {
+      ElMessage.warning("东方财富交易端状态不可确认、未就绪或 GUI 正忙；未发送快捷键。请先完成登录/人工验证。");
       return;
     }
     // 先在券商客户端切换到当前债券，再打开原有闪买/闪卖面板。
@@ -376,8 +377,8 @@ async function quickTrade(side:"buy"|"sell") {
     // 等待客户端切换到目标证券，再打开闪电面板，避免两组键盘精灵指令抢焦点。
     await new Promise<void>(resolve=>window.setTimeout(resolve,500));
     await client.pollStatus();
-    if (client.status?.phase!=="trade_ready" || client.status.busy) {
-      throw new Error("证券行情已请求切换，但交易端状态发生变化；未发送闪买/闪卖快捷键");
+    if (client.lastError || client.status?.phase!=="trade_ready" || client.status?.busy) {
+      throw new Error("证券行情已请求切换，但交易端状态不可确认或发生变化；未发送闪买/闪卖快捷键");
     }
     const keys=side==="buy"?"21":"23";
     const sent=await client.hotkey(keys) as {ok?:boolean;msg?:string};
