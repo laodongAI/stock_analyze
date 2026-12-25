@@ -8,8 +8,9 @@ import { evaluateContext, stockState, transition, isFresh, type Depth, type Noti
 import type { Policy } from "@/utils/advisorGate";
 import { useAdvisorDisplay } from "@/composables/useAdvisorDisplay";
 import { crossing, evaluateGate, policyAt, proposals, type Badge } from "@/utils/advisorGate";
-import { ElNotification } from "element-plus";
-import { apiGet } from "@/api/http";
+import { ElMessage, ElNotification } from "element-plus";
+import { apiGet, apiPost } from "@/api/http";
+import { useClientStore } from "@/stores/client";
 import { amount, type RiskReport } from "@/api/risk";
 import { minuteStructure, paramsForPeriod, type MinutePeriod } from "@/utils/swing";
 import { interpretMinute, mergeMinutes, turningPoints, volumeText, type MinuteData, type Tick } from "@/utils/intraday";
@@ -21,6 +22,8 @@ import TurnPanel from "./TurnPanel.vue";
 const props = defineProps<{ asset:"bond"|"stock"; code:string; period:MinutePeriod; monitor:boolean;
   report?:RiskReport; position?:RiskReport["positions"][number] }>();
 const emit = defineEmits<{ fallback:[]; stock:[code:string]; signal:[message:string,time:string] }>();
+const client = useClientStore();
+const quickTradeBusy = ref<"buy" | "sell" | null>(null);
 const chart = ref<InstanceType<typeof MinuteChart>>();
 const data = shallowRef<MinuteData>();
 const tick = ref<Tick|null>(null);
@@ -344,6 +347,43 @@ const status=computed(()=>({
 }));
 const quoteAge=computed(()=>freshness(tick.value?.ts,now.value,10));
 const closeAge=computed(()=>freshness(data.value?.as_of,now.value,Number(props.period)*60));
+const riskSnapshotFresh=computed(()=>{
+  const assessed=Date.parse(props.report?.assessed_at??"");
+  const age=now.value-assessed;
+  return Number.isFinite(assessed) && age>=0 && age<=180000;
+});
+const clientTradeReady=computed(()=>client.status?.phase==="trade_ready" && !client.status.busy);
+const quickTradeAvailable=computed(()=>props.asset==="bond" &&
+  props.report?.ledger_type==="live_account" && riskSnapshotFresh.value &&
+  !!data.value && !issue.value && !sync.value && !quoteAge.value.stale &&
+  clientTradeReady.value && !quickTradeBusy.value);
+const canQuickBuy=computed(()=>quickTradeAvailable.value && !gate.value.blocked &&
+  memory.value.action==="ALLOW");
+const canQuickSell=computed(()=>quickTradeAvailable.value &&
+  (props.position?.available??0)>0);
+async function quickTrade(side:"buy"|"sell") {
+  if (quickTradeBusy.value || props.asset!=="bond") return;
+  quickTradeBusy.value=side;
+  try {
+    await client.pollStatus();
+    if (client.status?.phase!=="trade_ready" || client.status.busy) {
+      ElMessage.warning("东方财富交易端未就绪或 GUI 正忙；未发送快捷键。请先完成登录/人工验证。");
+      return;
+    }
+    // 先在券商客户端切换到当前债券，再打开原有闪买/闪卖面板。
+    const opened=await apiPost<{ok?:boolean;msg?:string}>("/api/client/open-stock",{code:props.code});
+    if (!opened?.ok) throw new Error(opened?.msg || "未能打开对应债券行情");
+    const keys=side==="buy"?"21":"23";
+    const sent=await client.hotkey(keys) as {ok?:boolean;msg?:string};
+    if (!sent?.ok) throw new Error(sent?.msg || "快捷键未能发送");
+    ElMessage.success(`${props.code} · ${sent.msg || (side==="buy"?"已打开闪买面板":"已打开闪卖面板")}；请在客户端核对价格、数量和风险后自行确认委托`);
+  } catch(e) {
+    ElMessage.error(`快捷交易入口失败：${(e as Error).message}`);
+  } finally {
+    quickTradeBusy.value=null;
+    void client.pollStatus();
+  }
+}
 defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
 </script>
 
@@ -389,6 +429,45 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
         </MinuteChart>
       </div>
       <aside>
+        <section v-if="asset==='bond'" class="quick-risk" aria-label="当前转债风险提示">
+          <div class="quick-risk-row">
+            <b>买入风险</b>
+            <span :class="{danger:gate.blocked,green:!gate.blocked && memory.action==='ALLOW'}">
+              {{ gate.blocked ? (gate.exitOnly ? '退出优先 · 禁止新增风险' : '门禁阻断 · 暂不新增风险')
+                : memory.action==='ALLOW' ? '当前证据允许继续人工评估' : '风险约束观察中' }}
+            </span>
+            <small>{{ gate.codes.slice(0,2).map(item=>item.message).join('；') || '仍需核对成交量、价格、资金和在途委托' }}</small>
+          </div>
+          <div class="quick-risk-row">
+            <b>卖出风险</b>
+            <span>{{ gate.exitOnly ? '强赎/退出优先 · 核对可卖数量' :
+              props.position ? '有持仓 · 核对可用数量与在途卖单' : '当前账本无该券持仓' }}</span>
+            <small>{{ verifiedOrders.length ? '券商在途委托已读回：' + verifiedOrders.length + ' 项' :
+              paperOrders.length ? '模拟在途委托：' + paperOrders.length + ' 项' : '未发现本页可核实的在途委托记录' }}</small>
+          </div>
+          <div class="quick-risk-row">
+            <b>持仓风险</b>
+            <span v-if="props.position">
+              {{ props.position.quantity }} 张 · 成本 {{ fmt(props.position.cost) }}
+              <template v-if="guard"> · 推演保护 {{ fmt(guard.plan.stop) }}</template>
+            </span>
+            <span v-else>当前账户没有该券持仓记录</span>
+            <small v-if="props.position">可用 {{ props.position.available ?? '未知' }} 张 · 风险提示不是成交或自动止损指令</small>
+          </div>
+          <div class="quick-trade-actions" v-if="props.report?.ledger_type==='live_account'">
+            <el-button size="small" type="danger" :loading="quickTradeBusy==='buy'"
+              :disabled="!canQuickBuy" @click="quickTrade('buy')">打开闪买面板</el-button>
+            <el-button size="small" type="success" :loading="quickTradeBusy==='sell'"
+              :disabled="!canQuickSell" @click="quickTrade('sell')">打开闪卖面板</el-button>
+            <small v-if="!clientTradeReady">客户端：{{ client.phaseLabel }}；需交易登录就绪且 GUI 空闲</small>
+            <small v-else-if="!riskSnapshotFresh || quoteAge.stale">账户评估或行情已过期，快捷入口暂不可用</small>
+            <small v-else-if="!canQuickBuy">买入面板受当前风险门禁限制</small>
+            <small>仅切换债券行情并打开原有面板，不提交委托；买卖价格、数量及最终确认仍由操作者完成。</small>
+          </div>
+          <div v-else class="quick-trade-actions">
+            <small>当前选择的是模拟账本；快速交易仅对券商实盘快照账户开放。</small>
+          </div>
+        </section>
     <ResonancePanel v-if="result" :data="data" :depth="depth" :news="news" :now="now" :result="result"
       :memory="memory" :levels="stockLevels" :cooldown="policy?.limits.cooldown??180" :feed-error="depthError||noticeError">
       <RiskPolicies :key="data.checked.slice(0,10)" @update="versions=$event" />
@@ -454,6 +533,13 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
 </template>
 <style scoped>
 .aged {color:var(--el-text-color-secondary)}
+.quick-risk { border:1px solid var(--el-border-color-lighter); border-radius:7px; padding:9px; margin-bottom:10px; }
+.quick-risk-row { display:grid; grid-template-columns:70px minmax(0,1fr); gap:3px 8px; padding:5px 0; border-bottom:1px solid var(--el-border-color-lighter); }
+.quick-risk-row:last-of-type { border-bottom:0; }
+.quick-risk-row b { color:var(--el-text-color-primary); }
+.quick-risk-row small { grid-column:2; line-height:1.4; }
+.quick-trade-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:8px; }
+.quick-trade-actions small { width:100%; }
 .gate { display:flex;justify-content:space-between;align-items:center;font-size:12px; color:var(--el-text-color-secondary); background:var(--el-fill-color-light); padding:3px 8px; }
 .ticker { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; color:var(--el-text-color-secondary); margin:4px 0; }
 strong { font-size:15px; color:var(--el-text-color-primary); }
