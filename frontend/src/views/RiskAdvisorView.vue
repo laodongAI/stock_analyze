@@ -89,7 +89,6 @@ const alerts = computed(()=>rules.value.filter(r=>r.code && ["EVENT_CONFLICT","S
 function riskTag(code:string) {
   const event=alerts.value.find(r=>r.code===code && ["EVENT_CONFLICT","SELLBACK_WINDOW","REDEMPTION"].includes(r.rule_id));
   if (event) return event.rule_id==="SELLBACK_WINDOW"?"回售窗口":event.rule_id==="EVENT_CONFLICT"?"日期冲突":"赎回线索";
-  if (signals.value.some(s=>s.code===code && s.message.includes("跌破"))) return "破位记录";
   return alerts.value.some(r=>r.code===code)?"保护待核":"待复核";
 }
 function quote(p:Holding) { return report.value?.market[p.code]?.tick; }
