@@ -373,6 +373,12 @@ async function quickTrade(side:"buy"|"sell") {
     // 先在券商客户端切换到当前债券，再打开原有闪买/闪卖面板。
     const opened=await apiPost<{ok?:boolean;msg?:string}>("/api/client/open-stock",{code:props.code});
     if (!opened?.ok) throw new Error(opened?.msg || "未能打开对应债券行情");
+    // 等待客户端切换到目标证券，再打开闪电面板，避免两组键盘精灵指令抢焦点。
+    await new Promise<void>(resolve=>window.setTimeout(resolve,500));
+    await client.pollStatus();
+    if (client.status?.phase!=="trade_ready" || client.status.busy) {
+      throw new Error("证券行情已请求切换，但交易端状态发生变化；未发送闪买/闪卖快捷键");
+    }
     const keys=side==="buy"?"21":"23";
     const sent=await client.hotkey(keys) as {ok?:boolean;msg?:string};
     if (!sent?.ok) throw new Error(sent?.msg || "快捷键未能发送");
