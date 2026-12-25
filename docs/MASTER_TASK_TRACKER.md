@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `6e88d38d9de387d5fd54b0080ab25dc9ed8ff8bf`  
+> **最近核对基线：** `9641fb92f2e5913268dbb9b85eaee9da1ee34085`  
 > **最近更新：** 2026-12-25
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -1677,7 +1677,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 1. **快捷键已存在并且是白名单导航命令：** `backend/stock_analysis/em_client.py` 的 `HOTKEY_COMMANDS` 明确将 `21` 映射为闪买面板、`23` 映射为闪卖面板；`send_hotkey` 只打开面板，不提交委托。目标证券通过既有 `POST /api/client/open-stock` 打开。
 2. **选股监控页面：** 实际页面是预警中心的“策略选券”Tab（`frontend/src/views/HomeView.vue`），其候选池由 `POST /api/macro/select` 生成；盘中强势扫描页不是本需求的主要入口。
-3. **MACD 数据契约：** 风控分钟图使用 `intraday_inputs`，其中 `_closed_bars` 生成已完成 Bar，`_enrich` 使用项目统一 `macd_values` 计算 DIF/DEA；形成中 Bar 不进入 `bars`。新增筛选复用同一个 Reader，避免另造一套 MACD 算法或误用未完成 K 线。
+3. **MACD 数据契约：** 风控分钟图使用 `intraday_inputs`，其中 `_closed_bars` 生成已完成 Bar，`_enrich` 使用项目统一 `macd_values` 计算 DIF/DEA；形成中 Bar 不进入 `bars`。新增筛选通过 `get_intraday_macd_query` 调用轻量 `intraday_macd_inputs`，复用同一 `_closed_bars` / `_enrich` / `macd_values`，只读 MACD 必需字段，避免为 30 只候选重复构造完整风控图表，也避免误用未完成 K 线。
 4. **图表语义：** 风控师现有 `MinuteChart` 已有支撑/阻力水平线、价区、峰谷与量价确认；本轮将峰谷标签明确为“买点观察/卖点观察”，它们仍是结构拐点提示，不是策略订单或真实成交。
 
 #### 本轮实现记录
@@ -1686,7 +1686,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 |---|---|---|---|---|
 | RISK-UI-04 | 风控师右侧增加买入、卖出、持仓风险摘要 | 部分完成 | `MinuteStructure.vue` 复用现有 `gate`、RiskReport、position、verifiedOrders/paperOrders 和保护价；未增加虚构风险源 | 本机检查桌面/窄屏布局、不同账本与无持仓状态 |
 | RISK-TRADE-01 | 快速交易复用客户端开证券与快捷键 | 部分完成 | 先调用 `/api/client/open-stock`，等待客户端切换，再调用 `client.hotkey("21"|"23")`；仅 live_account、风险快照与行情新鲜、客户端 `trade_ready` 且 GUI 空闲时开放；买入另受当前风险门禁限制，卖出要求有可用持仓；只打开原有面板，不提交委托 | 使用真实客户端验证证券切换、面板焦点、客户端状态变化、重复点击和失败提示；确认无任何自动委托 |
-| SEL-MACD-01 | 为当前策略选券候选池增加 DIF > DEA > 0 查询 API | 部分完成 | 新增 `POST /api/macro/select/macd`；默认 15 分钟；复用 `get_intraday_query` / `intraday_inputs` 的已完成 Bar 与统一 MACD；缺指标数据 fail-closed，存在历史缺口标记 degraded 并排除；返回每券 DIF、DEA、Bar 时间和原因 | 运行定向 pytest；检查 5/15/30/60 周期边界、缺口/停牌/盘后和分钟线覆盖情况 |
+| SEL-MACD-01 | 为当前策略选券候选池增加 DIF > DEA > 0 查询 API | 部分完成 | 新增 `POST /api/macro/select/macd`；默认 15 分钟；复用 `get_intraday_macd_query` / `intraday_macd_inputs` 的已完成 Bar 与统一 MACD；缺指标数据 fail-closed，存在历史缺口标记 degraded 并排除；返回每券 DIF、DEA、Bar 时间和原因 | 运行定向 pytest；检查 5/15/30/60 周期边界、缺口/停牌/盘后和分钟线覆盖情况 |
 | SEL-MACD-02 | 策略选券页展示与过滤 MACD 合格候选 | 部分完成 | 增加“查询 DIF > DEA > 0”、仅显示符合条件、DIF/DEA/Bar 时间；筛选不改变原有选券评分；历史候选快照禁止与当前 MACD 混用 | 本机验证筛选、取消筛选、刷新候选池、历史快照切换和选择集同步 |
 | SEL-RISK-01 | 候选点击后在风控师展示对应 K 线 | 部分完成 | 策略选券行点击及“风控 K 线”按钮导航至 `/risk?code=...`；RiskAdvisor 的 `initialCode` 已读取 query，PriceStructure 默认 15 分钟图 | 本机验证路由切换、账户报告未就绪/无持仓时图表仍可显示、代码切换无旧图残留 |
 | RISK-CHART-01 | K 线增加买卖点提示并保留支撑阻力线 | 部分完成 | `MinuteChart.vue` 将已确认拐点和候选拐点分别标为买点观察/卖点观察；既有支撑阻力 `markLine` 和价区 `markArea` 保留；未将结构点伪装为成交 | 本机检查标签遮挡、缩放、悬停详情；后续如接入真实成交必须以账本 Fill 证据独立绘制 |
@@ -1701,6 +1701,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `ba6356f537d5bd35133441a1e13842756e77658b` — 图表买点/卖点观察标记。
 - `6f4f59df65f731799c241436dd751928df4949cf` — 打开证券后等待，再发闪买/闪卖快捷键。
 - `6e88d38d9de387d5fd54b0080ab25dc9ed8ff8bf` — MACD 筛选时间与表格选择状态修正。
+- `036de49ee8f72b2ac67065ee7d56476564d66a61` — 增加轻量闭合 Bar MACD 读取函数。
+- `5f79d441f0342b158d5e06e4ac81bf7aad8a568c` — 注册轻量 MACD 查询 Application 依赖。
+- `573a2a53b592640f8711b5cb53bcd8fe6fcfcb24` — API 改用轻量 MACD 查询，避免重复读取完整风险图表数据。
+- `da71445b226cbd98f69d4da451ecbd1a4631c3bb` — 调整定向测试以验证轻量读取契约。
+- `9641fb92f2e5913268dbb9b85eaee9da1ee34085` — 持仓风险摘要补充现价、权重和成本浮动估算。
 
 #### 验收门禁与未完成事项
 
