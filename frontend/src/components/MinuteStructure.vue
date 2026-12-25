@@ -471,7 +471,7 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
               :disabled="!canQuickBuy" @click="quickTrade('buy')">打开闪买面板</el-button>
             <el-button size="small" type="success" :loading="quickTradeBusy==='sell'"
               :disabled="!canQuickSell" @click="quickTrade('sell')">打开闪卖面板</el-button>
-            <small v-if="!clientTradeReady">客户端：{{ client.phaseLabel }}；需交易登录就绪且 GUI 空闲</small>
+            <small v-if="!clientTradeReady">客户端：{{ client.lastError ? '状态读取失败' : client.phaseLabel }}；需交易登录就绪且 GUI 空闲</small>
             <small v-else-if="!riskSnapshotFresh || quoteAge.stale">账户评估或行情已过期，快捷入口暂不可用</small>
             <small v-else-if="!canQuickBuy">买入面板受当前风险门禁限制</small>
             <small>仅切换债券行情并打开原有面板，不提交委托；买卖价格、数量及最终确认仍由操作者完成。</small>
