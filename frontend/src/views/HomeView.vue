@@ -517,9 +517,23 @@ interface SelectionRow {
   resonance_count?: number;
   resonance_sources?: { key: string; label: string; score: number; weight: number; contribution: number }[];
 }
+interface SelectionMacdItem {
+  code: string; period: string; status: "ready" | "degraded" | "unavailable";
+  eligible: boolean; dif: number | null; dea: number | null;
+  bar_time: string | null; as_of: string | null; pending: string | null;
+  gap: string | null; basis: "closed_bar"; reason: string;
+}
 const selectionProfile = ref("adaptive");
 const selectionRows = ref<SelectionRow[]>([]);
 const selectionSelectedCodes = ref<string[]>([]);
+const selectionMacdPeriod = ref("15");
+const selectionMacdLoading = ref(false);
+const selectionMacdOnly = ref(false);
+const selectionMacdAsOf = ref("");
+const selectionMacdResults = ref<Record<string, SelectionMacdItem>>({});
+const visibleSelectionRows = computed(() => selectionMacdOnly.value
+  ? selectionRows.value.filter(row => selectionMacdResults.value[row.code]?.eligible)
+  : selectionRows.value);
 function onSelectionChange(rows: SelectionRow[]) {
   selectionSelectedCodes.value = rows.map(row => row.code);
 }
@@ -563,11 +577,17 @@ function viewSelectionSnapshot(item: SelectionHistoryItem) {
   selectionSnapshotNote.value = `正在回看 ${item.snapshot_date} ${item.capture_phase === "post_close" ? "收盘后" : "盘中"}首次保存的候选池；这不是当前行情。`;
   selectionSnapshotNoteType.value = "info";
   selectionSelectedCodes.value = [];
+  selectionMacdResults.value = {};
+  selectionMacdAsOf.value = "";
+  selectionMacdOnly.value = false;
 }
 async function loadSelection() {
   selectionLoading.value = true;
   selectionSnapshotNote.value = "";
   selectionSnapshotNoteType.value = "info";
+  selectionMacdResults.value = {};
+  selectionMacdAsOf.value = "";
+  selectionMacdOnly.value = false;
   try {
     const d = await apiPost<{
       rows: SelectionRow[]; as_of: string; macro: SelectionResponseMacro;
@@ -588,6 +608,43 @@ async function loadSelection() {
     ElMessage.error((e as Error).message);
     selectionRows.value = [];
   } finally { selectionLoading.value = false; }
+}
+async function querySelectionMacd() {
+  if (!selectionRows.value.length) {
+    ElMessage.warning("请先刷新当前策略选券候选池");
+    return;
+  }
+  if (selectionSnapshotNote.value.includes("正在回看")) {
+    ElMessage.warning("历史候选快照不能与当前 MACD 混合；请先刷新当前候选池");
+    return;
+  }
+  selectionMacdLoading.value = true;
+  selectionMacdOnly.value = false;
+  try {
+    const result = await apiPost<{
+      ok: boolean; period: string; basis: "closed_bar";
+      matched_count: number; items: SelectionMacdItem[];
+    }>("/api/macro/select/macd", {
+      codes: selectionRows.value.map(row => row.code),
+      period: selectionMacdPeriod.value,
+    });
+    selectionMacdResults.value = Object.fromEntries(
+      (result.items || []).map(item => [item.code, item]),
+    );
+    selectionMacdAsOf.value = result.items?.reduce((latest, item) =>
+      item.as_of && item.as_of > latest ? item.as_of : latest, "") || "";
+    selectionMacdOnly.value = true;
+    ElMessage.success(`${selectionMacdPeriod.value} 分钟已完成 K 线符合条件 ${result.matched_count} 只`);
+  } catch (e) {
+    selectionMacdResults.value = {};
+    selectionMacdAsOf.value = "";
+    ElMessage.error("MACD 候选查询失败：" + (e as Error).message);
+  } finally {
+    selectionMacdLoading.value = false;
+  }
+}
+function openSelectionRiskChart(code: string) {
+  router.push({ name: "risk", query: { code, period: selectionMacdPeriod.value } });
 }
 interface SelectionResponseMacro { trend?: string; position_mult?: number; vol_zone?: string }
 
@@ -1016,6 +1073,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-button size="small" type="primary" :loading="selectionLoading" @click="loadSelection">刷新候选池</el-button>
         <el-button size="small" type="success" :disabled="!selectionSelectedCodes.length"
                    @click="sendSelectionToBacktest">用所选标的验证策略（{{ selectionSelectedCodes.length }}）</el-button>
+        <el-select v-model="selectionMacdPeriod" size="small" style="width:92px" aria-label="MACD周期">
+          <el-option v-for="p in ['5','15','30','60']" :key="p" :value="p" :label="p + '分钟'" />
+        </el-select>
+        <el-button size="small" :loading="selectionMacdLoading" :disabled="!selectionRows.length"
+                   @click="querySelectionMacd">查询 DIF &gt; DEA &gt; 0</el-button>
+        <el-checkbox v-model="selectionMacdOnly" size="small"
+                     :disabled="!Object.keys(selectionMacdResults).length">仅显示符合条件</el-checkbox>
+        <span v-if="selectionMacdAsOf" class="hint">MACD 已完成 Bar 截止 {{ selectionMacdAsOf }}</span>
         <span class="hint">数据日期 {{ selectionAsOf || "-" }} · 市况 {{ selectionMacro?.trend || "-" }}
           · 建议仓位 {{ selectionMacro?.position_mult != null ? (selectionMacro.position_mult * 100).toFixed(0) + "%" : "-" }}
           · {{ selectionMacro?.vol_zone || "-" }}</span>
@@ -1024,12 +1089,25 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         title="选券排名只用于建立研究候选池，不是买入信号。实际入场还需日线结构、量能、正股联动和分钟级峰谷确认；数据覆盖率低的标的应谨慎复核。" />
       <el-alert v-if="selectionSnapshotNote" :type="selectionSnapshotNoteType" :closable="false"
         style="margin-bottom:8px" :title="selectionSnapshotNote" />
-      <el-table :data="selectionRows" size="small" v-loading="selectionLoading"
+      <el-table :data="visibleSelectionRows" size="small" v-loading="selectionLoading"
                 row-key="code" @selection-change="onSelectionChange"
-                @row-click="(b: SelectionRow) => openSideChart(b.code)">
+                @row-click="(b: SelectionRow) => openSelectionRiskChart(b.code)">
         <el-table-column type="selection" width="42" />
         <el-table-column prop="code" label="代码" width="85" />
         <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column label="MACD" min-width="155">
+          <template #default="{ row }">
+            <template v-if="selectionMacdResults[row.code]?.status === 'ready'">
+              <el-tag size="small" :type="selectionMacdResults[row.code].eligible ? 'success' : 'info'">
+                {{ selectionMacdResults[row.code].eligible ? 'DIF &gt; DEA &gt; 0' : '不符合' }}
+              </el-tag>
+              <small class="hint">DIF {{ selectionMacdResults[row.code].dif?.toFixed(3) ?? '-' }} / DEA {{ selectionMacdResults[row.code].dea?.toFixed(3) ?? '-' }}</small>
+            </template>
+            <el-tag v-else-if="selectionMacdResults[row.code]?.status === 'degraded'" size="small" type="warning">数据有缺口</el-tag>
+            <el-tag v-else-if="selectionMacdResults[row.code]?.status === 'unavailable'" size="small" type="warning">数据不足</el-tag>
+            <span v-else class="hint">未查询</span>
+          </template>
+        </el-table-column>
         <el-table-column label="综合分" width="85" sortable>
           <template #default="{ row }">{{ row.score.toFixed(1) }}</template>
         </el-table-column>
@@ -1064,7 +1142,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         </el-table-column>
         <el-table-column label="操作" width="80">
           <template #default="{ row }">
-            <el-button size="small" type="primary" plain @click.stop="openSideChart(row.code)">看图</el-button>
+            <el-button size="small" type="primary" plain @click.stop="openSelectionRiskChart(row.code)">风控 K 线</el-button>
           </template>
         </el-table-column>
       </el-table>
