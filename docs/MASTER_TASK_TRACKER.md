@@ -2,8 +2,8 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **> **最近核对基线：** `8108f7e83af059ff15658992a499b9587872f053`  
-> **最近更新：** 2026-12-23
+> **最近核对基线：** `72bb7abd18e00721bfb810d20afcaa98959b34b5`  
+> **最近更新：** 2026-12-25
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
 
@@ -1444,3 +1444,69 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 4. 需要用户本地只读数据库schema报告确认V1 SQLite表结构/数量和PostgreSQL实际迁移版本；当前代码DDL仅证明应用会创建/使用recent_alert与alert_seen，不证明用户本机实际库结构及数据量。
 
 **AL-01 状态：静态代码审计完成；本地数据库实况核对待用户执行。** AL-05仍阻塞，未新增DDL或改生产告警代码。
+
+
+### 2026-12-25 风控师完整建设：第一轮静态代码审计与任务拆解
+
+**审计基线：** `main` / `72bb7abd18e00721bfb810d20afcaa98959b34b5`（2026-12-24 09:57:50Z，最新提交为告警持久化审计记录）。本节为 GitHub 当前源码静态审计，不代表用户 Windows 工作区、SQLite/PostgreSQL 实际数据库、运行服务或测试已经验收。未运行 pytest、前端 build、Actions、真实委托或数据库写入。
+
+#### A. 本轮确认的现状与调用边界
+
+| 子系统 | 当前真实入口/调用关系 | 已有风险控制 | 统一风控缺口 |
+|---|---|---|---|
+| RiskAdvisor 诊断 | `backend/api/v1/routers/risk.py` → `get_risk_advisor()` → `RiskAdvisor.assess()`；数据由 `RiskReader` 从 manual_paper、v2_paper、live_account 读取 | 180 秒新鲜度、行情健康、报价/交易状态、事件线索、持仓估值、实盘资金/市值对齐、手动模拟风险试算 | 类 docstring 明确只读；返回 `execution_authorized=False`、`guard=None`；`entry_permission` 仅 BLOCKED_DATA/NOT_GRANTED，不产生 admission token，也不改变订单/Guard |
+| 风控 API | `/api/v1/risk` 提供 policies、evidence、structure、intraday、market-data health/diagnostics、accounts assessment、orders assessment preview | policies 有历史读取/排期写入；订单试算模型只接受 manual_paper | `POST /assessments/orders` 是预览，不是委托入口；未见统一交易准入/Guard 查询与状态迁移 API |
+| Manual Paper | `/api/strategy/fusion/manual/orders` → `ManualPaperLedgerRepository.create_order/cancel_order`；撮合由 `ManualPaperMatchingService` → Repository fill | Repository 在 `BEGIN IMMEDIATE` 内重读账户、持仓、在途买单和保护单；BUY 调用独立 `assess_manual_buy_risk`，校验 2% 预算并冻结资金；订单与 created event 同事务；撤单释放冻结资金；SELL 校验可卖余量并扣除其他 SELL 预留 | 不消费 RiskAdvisor assessment；API 直达 Repository；风险评估与准入无统一规则版本/证据链。后续必须把统一准入放进现有账户锁/事务边界，不能在事务外先评估再下单 |
+| Fusion Paper | `backtest.py` 路由 → `FusionPaperExecutionService` → `LegacyFusionPaperExecutionGateway` → V1 `fusion_live`/账本 Repository；Worker 由 `FusionPaperEngine` 调 `FusionPaperWorkerService` | 候选评估有独立策略风险；Worker 扫描有 EntryDecision 风险检查；BUY/SELL enqueue、Fill、部分成交、撤单分别有账本事务 | 公开 `enqueue_order/open_position/close_position/apply_fill` 等入口不能假设一定先调用 `evaluate_candidate`；Worker 直接走 gateway；无统一 RiskAssessment/ExecutionGuard。信号事件与订单存在分离写入及恢复缺口，需纳入 P0-03/P0-04 |
+| V2 Paper | `PaperWorker` → `StrategyV2PaperTaskProcessor` → `PaperDecisionService` → `PaperAdapter/UnifiedExecutionEngine` → V2 Repository | 完成 Bar、不可变策略快照/哈希、候选快照 entry_authorized、lease heartbeat/fencing token；原生 `evaluate_risk_policy` 对缺失字段 fail-closed，提供 allow_risk_reduction | V2 风险策略是独立契约，不调用 RiskAdvisor；Worker lease 不是账户级 ExecutionGuard；需保持 V2 FIFO 与现有订单幂等语义 |
+| Strategy Set Run | `strategy_run_create` 先要求精确版本的 server risk review，再创建独立 paper run 并 prepare；运行、信号、订单处理/撤单由 Strategy Set API/Engine 路径驱动 | 精确组合版本风控预审；运行实例准备失败有补偿清理 | 预审不等于逐笔订单 admission；须继续核实 Session/`_sink`、队列、撮合和后台 Worker 的所有写入口，不得把该路径误称为券商实盘 |
+| 券商实盘 | `POST /api/trade/order` → `TradeManager.place_order` → `EMClient.place_order` → `verify_order` 读回；GUI 操作受 `gui_session` 互斥 | 显式实盘确认、数量/价格/滑点、开盘观察期、重复冷却、交易时段、行情时效、生命周期检查、未核实委托锁定；异常状态不确定时禁止重复下单 | 没有消费 RiskAdvisor/统一 Admission/ExecutionGuard；当前安全校验是分散规则。SELL 也有生命周期检查，须单独审查其是否会错误阻止必要风险降低 |
+| 行情健康/诊断事件 | `MarketDataHealthRegistry` 进程内状态 + 实际 market_tick 读取；诊断事件队列上限 1000 | 状态灯、correlation ID、脱敏、分页、失败/降级诊断 | Registry/诊断队列不是持久化告警事件；重启丢失。AL-01 已确认 recent_alert 不满足生命周期审计，AL-05/AL-06 仍受数据库门禁约束 |
+
+**关键审计结论：**
+
+1. 现有风控并非“完全没有下单保护”：Manual Paper、Fusion Paper、V2 Paper、Strategy Set 和实盘各有局部风控/校验；但它们是不同入口、不同数据契约和不同事务边界，不能把这些局部规则等同于统一风控执行系统。
+2. RiskAdvisor 是只读聚合报告；它与各交易写入口没有强制调用关系。仅改 UI 文案不能形成真实拦截，仅在 API 层增加一次评估也无法消除并发超预算竞态。
+3. Manual Paper 是首个接入对象，但不能破坏其 `BEGIN IMMEDIATE` 内预算核验、现金冻结、订单创建和事件写入的原子性；统一 Admission/Reservation 必须在同一物理账本事务中完成，或提供经过证明的等价锁定协议。
+4. Fusion Paper 的直接 API 与 Worker 是两组入口；V2 的 lease/fencing 与风险准入职责不同；Strategy Set 的预审与订单准入职责不同；券商实盘还有 GUI 点击后读回和状态不确定处理。接入清单必须覆盖所有写入方法，而不是只接一个“下单 API”。
+5. V1 Manual/Fusion 与 V2 Paper 账本会计语义不可统一改写。Risk 层只统一风险契约和证据表达，不能统一成本核算或跨库事务。
+6. PostgreSQL 实际应用迁移版本/结构尚未由用户本机证据证明；0001–0006 仍是 schema 基础，0007–0010 是迁移控制基础设施。P0-05/P0-06 未通过前，禁止新增风险业务 DDL、告警事件 DDL或切换唯一写入源。
+
+#### B. 任务拆解与依赖顺序
+
+| ID | 优先级 | 任务 | 状态 | 依赖 | 完成/验收标准 |
+|---|---|---|---|---|---|
+| RA-AUD-01 | P0 | 完成 RiskAdvisor/API/Reader/Policies 源码审计 | 部分完成 | 无 | 固定类、方法、路由、输入输出、数据源、刷新时效、异常语义；补齐调用图与测试引用 |
+| RA-AUD-02 | P0 | 完成 Manual Paper 全入口与事务审计 | 部分完成 | RA-AUD-01 | 覆盖 create/cancel/match/expire/stop trigger/stop fill/order fill/ACK；列出账户锁、幂等键、资金冻结释放、并发和重启恢复 |
+| RA-AUD-03 | P0 | 完成 Fusion Paper API + Worker 全入口审计 | 部分完成 | RA-AUD-01 | 覆盖 evaluate/approve/open/enqueue BUY/enqueue SELL/direct close/apply fill/cancel/scan/match/exit/expire；核对绕过、事件写入和恢复 |
+| RA-AUD-04 | P0 | 完成 V2 Paper、Strategy Set、券商实盘调用图 | 进行中 | RA-AUD-01 | 每个订单写入/成交/撤单/人工核实入口列明调用方、账户、Repository、事务、幂等、fencing、异常和恢复 |
+| RA-AUD-05 | P0 | 完成 Worker/断线/启动失败/停止/重启故障矩阵 | 进行中 | P0-04、RA-AUD-02~04 | 覆盖所有相关 Worker 的触发、lease/heartbeat、checkpoint、stop timeout、失败回滚、持久化副作用及恢复对账 |
+| RA-AUD-06 | P0 | 完成数据库写入源与迁移门禁复核 | 阻塞 | P0-05、P0-06 | 用户本机 SQLite safe-copy 报告、PostgreSQL 实际 migration version/checksum/schema/index、Repository 写入方和事务证据齐全；门禁通过前不新增 DDL |
+| RA-UI-01 | P0 | 拆分诊断结论、交易准入、执行守卫三种语义 | 未开始 | RA-AUD-01 | API/TS 类型/UI 字段明确分开；固定只读说明；不得把 critical/blocking_reasons 显示成“已拦截实盘” |
+| RA-UI-02 | P1 | 风控师改为持仓风险优先布局 | 未开始 | RA-UI-01 | 默认展示风险排序持仓和必须处理事项；单券结构图/规则/试算进入选中详情；账户/账本能力不对称显式标识 |
+| RA-UI-03 | P1 | 风险事项分层与处置导航 | 未开始 | RA-UI-02 | 分为立即核验/可稍后/仅提示；链接只导航到已有同步/交易功能，不伪造一键处置或执行成功 |
+| RA-APP-01 | P0 | 冻结统一 RiskAssessment/OrderIntent/Evidence/Decision 契约 | 未开始 | P0-03~06、RA-AUD-02~04 | 决策区分 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；含 account/ledger scope、as_of、freshness、rule version/hash、evidence、reason、expires_at、assessment hash；明确 BUY/SELL/CANCEL 风险方向 |
+| RA-APP-02 | P0 | 冻结 RuleVersion 文件导入和审批生效契约 | 未开始 | RA-APP-01 | JSON Schema、文件 SHA256、dry-run/import/verify/receipt、不可变版本、作用域优先级、审批/生效/退役；数据库为运行时权威，不手改 DB/代码默认值 |
+| RA-MAN-01 | P0 | Manual Paper 接入 Admission + 原子预算预留 | 未开始 | RA-APP-01/02、RA-AUD-02、RA-AUD-06 | 在现有 `BEGIN IMMEDIATE` 事务内复核最新账户/持仓/在途/保护占用并原子预留；重复请求幂等；评估失败不创建订单、不冻结资金；撤单/过期/部分成交/重启正确释放或消耗预留 |
+| RA-MAN-02 | P0 | Manual Paper 风险降低通道 | 未开始 | RA-MAN-01 | SELL/CANCEL 使用独立减险判定；不被 BUY 2% 风险预算误伤；仍校验可卖数量、已有卖单占用、成交状态和止损触发状态 |
+| RA-FUS-01 | P0 | Fusion Paper 所有 API/Worker 写入口接统一准入 | 未开始 | RA-APP-01/02、RA-AUD-03、RA-AUD-06 | 所有 BUY 创建路径均不能绕过 admission；SELL/close/cancel 走减险契约；Worker 复核 token 与版本；订单、风险证据、事件关联可恢复 |
+| RA-V2-01 | P0 | V2 Paper 风险契约适配 | 未开始 | RA-APP-01、RA-AUD-04 | 保留原生 RiskDecision、候选快照、Bar 时间、strategy snapshot、lease/fencing 和 FIFO；明确统一契约映射，不重复扣预算、不丢失本地幂等 |
+| RA-SET-01 | P0 | Strategy Set Run/Engine 风控接入 | 未开始 | RA-APP-01、RA-AUD-04 | 预审与每次 BUY admission 分离；覆盖 Session/`_sink`、队列、后台 Engine、SELL、撤单和重启 |
+| RA-LIVE-01 | P0 | 券商实盘准入适配 | 未开始 | RA-APP-01、RA-AUD-04、RA-AUD-06 | 客户端点击前校验并原子预留可证明；提交后核验仍沿用 baseline/verify_order；未知结果锁定；禁止盲重试；实盘证据缺失 fail-closed |
+| RA-GUARD-01 | P0 | 持久化 ExecutionGuard 状态机 | 未开始 | RA-APP-01、RA-AUD-05/06 | scope/version/CAS、NORMAL/CAUTION/ENTRY_BLOCKED/SUSPENDED/RECOVERING；启动先恢复核对；SUSPENDED 不自动解除；状态变更有审计证据 |
+| RA-GUARD-02 | P0 | Guard 与所有 Worker 生命周期联动 | 未开始 | RA-GUARD-01、RA-AUD-05 | 所有新增风险 Worker 在副作用前校验 Guard/lease；暂停买入不停止风险降低；启动/停止/租约丢失/异常均有确定行为 |
+| RA-REDUCE-01 | P0 | 卖出/撤单/止损专用减险通道 | 未开始 | RA-MAN-02、RA-FUS-01、RA-V2-01、RA-SET-01 | 明确风险减少分类、数量上限和冲突订单；禁止被买入预算误伤；不能允许超持仓卖出或重复撤单副作用 |
+| RA-AUDIT-01 | P1 | 风险评估、准入、Guard、成交和恢复统一审计链 | 未开始 | RA-APP-01、RA-GUARD-01、各入口适配 | 关联 assessment/admission/reservation/order/fill/run/rule version/evidence/operator/correlation ID；不可变、可查询、可重放 |
+| RA-REVIEW-01 | P2 | 交易风险复盘与反事实评估 | 未开始 | RA-AUDIT-01 | 区分避免亏损/错失盈利/不可判定；使用可成交价格、概率、数量、滑点、费用、退出规则和置信区间，不用未来收盘价简单归因 |
+| RA-TEST-01 | P0 | 准入/预算/Guard/风险降低故障注入测试矩阵 | 未开始 | RA-MAN-01 至 RA-LIVE-01 | 覆盖并发、重复、乱序 Fill、部分成交、撤单竞态、过期、数据缺失、DB 锁/故障、Worker lease 丢失、崩溃和重启；每个入口有证据 |
+| RA-TEST-02 | P0 | Windows 本地端到端验收与 tracker 归档 | 未开始 | RA-TEST-01 | 用户本机执行定向/全量后端、前端 build、API/数据库/GUI 客户端冒烟；日志真实归档，未执行不得标已完成 |
+
+#### C. 本轮未做事项与下一步
+
+- 本轮仅完成远端源码静态审计和任务拆解；未修改业务代码、数据库 schema、账本、实盘订单或策略数据。
+- P0-03/P0-04 仍是进行中；P0-05 部分完成、P0-06 未开始。AL-01 告警持久化静态审计已完成，但 AL-05/AL-06 仍阻塞，不能将风险事件表/告警表提前落库。
+- 继续顺序：先补齐 RA-AUD-02~05 的入口/事务/Worker 故障矩阵和 RA-AUD-06 数据库证据门禁；并行准备 RA-UI-01/02 的纯前端信息语义改造设计。统一 Application Service 与数据库写入实现必须等待契约和存储门禁评审。
+- 静态审计的限制：GitHub AST/文本调用检索不能完整证明动态注入、运行时依赖、外部脚本/启动器、用户本机进程和真实 DB 状态；需把本机调用扫描、测试和安全副本报告作为后续验收证据。
+
+**本轮审计结论：** 风控师的首要问题不是再增加一条规则，而是让分散在 Manual/Fusion/V2/Strategy Set/实盘的风险规则、预算与执行状态形成可验证的统一契约，同时保留各账本和各执行引擎的独立性。
+
