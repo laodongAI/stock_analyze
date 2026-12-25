@@ -1476,7 +1476,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 | ID | 优先级 | 任务 | 状态 | 依赖 | 完成/验收标准 |
 |---|---|---|---|---|---|
-| RA-AUD-01 | P0 | 完成 RiskAdvisor/API/Reader/Policies 源码审计 | 部分完成 | 无 | 固定类、方法、路由、输入输出、数据源、刷新时效、异常语义；补齐调用图与测试引用 |
+| RA-AUD-01 | P0 | 完成 RiskAdvisor/API/Reader/Policies 源码审计 | 静态审计完成，运行时证据待验收 | 无 | 固定类、方法、路由、输入输出、数据源、刷新时效、异常语义；补齐调用图与测试引用 |
 | RA-AUD-02 | P0 | 完成 Manual Paper 全入口与事务审计 | 静态调用/事务审计完成，故障注入待验收 | RA-AUD-01 | 覆盖 create/cancel/match/expire/stop trigger/stop fill/order fill/ACK；列出账户锁、幂等键、资金冻结释放、并发和重启恢复 |
 | RA-AUD-03 | P0 | 完成 Fusion Paper API + Worker 全入口审计 | 静态调用/事务审计完成，故障注入待验收 | RA-AUD-01 | 覆盖 evaluate/approve/open/enqueue BUY/enqueue SELL/direct close/apply fill/cancel/scan/match/exit/expire；核对绕过、事件写入和恢复 |
 | RA-AUD-04 | P0 | 完成 V2 Paper、Strategy Set、券商实盘调用图 | 静态调用图完成，运行时证据待验收 | RA-AUD-01 | 每个订单写入/成交/撤单/人工核实入口列明调用方、账户、Repository、事务、幂等、fencing、异常和恢复 |
@@ -1485,7 +1485,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | RA-UI-01 | P0 | 拆分诊断结论、交易准入、执行守卫三种语义 | 代码已提交，待本机验收 | RA-AUD-01 | API/TS 类型/UI 字段明确分开；固定只读说明；不得把 critical/blocking_reasons 显示成“已拦截实盘” |
 | RA-UI-02 | P1 | 风控师改为持仓风险优先布局 | 代码已提交，待本机验收 | RA-UI-01 | 默认展示风险排序持仓和必须处理事项；单券结构图/规则/试算进入选中详情；账户/账本能力不对称显式标识 |
 | RA-UI-03 | P1 | 风险事项分层与处置导航 | 未开始 | RA-UI-02 | 分为立即核验/可稍后/仅提示；链接只导航到已有同步/交易功能，不伪造一键处置或执行成功 |
-| RA-APP-01 | P0 | 冻结统一 RiskAssessment/OrderIntent/Evidence/Decision 契约 | 未开始 | P0-03~06、RA-AUD-02~04 | 决策区分 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；含 account/ledger scope、as_of、freshness、rule version/hash、evidence、reason、expires_at、assessment hash；明确 BUY/SELL/CANCEL 风险方向 |
+| RA-APP-01 | P0 | 冻结统一 RiskAssessment/OrderIntent/Evidence/Decision 契约 | 适配设计草案已提交，冻结待 P0-06 | P0-03~06、RA-AUD-02~04 | 决策区分 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；含 account/ledger scope、as_of、freshness、rule version/hash、evidence、reason、expires_at、assessment hash；明确 BUY/SELL/CANCEL 风险方向 |
 | RA-APP-02 | P0 | 冻结 RuleVersion 文件导入和审批生效契约 | 未开始 | RA-APP-01 | JSON Schema、文件 SHA256、dry-run/import/verify/receipt、不可变版本、作用域优先级、审批/生效/退役；数据库为运行时权威，不手改 DB/代码默认值 |
 | RA-MAN-01 | P0 | Manual Paper 接入 Admission + 原子预算预留 | 未开始 | RA-APP-01/02、RA-AUD-02、RA-AUD-06 | 在现有 `BEGIN IMMEDIATE` 事务内复核最新账户/持仓/在途/保护占用并原子预留；重复请求幂等；评估失败不创建订单、不冻结资金；撤单/过期/部分成交/重启正确释放或消耗预留 |
 | RA-MAN-02 | P0 | Manual Paper 风险降低通道 | 未开始 | RA-MAN-01 | SELL/CANCEL 使用独立减险判定；不被 BUY 2% 风险预算误伤；仍校验可卖数量、已有卖单占用、成交状态和止损触发状态 |
@@ -1638,3 +1638,21 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 6. 数据库和领域契约门禁通过后，才冻结统一 Risk Application Service 的领域接口与适配器边界；不提前写入风险表或改造订单账本。
 
 **第二轮结论：** 当前最需要优先治理的不是“再增加一条风险规则”，而是 Strategy Set `_sink` 的吞错和多次独立提交、Fusion Paper 的 direct open/close 旁路、实盘外部点击与本地审计之间的崩溃窗口，以及不同 Worker 缺少一致的停止/恢复 fencing。统一风控必须接在这些已查明的真实写入边界上。
+
+
+### 2026-12-25 统一 Risk Application Service 适配设计草案
+
+**文档：** `docs/RISK_APPLICATION_SERVICE_ADAPTER_DRAFT.md`  
+**提交：** `c610bf5860d39a9c6fc97811d0fb1d2cb7e038ca`
+
+本草案将既有《RISK_REQUIREMENTS_AND_DESIGN.md》中的抽象契约映射到本轮确认的真实账本边界，明确四项应用职责：
+
+1. RiskAssessmentService：只读证据快照与纯规则决策。
+2. RiskAdmissionService：账本原生事务内最终复核、预算预留与订单创建。
+3. RiskReductionService：服务端派生风险降低分类，防止 BUY 限制误伤减仓；也防止把撤销 SELL 错判为减险。
+4. ExecutionGuardService：独立持久化执行状态、CAS 迁移和 Worker 恢复门禁。
+
+草案明确了 AccountRef、OrderIntent、RiskAssessment、AdmissionReceipt/Reservation、ExecutionGuard 的逻辑字段；逐账本列明 Manual/Fusion/V1 Run/Strategy Set/V2/Legacy Trade Paper/Live Broker 的适配边界；并给出 Fill/Cancel/Expire、Worker lease 丢失、券商 UNKNOWN 和 Strategy Set sink 失败的事务/失败矩阵。
+
+**设计状态：未冻结。** 这份草案没有新增数据库表或 DDL，没有更改 Repository、交易入口、账本或策略数据。P0-05 实际数据库证据和 P0-06 领域契约门禁通过前，只允许评审和修订逻辑契约；不得开始持久化实现。
+
