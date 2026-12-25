@@ -84,10 +84,18 @@ function draw(reset = false) {
   const base = first.value;
   const stock = line("正股等幅",0,bars.map(b => overlay.value && base?.stock && b.stock ?
     b.stock/base.stock*base.ohlc[1] : null),"#16b5c7");
-  const marks = props.turns.filter(t=>history.value && (t.confirmed || t.status==="候选")).map(t=>({
-    coord:[t.time,t.price], symbol:"triangle", symbolSize:11, symbolRotate:t.up ? 0 : 180,
-    symbolOffset:[0,t.up ? 10 : -10], itemStyle:{color:t.status==="量价确认" ? (t.up ? red : green) : gold},
-  }));
+  // 结构拐点只作为买/卖观察点，不代表策略下单或真实成交。
+  const marks = props.turns.filter(t=>history.value && (t.confirmed || t.status==="候选")).map(t=>{
+    const label=t.status==="量价确认" ? (t.up ? "买点观察 · 量价确认" : "卖点观察 · 量价确认")
+      : (t.up ? "买点候选" : "卖点候选");
+    const markColor=t.status==="量价确认" ? (t.up ? red : green) : gold;
+    return {
+      coord:[t.time,t.price], name:label, symbol:"triangle", symbolSize:11,
+      symbolRotate:t.up ? 0 : 180, symbolOffset:[0,t.up ? 10 : -10],
+      itemStyle:{color:markColor},
+      label:{show:true,formatter:label,position:t.up?"bottom":"top",fontSize:9,color:markColor},
+    };
+  });
   function tip(items:{axisValue:string}[]) {
     const i = times.indexOf(items[0]?.axisValue);
     const b = bars[i];
@@ -100,7 +108,7 @@ function draw(reset = false) {
       "K / D / J   " + [b.k,b.d,b.j].map(x=>amount(x)).join(" / ") + "   RSI " + amount(b.rsi),
       b.stock ? "正股 " + amount(b.stock) + "   估算转股价值 " + amount(value(b.stock)) +
         "   溢价 " + amount(premium(b.stock,b.ohlc[1])) + "%" : "",
-      turn ? (turn.up ? "反弹 " : "下跌 ") + turn.status + " " + (turn.confirmed || "") : "",
+      turn ? (turn.up ? "买点观察 " : "卖点观察 ") + turn.status + " · " + (turn.confirmed || "") : "",
     ].filter(Boolean).join("\n");
   }
   const indexes = [0,1,2];
@@ -190,6 +198,7 @@ onUnmounted(()=>theme.disconnect());
     <div class="key"><span :style="{color:gold}">MA5</span>　<span :style="{color:blue}">MA10</span>　<span :style="{color:violet}">MA20</span>　<span v-if="first && overlay" style="color:#16b5c7">正股</span></div>
     <div class="key vol">成交量 {{ data.bars.at(-1)?.unit || '口径未知' }}　<span :style="{color:gold}">同段五日均量</span></div>
     <div class="key aux">{{ indicator }}　{{ indicator === 'KDJ' ? 'K / D / J' : indicator === 'MACD' ? 'DIF / DEA / 柱' : '' }}</div>
+    <div class="key aux">买点观察 / 卖点观察：已确认拐点或候选拐点，非成交记录；支撑 / 阻力水平线保留。</div>
   </div>
 </template>
 <style scoped>
