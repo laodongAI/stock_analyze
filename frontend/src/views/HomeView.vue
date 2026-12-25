@@ -534,6 +534,10 @@ const selectionMacdResults = ref<Record<string, SelectionMacdItem>>({});
 const visibleSelectionRows = computed(() => selectionMacdOnly.value
   ? selectionRows.value.filter(row => selectionMacdResults.value[row.code]?.eligible)
   : selectionRows.value);
+watch(visibleSelectionRows, rows => {
+  const visible = new Set(rows.map(row => row.code));
+  selectionSelectedCodes.value = selectionSelectedCodes.value.filter(code => visible.has(code));
+});
 function onSelectionChange(rows: SelectionRow[]) {
   selectionSelectedCodes.value = rows.map(row => row.code);
 }
@@ -1096,10 +1100,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column label="MACD" min-width="155">
           <template #default="{ row }">
             <template v-if="selectionMacdResults[row.code]?.status === 'ready'">
-              <el-tag size="small" :type="selectionMacdResults[row.code].eligible ? 'success' : 'info'">
-                {{ selectionMacdResults[row.code].eligible ? 'DIF &gt; DEA &gt; 0' : '不符合' }}
+              <el-tag size="small" :type="selectionMacdResults[row.code]?.eligible ? 'success' : 'info'">
+                {{ selectionMacdResults[row.code]?.eligible ? 'DIF &gt; DEA &gt; 0' : '不符合' }}
               </el-tag>
-              <small class="hint">DIF {{ selectionMacdResults[row.code].dif?.toFixed(3) ?? '-' }} / DEA {{ selectionMacdResults[row.code].dea?.toFixed(3) ?? '-' }}</small>
+              <small class="hint">DIF {{ selectionMacdResults[row.code]?.dif?.toFixed(3) ?? '-' }} / DEA {{ selectionMacdResults[row.code]?.dea?.toFixed(3) ?? '-' }} · {{ selectionMacdResults[row.code]?.bar_time?.slice(5,16) ?? '-' }}</small>
             </template>
             <el-tag v-else-if="selectionMacdResults[row.code]?.status === 'degraded'" size="small" type="warning">数据有缺口</el-tag>
             <el-tag v-else-if="selectionMacdResults[row.code]?.status === 'unavailable'" size="small" type="warning">数据不足</el-tag>
