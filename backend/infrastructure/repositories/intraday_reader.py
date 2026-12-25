@@ -103,6 +103,26 @@ def _enrich(bars, period):
                    d=d[i] if i >= 8 else None, j=j[i] if i >= 8 else None, rsi=rsi[i] if i >= 14 else None)
 
 
+def intraday_macd_inputs(reader, asset, code, period, now=None):
+    """Lightweight MACD evidence from the same closed-Bar pipeline as the risk chart."""
+    period = int(period)
+    if period not in (5, 15, 30, 60):
+        raise ValueError("不支持的分钟周期")
+    clock = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
+    with snapshot(reader.market) as db:
+        bars, gap, pending = _closed_bars(db, asset, code, period, clock)
+        _enrich(bars, period)
+    latest = bars[-1] if bars else None
+    if latest is None:
+        raise ValueError("无已结束分钟线")
+    return dict(
+        asset=asset, code=code, period=str(period),
+        bar_time=latest["time"], as_of=latest["time"],
+        dif=latest.get("dif"), dea=latest.get("dea"),
+        gap=gap, pending=pending, basis="closed_bar",
+    )
+
+
 def t_strategy_inputs(db, code, clock, limit=180):
     """Independent 5/15-minute windows; forming bars never enter the strategy."""
     result = dict(five=[], fifteen=[], daily=[], pending=None)
