@@ -1630,12 +1630,12 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 #### F. 下一步顺序（不跳过门禁）
 
-1. 补齐 RA-AUD-02 Manual Paper stop/Fill/ACK 的事务、并发和恢复矩阵。
-2. 补齐 RA-AUD-03 Fusion Paper direct open/close 与订单 Fill 的完整函数级调用图、撤单竞态和恢复核对。
-3. 补齐 RA-AUD-04 实盘 submit intent/reconcile crash window、Strategy Set 的完整状态恢复范围，以及 V2 Worker 的 fence 覆盖矩阵。
-4. 完成 RA-AUD-05 故障注入矩阵和 RA-AUD-06 本机 SQLite/PostgreSQL 证据门禁；在此之前不新增风险业务 DDL。
-5. RA-UI-01/02 代码已提交，等待用户 Windows build 与视觉验收；通过后再做 RA-UI-03。
-6. 数据库和领域契约门禁通过后，才冻结统一 Risk Application Service 的领域接口与适配器边界；不提前写入风险表或改造订单账本。
+1. 静态调用图和事务边界已形成；继续对 Manual Paper 的普通/止损部分成交、并发撤单、ACK、重复 Bar 和重启恢复执行故障注入与 Windows 本机账本对账。
+2. 对 Fusion Paper direct open/close 与标准 Order/Fill 的差异、enqueue/cancel/expire 竞态、Worker stop 中途副作用和重启恢复执行验证；任何未接入 admission 的写入口在门禁上线前必须收敛或受控。
+3. 对 Strategy Set _sink 失败注入、成交部分提交/重启恢复、V2 Worker in-flight stop/lease loss/stale fencing、Strategy Run queue/process/cancel，以及券商点击后进程崩溃的 UNKNOWN reconcile 形成运行时证据。
+4. 完成 RA-AUD-06 本机 SQLite/PostgreSQL 证据门禁；按修正后的 LOCAL_DB_AUDIT_RUNBOOK 回传 safe-copy 报告、迁移版本/checksum 和 schema inventory。在此之前不新增风险业务 DDL。
+5. RA-UI-01/02 代码已提交，等待用户 Windows type-check/build 与桌面/窄屏视觉验收；通过后再做 RA-UI-03。
+6. 评审 RISK_APPLICATION_SERVICE_ADAPTER_DRAFT.md；P0-05/P0-06 和领域契约门禁通过后，才冻结最终接口、DatabaseTarget、UoW、事务边界和 ADR；不提前写入风险表或改造订单账本。
 
 **第二轮结论：** 当前最需要优先治理的不是“再增加一条风险规则”，而是 Strategy Set `_sink` 的吞错和多次独立提交、Fusion Paper 的 direct open/close 旁路、实盘外部点击与本地审计之间的崩溃窗口，以及不同 Worker 缺少一致的停止/恢复 fencing。统一风控必须接在这些已查明的真实写入边界上。
 
