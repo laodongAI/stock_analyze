@@ -68,3 +68,40 @@ def test_macro_selection_macd_uses_latest_completed_bar(monkeypatch):
 def test_macro_selection_macd_rejects_unsupported_period(monkeypatch):
     result = quotes.macro_select_macd({"codes": ["110001"], "period": "daily"})
     assert getattr(result, "status_code", None) == 400 or "仅支持" in str(result.body)
+
+def test_intraday_macd_inputs_uses_only_closed_bar_reader(monkeypatch):
+    from contextlib import nullcontext
+    from datetime import datetime
+
+    from infrastructure.repositories import intraday_reader
+
+    bars = [{
+        "time": "2026-12-25 10:15:00",
+        "dif": 1.2,
+        "dea": 0.4,
+    }]
+    enriched = []
+    monkeypatch.setattr(intraday_reader, "snapshot", lambda _market: nullcontext(object()))
+    monkeypatch.setattr(
+        intraday_reader,
+        "_closed_bars",
+        lambda _db, asset, code, period, _clock: (bars, None, "2026-12-25 10:30:00"),
+    )
+    monkeypatch.setattr(
+        intraday_reader,
+        "_enrich",
+        lambda source, period: enriched.append((source, period)),
+    )
+
+    reader = type("Reader", (), {"market": object()})()
+    result = intraday_reader.intraday_macd_inputs(
+        reader, "bond", "110001", "15",
+        now=datetime(2026, 12, 25, 10, 31, tzinfo=intraday_reader.SHANGHAI),
+    )
+
+    assert result["basis"] == "closed_bar"
+    assert result["bar_time"] == "2026-12-25 10:15:00"
+    assert result["dif"] == 1.2
+    assert result["dea"] == 0.4
+    assert result["pending"] == "2026-12-25 10:30:00"
+    assert enriched == [(bars, 15)]
