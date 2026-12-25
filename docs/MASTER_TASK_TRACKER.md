@@ -1710,6 +1710,18 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `c17bad3e6b252c9c6893c8413cba950e81f7ea70` — 状态读取失败时显示准确的客户端不可用提示。
 - `f12839891e092a4721d3cf40cbd17414f9e72d95` — 增加轻量 MACD 读取器的定向单元测试。
 
+#### 2026-12-25 本机验收回报（用户执行）
+
+用户在 Windows PowerShell 本机回传以下结果：
+
+- `python -m pytest -q tests/test_macro_selection_macd.py`：`3 passed`。
+- `cd frontend; npm run build`：`vue-tsc --noEmit` 通过，Vite `2369 modules transformed`，`built in 14.43s`。
+- `git pull --ff-only origin main`：因连接 GitHub 443 超时失败；执行前 Git 显示本地 `main` 与本地缓存的 `origin/main` 同步，因此本次测试结果只证明当前本机 checkout 的状态，不能替代网络恢复后的远端同步核验。
+- 构建后 `git status --short` 显示 `backend/server/dist` 中旧哈希资源被删除、新哈希资源未跟踪、`index.html` 被修改。这是构建产物变化，不得把删除/新增混入业务代码提交；应先判断该目录是否要求随版本控制发布，再决定保留构建产物或恢复到仓库状态。
+- 同时出现未跟踪文件 `backend/_common.ps1`、`backend/setup_env.ps1`、`backend/start.ps1`、`backend/stop.ps1`（实际回传日志列出其中四个路径）；这些不属于 Vite 构建产物，必须保留，不得用宽泛 `git clean` 清除。
+
+**验收状态更新：** SEL-MACD-01 的定向测试通过；前端类型检查与生产构建通过。RISK-UI-04、RISK-TRADE-01、SEL-MACD-02、SEL-RISK-01、RISK-CHART-01 仍需浏览器视觉/交互和真实客户端无委托冒烟验收，不能仅凭构建通过而关闭。远端同步待网络恢复后复核。
+
 #### 验收门禁与未完成事项
 
 - **尚未通过任何本机门禁。** 本轮没有运行 pytest、TypeScript 检查、npm build、浏览器视觉验收或 Windows 客户端 GUI 操作；远端提交不能代替本机验收。
