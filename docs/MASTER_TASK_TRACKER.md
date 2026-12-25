@@ -1656,3 +1656,16 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 **设计状态：未冻结。** 这份草案没有新增数据库表或 DDL，没有更改 Repository、交易入口、账本或策略数据。P0-05 实际数据库证据和 P0-06 领域契约门禁通过前，只允许评审和修订逻辑契约；不得开始持久化实现。
 
+
+
+### 2026-12-25 P0-05/P0-06 本机数据库证据手册修正
+
+**文件：** `docs/LOCAL_DB_AUDIT_RUNBOOK.md`  
+**提交：** `4f2e020ec9be69c86c33bb10d0f069e48f5e33a6`
+
+本轮发现原手册在设置 V1_MARKET_DB_PATH 时，会将变量路径赋给单一 $v1，从而可能漏审 V1 Store 固定使用的 data_cache/store.db。已修正为分别核验 V1 Store、V1_MARKET_DB_PATH（若不同）和 STRATEGY_V2_DB_PATH，并对每个实际文件单独 online backup、integrity_check、schema/row-count 审计。
+
+同时补充 PostgreSQL 只读核验步骤：读取当前数据库身份、audit.schema_migrations 实际版本/checksum、information_schema 列、索引和约束；本地迁移文件 checksum 使用与 migration_runner 相同的 strip()+SHA256 算法生成。明确禁止运行 PostgresMigrationRunner.apply()，不得为了审计而创建 migration 表或执行迁移。
+
+**门禁状态不变：** P0-05/P0-06 仍阻塞，直到用户 Windows 本机回传 SQLite 报告和 PostgreSQL 实际只读状态证据。Runbook 修正不等于数据库审计已完成。
+
