@@ -1477,10 +1477,10 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | ID | 优先级 | 任务 | 状态 | 依赖 | 完成/验收标准 |
 |---|---|---|---|---|---|
 | RA-AUD-01 | P0 | 完成 RiskAdvisor/API/Reader/Policies 源码审计 | 部分完成 | 无 | 固定类、方法、路由、输入输出、数据源、刷新时效、异常语义；补齐调用图与测试引用 |
-| RA-AUD-02 | P0 | 完成 Manual Paper 全入口与事务审计 | 部分完成 | RA-AUD-01 | 覆盖 create/cancel/match/expire/stop trigger/stop fill/order fill/ACK；列出账户锁、幂等键、资金冻结释放、并发和重启恢复 |
-| RA-AUD-03 | P0 | 完成 Fusion Paper API + Worker 全入口审计 | 部分完成 | RA-AUD-01 | 覆盖 evaluate/approve/open/enqueue BUY/enqueue SELL/direct close/apply fill/cancel/scan/match/exit/expire；核对绕过、事件写入和恢复 |
-| RA-AUD-04 | P0 | 完成 V2 Paper、Strategy Set、券商实盘调用图 | 进行中 | RA-AUD-01 | 每个订单写入/成交/撤单/人工核实入口列明调用方、账户、Repository、事务、幂等、fencing、异常和恢复 |
-| RA-AUD-05 | P0 | 完成 Worker/断线/启动失败/停止/重启故障矩阵 | 进行中 | P0-04、RA-AUD-02~04 | 覆盖所有相关 Worker 的触发、lease/heartbeat、checkpoint、stop timeout、失败回滚、持久化副作用及恢复对账 |
+| RA-AUD-02 | P0 | 完成 Manual Paper 全入口与事务审计 | 静态调用/事务审计完成，故障注入待验收 | RA-AUD-01 | 覆盖 create/cancel/match/expire/stop trigger/stop fill/order fill/ACK；列出账户锁、幂等键、资金冻结释放、并发和重启恢复 |
+| RA-AUD-03 | P0 | 完成 Fusion Paper API + Worker 全入口审计 | 静态调用/事务审计完成，故障注入待验收 | RA-AUD-01 | 覆盖 evaluate/approve/open/enqueue BUY/enqueue SELL/direct close/apply fill/cancel/scan/match/exit/expire；核对绕过、事件写入和恢复 |
+| RA-AUD-04 | P0 | 完成 V2 Paper、Strategy Set、券商实盘调用图 | 静态调用图完成，运行时证据待验收 | RA-AUD-01 | 每个订单写入/成交/撤单/人工核实入口列明调用方、账户、Repository、事务、幂等、fencing、异常和恢复 |
+| RA-AUD-05 | P0 | 完成 Worker/断线/启动失败/停止/重启故障矩阵 | 静态生命周期矩阵完成，故障注入待验收 | P0-04、RA-AUD-02~04 | 覆盖所有相关 Worker 的触发、lease/heartbeat、checkpoint、stop timeout、失败回滚、持久化副作用及恢复对账 |
 | RA-AUD-06 | P0 | 完成数据库写入源与迁移门禁复核 | 阻塞 | P0-05、P0-06 | 用户本机 SQLite safe-copy 报告、PostgreSQL 实际 migration version/checksum/schema/index、Repository 写入方和事务证据齐全；门禁通过前不新增 DDL |
 | RA-UI-01 | P0 | 拆分诊断结论、交易准入、执行守卫三种语义 | 代码已提交，待本机验收 | RA-AUD-01 | API/TS 类型/UI 字段明确分开；固定只读说明；不得把 critical/blocking_reasons 显示成“已拦截实盘” |
 | RA-UI-02 | P1 | 风控师改为持仓风险优先布局 | 代码已提交，待本机验收 | RA-UI-01 | 默认展示风险排序持仓和必须处理事项；单券结构图/规则/试算进入选中详情；账户/账本能力不对称显式标识 |
@@ -1585,6 +1585,30 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 **Manual Paper 静态审计结论：** 这是目前局部事务边界最完整的 V1 入口之一；后续统一准入应复用并扩展现有账户写锁，不要在 Repository 事务外做预评估后再创建订单。静态代码仍不能替代并发/崩溃故障注入和本机 SQLite 账本对账。
 
 **本轮仍未闭合：** Manual Paper stop trigger/部分成交/并发撤单/重启恢复的故障注入与 Windows 实际日志；Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。
+
+#### D7. Strategy Set Session 成交写入顺序的具体故障窗口
+
+`backend/application/services/legacy_strategy_set_engine.py` 的 `Session.on_exec_bar()` 在撮合前先推进 `last_bar[code]`；`Session._apply_fill()` 先修改内存 Position/Cash，再按不同 kind 调用 sink：BUY Position → Fill → Order → Account；SELL Position（未清仓时）→ Fill → Order → Account，清仓另写 Trade/Position/Order。每个 sink 方法由 `v1_strategy_set_store` 独立连接/提交，且外层 `RuleSetLiveEngine._sink` 捕获异常不传播。
+
+故障结果：
+- Position 成功、Fill 失败：持仓数量已落库但缺少来源 Fill；部分成交的 pending Order 若仍落库，重启游标可能因无 Fill 而回退并重复撮合同一 Bar。
+- Position 失败、Fill 成功：Fill 存在但恢复时只从 `rs_position` 读取持仓，可能出现成交历史与当前持仓不一致。
+- Fill 成功、Order/Account 失败：成交记录与订单剩余量/现金快照不一致。
+- Session 内存的 last_bar 已前移，当前进程不会重试同一 Bar；重启时却只从已持久化 Fill 恢复 last_bar，恢复结果取决于哪些独立写入成功。
+
+整改方向必须是一个单笔成交的原子账本命令（Position/Fill/Order/Account/Trade/Event 同一事务），并且 sink 失败必须让 Session 停止推进/进入持久化故障状态；不可仅加 retry 或继续吞错。实施前需先确认 store connection injection 与数据库主写源门禁。
+
+#### D8. Fusion Paper API 精确路由清单
+
+- `POST /api/strategy/fusion/paper/event`：直接写 PaperEvent。
+- `POST /api/strategy/fusion/paper/position/open`：直接写开仓 Position + 另行 Event。
+- `POST /api/strategy/fusion/paper/position/exit-order`：标准 SELL exit order。
+- `POST /api/strategy/fusion/paper/position/close`：直接平仓 Position + 另行 Event。
+- `POST /api/strategy/fusion/paper/order`：BUY/常规订单 enqueue。
+- `POST /api/strategy/fusion/paper/order/fill`：直接登记 Fill。
+- `POST /api/strategy/fusion/paper/orders/{order_id}/cancel`：撤单。
+- `POST /api/strategy/fusion/live/evaluate`、`/live/approval` 是候选评估/版本审批，不是订单准入；不能视为以上写入口的强制前置。
+- Worker 自动路径由 `FusionPaperRuntime` 调用 scan → exit monitor → pending order match → manual match → degradation → equity snapshot。Worker service 经显式 Gateway 访问 V1 fusion_live 模块；直接 open/close/event API 则由 ExecutionService 直接转发。后续所有写入口必须统一盘点、接入，不能只保护 Worker。
 
 #### E. P0/P1 UI 已提交，等待 Windows 本机验收
 
