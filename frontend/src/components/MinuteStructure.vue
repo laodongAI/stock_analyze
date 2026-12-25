@@ -455,10 +455,15 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
             <b>持仓风险</b>
             <span v-if="props.position">
               {{ props.position.quantity }} 张 · 成本 {{ fmt(props.position.cost) }}
+              <template v-if="props.position.mark!=null"> · 现价 {{ fmt(props.position.mark) }}</template>
               <template v-if="guard"> · 推演保护 {{ fmt(guard.plan.stop) }}</template>
             </span>
             <span v-else>当前账户没有该券持仓记录</span>
-            <small v-if="props.position">可用 {{ props.position.available ?? '未知' }} 张 · 风险提示不是成交或自动止损指令</small>
+            <small v-if="props.position">
+              可用 {{ props.position.available ?? '未知' }} 张 · 权重 {{ props.position.weight!=null ? (props.position.weight*100).toFixed(1)+'%' : '未知' }}
+              · 浮动估算 {{ props.position.mark!=null && props.position.cost>0 ? ((props.position.mark/props.position.cost-1)*100).toFixed(2)+'%' : '未知' }}
+              · 非成交或自动止损指令
+            </small>
           </div>
           <div class="quick-trade-actions" v-if="props.report?.ledger_type==='live_account'">
             <el-button size="small" type="danger" :loading="quickTradeBusy==='buy'"
