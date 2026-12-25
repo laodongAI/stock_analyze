@@ -1073,9 +1073,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-button size="small" type="primary" :loading="selectionLoading" @click="loadSelection">刷新候选池</el-button>
         <el-button size="small" type="success" :disabled="!selectionSelectedCodes.length"
                    @click="sendSelectionToBacktest">用所选标的验证策略（{{ selectionSelectedCodes.length }}）</el-button>
-        <el-select v-model="selectionMacdPeriod" size="small" style="width:92px" aria-label="MACD周期">
-          <el-option v-for="p in ['5','15','30','60']" :key="p" :value="p" :label="p + '分钟'" />
-        </el-select>
+        <span class="hint">15 分钟 MACD（仅已完成 Bar）</span>
         <el-button size="small" :loading="selectionMacdLoading" :disabled="!selectionRows.length"
                    @click="querySelectionMacd">查询 DIF &gt; DEA &gt; 0</el-button>
         <el-checkbox v-model="selectionMacdOnly" size="small"
