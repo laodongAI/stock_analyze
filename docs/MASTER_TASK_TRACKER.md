@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `72bb7abd18e00721bfb810d20afcaa98959b34b5`  
+> **最近核对基线：** `8420d0194b54fa90af230a6f3cb0f2bf547963a6`  
 > **最近更新：** 2026-12-25
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -1482,8 +1482,8 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | RA-AUD-04 | P0 | 完成 V2 Paper、Strategy Set、券商实盘调用图 | 进行中 | RA-AUD-01 | 每个订单写入/成交/撤单/人工核实入口列明调用方、账户、Repository、事务、幂等、fencing、异常和恢复 |
 | RA-AUD-05 | P0 | 完成 Worker/断线/启动失败/停止/重启故障矩阵 | 进行中 | P0-04、RA-AUD-02~04 | 覆盖所有相关 Worker 的触发、lease/heartbeat、checkpoint、stop timeout、失败回滚、持久化副作用及恢复对账 |
 | RA-AUD-06 | P0 | 完成数据库写入源与迁移门禁复核 | 阻塞 | P0-05、P0-06 | 用户本机 SQLite safe-copy 报告、PostgreSQL 实际 migration version/checksum/schema/index、Repository 写入方和事务证据齐全；门禁通过前不新增 DDL |
-| RA-UI-01 | P0 | 拆分诊断结论、交易准入、执行守卫三种语义 | 未开始 | RA-AUD-01 | API/TS 类型/UI 字段明确分开；固定只读说明；不得把 critical/blocking_reasons 显示成“已拦截实盘” |
-| RA-UI-02 | P1 | 风控师改为持仓风险优先布局 | 未开始 | RA-UI-01 | 默认展示风险排序持仓和必须处理事项；单券结构图/规则/试算进入选中详情；账户/账本能力不对称显式标识 |
+| RA-UI-01 | P0 | 拆分诊断结论、交易准入、执行守卫三种语义 | 代码已提交，待本机验收 | RA-AUD-01 | API/TS 类型/UI 字段明确分开；固定只读说明；不得把 critical/blocking_reasons 显示成“已拦截实盘” |
+| RA-UI-02 | P1 | 风控师改为持仓风险优先布局 | 代码已提交，待本机验收 | RA-UI-01 | 默认展示风险排序持仓和必须处理事项；单券结构图/规则/试算进入选中详情；账户/账本能力不对称显式标识 |
 | RA-UI-03 | P1 | 风险事项分层与处置导航 | 未开始 | RA-UI-02 | 分为立即核验/可稍后/仅提示；链接只导航到已有同步/交易功能，不伪造一键处置或执行成功 |
 | RA-APP-01 | P0 | 冻结统一 RiskAssessment/OrderIntent/Evidence/Decision 契约 | 未开始 | P0-03~06、RA-AUD-02~04 | 决策区分 ALLOW/WARN/CONFIRM/BLOCK/SUSPEND/DATA_UNAVAILABLE；含 account/ledger scope、as_of、freshness、rule version/hash、evidence、reason、expires_at、assessment hash；明确 BUY/SELL/CANCEL 风险方向 |
 | RA-APP-02 | P0 | 冻结 RuleVersion 文件导入和审批生效契约 | 未开始 | RA-APP-01 | JSON Schema、文件 SHA256、dry-run/import/verify/receipt、不可变版本、作用域优先级、审批/生效/退役；数据库为运行时权威，不手改 DB/代码默认值 |
@@ -1510,3 +1510,84 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 **本轮审计结论：** 风控师的首要问题不是再增加一条规则，而是让分散在 Manual/Fusion/V2/Strategy Set/实盘的风险规则、预算与执行状态形成可验证的统一契约，同时保留各账本和各执行引擎的独立性。
 
+
+
+### 2026-12-25 风控师第二轮深度审计与 P0/P1 UI 实施记录
+
+**本轮远端源码基线：** `main` / `8420d0194b54fa90af230a6f3cb0f2bf547963a6`。本轮新增代码仅涉及风控师前端展示与类型定义；未改后端交易、账本、数据库或策略数据，未运行本机测试/构建/Actions。
+
+#### D. 补齐的调用、事务与 Worker 证据
+
+**D1. Fusion Paper 直接写入 API 与事务边界**
+
+| 入口 | Application / Repository | 事务和安全证据 | 审计结论 |
+|---|---|---|---|
+| `POST /api/strategy/fusion/paper/order` | `FusionPaperExecutionService.enqueue_order` → `LegacyFusionPaperExecutionGateway.enqueue_paper_order` → `fusion_paper_ledger.enqueue_paper_order` | 审批/variant 在事务前读取；`signal_key` 唯一约束防重复；订单与 created order-event 同事务提交 | 不调用 RiskAdvisor admission；审批检查与插入不是同一锁内，但成交时会在写事务中重新核对审批 |
+| `POST /paper/position/exit-order` | `enqueue_exit_order` | `BEGIN IMMEDIATE`；锁内重读持仓、计算已有 SELL 剩余预留、插入订单/订单事件/信号事件同事务 | SELL 减险路径相对完整；仍未关联统一风险事件/Admission |
+| `POST /paper/order/fill` | `apply_paper_fill` | `BEGIN IMMEDIATE` 后重读订单、复核审批/有效期/剩余量/账户资金；Fill、Position、Order、OrderEvent、PaperEvent 同事务；按 order+Bar 幂等重放 | 有较强账本原子性；直接 API 调用仍可绕过统一准入 |
+| Worker 自动撮合 BUY/SELL | `FusionPaperWorkerService.scan_approved_signals_once`、`match_pending_paper_orders_once`、`monitor_paper_exits_once` | BUY 经 `FusionPaperEntryDecisionService`；成交走相应 Fill Repository；Bar/no-fill 游标和退出信号持久化 | Worker 有局部 EntryDecision，但不是唯一写入口，不能替代所有 API 的强制准入 |
+| `POST /paper/position/open` | `open_position` → `open_paper_position` | 读取审批和持仓后插入 Position 并 commit，随后另行写入 PaperEvent | 直接开仓绕过标准 Order/Fill 生命周期；Position 与 Event 非同一事务 |
+| `POST /paper/position/close` | `close_position` → `close_paper_position` | 条件更新 open position 后 commit，随后另行写 PaperEvent | 直接平仓绕过标准 SELL Order/Fill；Position 与 Event 非同一事务，必须在入口统一治理 |
+| `POST /paper/orders/{id}/cancel` / 过期 | `cancel_paper_order` / `expire_pending_paper_orders` | 撤单/过期在 Repository 写事务内更新状态并追加订单事件；过期保留已成交部分 | 撤单与过期有独立状态机；需与 Admission reservation 生命周期对齐 |
+
+**补充结论：** Fusion Paper 的标准 enqueue/fill 路径已有 signal_key、成交幂等、写锁和订单事件；最明显的旁路是直接 open/close API。不能因 Worker 路径经过 EntryDecision 就宣称 Fusion Paper 全链路已经风控。当前 FusionPaperRuntime 执行顺序为 scan → exits → match BUY/SELL → match manual → degradation → equity snapshot；循环捕获整轮异常后继续下一轮。停止事件只在整轮之间检查，stop timeout 时线程可能仍存活；没有进程外持久化 lease/fencing 阻止旧线程在 stop 请求后完成当前轮副作用。
+
+**D2. Strategy Set Engine / Session / _sink**
+
+- 组合实时模拟的唯一进程对象由 `backend/app/strategy_set_live_composition.py` 创建；`worker_supervisor.start_background_services()` 会自动启动它，`/api/strategy/sets/engine/start|stop` 也可操作同一实例。
+- `RuleSetLiveEngine` 加载 `paper_enabled_versions`，为每个 `(strategy_id,version)` 创建内存 `Session`，注入 `sink=self._sink`；`Session.on_slot` 生成订单，`Session.on_exec_bar` 撮合，`Session._apply_fill` 更新内存持仓/现金/订单并调用 sink。
+- **确认的 P0 一致性问题：** `_sink` 捕获所有 Repository 写入异常，仅记录日志，不向 Session 传播。Session 不会因持久化失败回滚内存状态，执行线程可能继续推进 last_bar、成交和订单状态。
+- **确认的 P0 原子性问题：** 一笔 Session Fill 会分别调用 position、fill、order、account、trade/event 等 Repository 方法；V1 `rs_*` store 每个方法各自使用独立连接/上下文提交，不存在跨这些写入的单笔成交原子事务。崩溃/数据库错误可能形成部分账本。
+- 恢复时从 `rs_account` 读取 cash、`rs_position` 恢复 open positions、`rs_order` 恢复 pending orders、`rs_fill` 中对应 order 的最后 Bar 恢复撮合游标，并恢复当日 rounds/daily_realized；不补跑历史决策时点。该恢复不是对所有 Session 内存状态的完整快照重建，事件/板块/历史显示缓存不恢复。
+- `stop(timeout)` 通过 Event + join 实施；join 超时返回 false，旧线程仍可能存活。单实例 start 检查 alive 可防止同一对象重复启动，但没有持久化 fencing 阻止旧线程在停止请求后继续当前 tick。
+- `strategy_run_lifecycle.start_run()` 是另一条独立 run-scoped 路径；当前明确因自动订阅、调度循环、暂停/恢复/重启、完整风险复评等未完成而 fail-closed 返回 blocked，不能与上面的 Strategy Set Live Engine 混为一谈。
+
+**D3. 券商实盘与 TradeManager 旧 Paper 路径**
+
+- 真实订单唯一已确认路由：`POST /api/trade/order` → `TradeManager.place_order` → `EMClient.place_order` → `TradeManager.verify_order`。BUY/SELL 共用入口，但没有消费 RiskAdvisor assessment、Admission token 或 ExecutionGuard。
+- 点击前现有校验包括显式实盘确认、代码/方向/仓位/价格精度、可转债数量规则、滑点、同券同方向进程内冷却、未核实委托锁定、交易时段、行情新鲜度和生命周期字段。
+- BUY 会受开盘观察期和 `lifecycle.block_buy` 限制；SELL 也会受 `lifecycle.block_sell` 限制。后续必须验证 SELL 生命周期限制是否会阻断必要风险降低，不能把“所有 SELL 都放行”作为替代方案。
+- `EMClient.place_order` 对客户端账户/面板方向/代码/可买卖数量/价格进行 OCR 校验，单次点击无自动重试；确认弹窗后优先用成功回执，随后通过同步前基线差异、时间、数量和价格进行读回确认。GUI 点击与读回由 `gui_session` 互斥。
+- 点击链路异常会记录“状态不确定”并锁定同券，要求人工核实，不会自动补发。仍有外部副作用与本地审计的 crash window：客户端点击成功后、`_log_order` 落库前进程崩溃，可能缺少本地 intent/audit 记录；目前没有点击前持久化的 submit intent 与 broker reconciliation 状态机。进程内 `_last_order` 冷却也不是跨进程预算预留。
+- `TradeManager.mode=paper` 使用旧 `PaperBroker + PositionRepo`，直接 upsert/reduce 旧 paper 持仓；它与 `/api/strategy/fusion/manual/orders` 的 Manual Paper 账本、Fusion Paper 账本、V2 Paper 账本均不同。后续准入清单必须把它单独列为订单写入入口。
+- `trade_manager.start_monitor` 仅生成止损提醒/清理提醒，不提交卖单、不自动止损；不得把止损提醒线程当作执行熔断或自动风险降低通道。
+
+**D4. Worker 启动、停止、重启与 fencing**
+
+| Worker / 服务 | 启动方式 | 停止/故障语义 | 重启与账本恢复证据 |
+|---|---|---|---|
+| Fusion Paper Runtime | Worker Supervisor 启动；也可通过 Fusion Paper engine API 启动 | daemon 单线程；stop Event 在当前整轮结束后才被观察；join timeout 返回 false；无持久化 lease/fencing | 订单/Fill/Position 持久化；pending order 按 DB 查询继续撮合；无统一 worker generation fence |
+| Strategy Set Live Engine | Worker Supervisor 启动；策略集 engine API 可重复 start/stop 同一对象 | daemon 单线程；tick lock 串行；stop timeout 旧线程仍活；sink 失败吞掉 | 恢复 cash/open position/pending order/last fill Bar；非完整 Session 快照；无 fencing |
+| V2 Paper Worker | 仅 `SA_V2_PAPER_WORKER_ENABLED=1/true/yes` 启动；Supervisor 持有线程 | stop_event 在当前 process_one 结束后检查；heartbeat 独立续租；stop timeout 报告 false | durable task + lease expiry + fencing token；processor 在副作用前/后调用 lease_guard，订单/Fill/Cancel 等传 worker_fence；过期任务可重领，旧 fence 应被拒绝 |
+| Trade Stop-loss Monitor | Worker Supervisor 启动 | Event + join timeout；仅提醒，不执行订单 | 监控输入为本地持仓快照与客户端同步持仓校验；无订单恢复责任 |
+| ASGI Worker Supervisor | FastAPI lifespan 单一拥有者 | 逐个 stop 并汇总 all_stopped；有超时则不谎报全部停止 | 进程级 singleton 锁；仍有 calendar fire-and-forget 等边界需本机生命周期验收 |
+
+**本轮仍未闭合：** Manual Paper stop trigger/部分成交/并发撤单/重启恢复全矩阵；Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。
+
+#### E. P0/P1 UI 已提交，等待 Windows 本机验收
+
+本轮只修改：
+- `frontend/src/views/RiskAdvisorView.vue`
+- `frontend/src/api/risk.ts`
+
+提交记录（均在 `main`）：
+- `df676aafa64a7734a0958abe4b78edffc555941d`：诊断摘要拆分为诊断结论/执行准入/执行守卫；固定只读边界提示；持仓风险巡检前置并按风险优先排序；移除持仓巡检抽屉；结构图共享风险排序；保留最近查看列表。
+- `b4e1447aeb4fc760f09e65b636515b52b0b25e1d`：补充 RiskReport 的 execution_authorized/guard 类型。
+- `8420d0194b54fa90af230a6f3cb0f2bf547963a6`：明确 live_account、manual_paper、v2_paper 三种账本的能力边界；行情健康 entry_blocked 改为诊断建议措辞。
+
+| UI 任务 | 当前状态 | 未完成门禁 |
+|---|---|---|
+| RA-UI-01 诊断/准入/守卫语义分离 | 代码已提交，待本机验收 | 需要运行前端 type-check/build，检查所有状态与 API 响应匹配 |
+| RA-UI-02 持仓风险优先布局 | 代码已提交，待本机验收 | 需要桌面/窄屏检查表格横向滚动、风险排序、选中联动、无持仓状态 |
+| RA-UI-03 风险事项分层与处置导航 | 未开始 | 先完成 UI-01/02 本机验收，再把立即核验/稍后/提示分层；只链接已有页面，不伪造动作 |
+
+#### F. 下一步顺序（不跳过门禁）
+
+1. 补齐 RA-AUD-02 Manual Paper stop/Fill/ACK 的事务、并发和恢复矩阵。
+2. 补齐 RA-AUD-03 Fusion Paper direct open/close 与订单 Fill 的完整函数级调用图、撤单竞态和恢复核对。
+3. 补齐 RA-AUD-04 实盘 submit intent/reconcile crash window、Strategy Set 的完整状态恢复范围，以及 V2 Worker 的 fence 覆盖矩阵。
+4. 完成 RA-AUD-05 故障注入矩阵和 RA-AUD-06 本机 SQLite/PostgreSQL 证据门禁；在此之前不新增风险业务 DDL。
+5. RA-UI-01/02 代码已提交，等待用户 Windows build 与视觉验收；通过后再做 RA-UI-03。
+6. 数据库和领域契约门禁通过后，才冻结统一 Risk Application Service 的领域接口与适配器边界；不提前写入风险表或改造订单账本。
+
+**第二轮结论：** 当前最需要优先治理的不是“再增加一条风险规则”，而是 Strategy Set `_sink` 的吞错和多次独立提交、Fusion Paper 的 direct open/close 旁路、实盘外部点击与本地审计之间的崩溃窗口，以及不同 Worker 缺少一致的停止/恢复 fencing。统一风控必须接在这些已查明的真实写入边界上。
