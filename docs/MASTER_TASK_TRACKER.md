@@ -1562,6 +1562,16 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | Trade Stop-loss Monitor | Worker Supervisor 启动 | Event + join timeout；仅提醒，不执行订单 | 监控输入为本地持仓快照与客户端同步持仓校验；无订单恢复责任 |
 | ASGI Worker Supervisor | FastAPI lifespan 单一拥有者 | 逐个 stop 并汇总 all_stopped；有超时则不谎报全部停止 | 进程级 singleton 锁；仍有 calendar fire-and-forget 等边界需本机生命周期验收 |
 
+**D6. Strategy Run（run-scoped V1 Paper）不是仅有 blocked start 的空壳**
+
+- `strategy_run_lifecycle.start_run()` 确实因后台调度/订阅/暂停恢复未完成而 fail-closed；但这不代表 run-scoped Paper 没有可执行路径。
+- `strategy_run_create` 创建并 `prepare_run` 后，实例状态为 `prepared`。`strategy_run_execution._compiled()` 明确允许 prepared 状态；因此 `POST /api/strategy/runs/{run_id}/orders/queue` 和 `/orders/process` 可以由操作者手动触发，不需要 `start_run`，也没有后台循环或券商连接。
+- `queue_confirmed_signals` 先检查组合编译、风险政策和账本恢复一致性，再逐信号执行事件/生命周期/行情/仓位/在途委托/资金/风险预算检查；BUY 订单与现金预留、事件在写事务中创建，SELL 使用独立可卖数量检查和在途 SELL 冲突检查。
+- `process_pending_orders` 只寻找信号之后的下一根可执行 Bar；对交易状态、Bar、价格边界、成交量参与率和风险字段进行检查；BUY 在提交 Fill 时把 `_risk_context` 传入 `strategy_run_ledger.record_fill`，后者在 `BEGIN IMMEDIATE` 中重新读取账户/持仓/在途 BUY/预留并复评风险，再原子提交 Fill、Position、Order、现金、事件和 Bar 游标。
+- `cancel_order` 是独立风险降低路径，使用事务释放未成交 BUY 预留并追加取消事件；它不应被新增 BUY 预算门禁阻断。
+- `audit_run_execution_state` 在 queue/process 前做账本一致性检查；失败会停止该 run 的撮合。该路径使用 V1 `strategy_run_ledger`，不得将其加权平均成本/账本语义改写成 V2 FIFO。
+- 因此需要将它纳入 RA-AUD-04 的独立入口矩阵：`signals/scan → orders/queue → orders/process → orders/cancel → ledger detail/recovery audit`。它是 run-scoped 手动 Paper 执行，不是券商实盘，也不是 Strategy Set Live Engine 的 `Session/_sink`。
+
 **D5. Manual Paper 完整静态事务证据补充**
 
 - 订单创建 `ManualPaperLedgerRepository.create_order` 在 `BEGIN IMMEDIATE` 内读取账户状态、可用/冻结资金、持仓、未完成 BUY 风险预留、保护单以及其他 SELL 数量预留；BUY 调用 `assess_manual_buy_risk` 并在同一事务冻结资金/数量、写订单和不可变 order event。SELL 独立校验可卖持仓及其他 SELL 占用，不使用 BUY 2% 风险预算。
