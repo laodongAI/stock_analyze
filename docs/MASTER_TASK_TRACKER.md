@@ -1562,7 +1562,19 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | Trade Stop-loss Monitor | Worker Supervisor 启动 | Event + join timeout；仅提醒，不执行订单 | 监控输入为本地持仓快照与客户端同步持仓校验；无订单恢复责任 |
 | ASGI Worker Supervisor | FastAPI lifespan 单一拥有者 | 逐个 stop 并汇总 all_stopped；有超时则不谎报全部停止 | 进程级 singleton 锁；仍有 calendar fire-and-forget 等边界需本机生命周期验收 |
 
-**本轮仍未闭合：** Manual Paper stop trigger/部分成交/并发撤单/重启恢复全矩阵；Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。
+**D5. Manual Paper 完整静态事务证据补充**
+
+- 订单创建 `ManualPaperLedgerRepository.create_order` 在 `BEGIN IMMEDIATE` 内读取账户状态、可用/冻结资金、持仓、未完成 BUY 风险预留、保护单以及其他 SELL 数量预留；BUY 调用 `assess_manual_buy_risk` 并在同一事务冻结资金/数量、写订单和不可变 order event。SELL 独立校验可卖持仓及其他 SELL 占用，不使用 BUY 2% 风险预算。
+- `cancel_order` / `expire_order` 在同一 `BEGIN IMMEDIATE` 事务释放剩余冻结资金和数量、更新终态并追加 order event；重复终态操作按幂等/冲突语义处理。
+- 普通订单成交 `apply_manual_order_fill` 在写锁内重读订单/持仓，按 order+Bar 检查重复 Fill 和时间游标，执行 Application 注入的纯 Fill calculator，校验剩余量/资金预留/持仓数量，更新账户、持仓、保护单、Fill、订单和事件后一次提交。SELL 成交会通过 `ManualPaperStopProtectionRepository.reduce_active_stops_fifo` 同事务按 FIFO 调整保护数量。
+- 保护止损触发 `trigger_manual_stop` 在同一写事务内标记 triggered、取消冲突 SELL 和未成交 parent BUY、释放 parent BUY 冻结资金并写入持久化 stop event。触发时不提前推进 last_checked_at，避免崩溃后丢失该 Bar 的止损成交机会。
+- 保护止损成交 `apply_manual_stop_fill` 在写事务内重读 stop/position、校验 stop 已触发和 Bar 游标、幂等检查、计算成交、更新资金/持仓/保护单/stop fill/event，并原子推进 last_checked_at。
+- stop event ACK 由 `acknowledge_manual_stop_event` 通过带 account scope 的条件 UPDATE 实现，返回是否首次确认；事件在 ACK 前可重复查询。
+- 手动撮合 API 与 Fusion Paper Runtime 的手动撮合回调最终都委托同一个 `ManualPaperMatchingService`（旧 `stock_analysis.manual_paper.match_pending` 是兼容 facade），不是两套撮合算法。两条调用路径可能并发触发，但 Repository 的 `BEGIN IMMEDIATE` + 锁内状态重读、Bar 幂等约束负责防重复写入。
+
+**Manual Paper 静态审计结论：** 这是目前局部事务边界最完整的 V1 入口之一；后续统一准入应复用并扩展现有账户写锁，不要在 Repository 事务外做预评估后再创建订单。静态代码仍不能替代并发/崩溃故障注入和本机 SQLite 账本对账。
+
+**本轮仍未闭合：** Manual Paper stop trigger/部分成交/并发撤单/重启恢复的故障注入与 Windows 实际日志；Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。Fusion direct open/close 与标准 Fill 的差异测试；Strategy Set sink 失败注入与部分写入恢复；V2 Worker stop during in-flight task 的本机验证；实盘点击成功后进程崩溃的 broker reconciliation；所有 Worker 的 Windows 实际停止日志和 DB 对账。
 
 #### E. P0/P1 UI 已提交，等待 Windows 本机验收
 
