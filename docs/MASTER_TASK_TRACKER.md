@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `9641fb92f2e5913268dbb9b85eaee9da1ee34085`  
+> **最近核对基线：** `c17bad3e6b252c9c6893c8413cba950e81f7ea70`  
 > **最近更新：** 2026-12-25
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -1706,6 +1706,8 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `573a2a53b592640f8711b5cb53bcd8fe6fcfcb24` — API 改用轻量 MACD 查询，避免重复读取完整风险图表数据。
 - `da71445b226cbd98f69d4da451ecbd1a4631c3bb` — 调整定向测试以验证轻量读取契约。
 - `9641fb92f2e5913268dbb9b85eaee9da1ee34085` — 持仓风险摘要补充现价、权重和成本浮动估算。
+- `a09116e00278c1c059418772e1b086243e76ae66` — 客户端状态读取失败时快捷交易 fail-closed。
+- `c17bad3e6b252c9c6893c8413cba950e81f7ea70` — 状态读取失败时显示准确的客户端不可用提示。
 
 #### 验收门禁与未完成事项
 
