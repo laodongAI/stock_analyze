@@ -1189,6 +1189,13 @@ def get_intraday_query():
     return partial(intraday_inputs, get_risk_advisor().reader)
 
 
+def get_intraday_macd_query():
+    from functools import partial
+    from infrastructure.repositories.intraday_reader import intraday_macd_inputs
+
+    return partial(intraday_macd_inputs, get_risk_advisor().reader)
+
+
 def get_advisor_sources():
     from functools import partial
     from infrastructure.market_data.providers.advisor_sources import depth, disclosures
