@@ -289,6 +289,12 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
     </header>
     <el-alert class="readonly-boundary" type="info" :closable="false" show-icon
       title="只读风险诊断：本页不控制下单、不暂停策略，也不发放交易准入。诊断阻断不代表交易入口已拦截；实际执行权限须以各交易入口的校验结果为准。" />
+    <el-alert v-if="report?.ledger_type==='live_account'" type="warning" :closable="false"
+      title="券商快照账户：本页只核验已同步的资金、持仓和可获得的委托证据；在途委托、保护单或客户端状态未知时必须人工核实。本页不提供实盘准入。" />
+    <el-alert v-else-if="report?.ledger_type==='v2_paper'" type="info" :closable="false"
+      title="V2 模拟账户：本页只读展示 V2 账本证据，不替代 V2 原生风险策略、Worker fencing 或订单事务准入。" />
+    <el-alert v-else-if="report?.ledger_type==='manual_paper'" type="info" :closable="false"
+      title="手动模拟账户：买入试算仅用于解释预算，不提交委托、不预留资金，也不代表订单已经获得执行准入。" />
     <div class="account-line">
         <el-select v-model="selected" aria-label="评估账户" placeholder="选择账户" size="small" style="width:180px" @change="switchAccount">
           <el-option v-for="a in accounts" :key="keyOf(a)" :value="keyOf(a)"
@@ -324,8 +330,8 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       <el-alert v-if="marketHealth?.risk_impact.entry_blocked"
         :type="marketHealth.overall_status === 'FAILED' ? 'error' : 'warning'" :closable="false"
         :title="marketHealth.overall_status === 'FAILED'
-          ? '关键行情链路故障，暂停增加风险。退出或保护仍需核对账户和交易证据。'
-          : '关键行情质量待核，暂停增加风险。请在诊断中查看已知的数据质量问题。'" />
+          ? '诊断建议：关键行情链路故障，暂停新增风险。此提示不会自动暂停策略；退出或保护仍需核对账户和交易证据。'
+          : '诊断建议：关键行情质量待核，暂停新增风险。此提示不会自动暂停策略，请查看数据质量问题。'" />
       <el-alert v-if="healthError" type="warning" :closable="false" :title="healthError" />
       <div class="health-components">
         <button v-for="component in marketHealth?.components || []" :key="component.component_id"
