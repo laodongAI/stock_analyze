@@ -4,80 +4,125 @@ param(
     [string]$MySqlExe = "D:\Program Files\MySQL\MySQL Server 8.3\bin\mysqld.exe",
     [string]$MyIni = "F:\mysql_data\my.ini",
     [string]$MySqlLoginPath = "",
+    [string]$MongoExe = "D:\Program Files\MongoDB\Server\7.0\bin\mongod.exe",
+    [string]$MongoConfig = "D:\Program Files\MongoDB\Server\7.0\bin\mongod.cfg",
+    [string]$MongoShellExe = "D:\Program Files\MongoDB\Server\7.0\bin\mongosh.exe",
+    [string]$RedisServerExe = "D:\tools\Redis-x64-3.2.100\redis-server.exe",
+    [string]$RedisCliExe = "D:\tools\Redis-x64-3.2.100\redis-cli.exe",
+    [string]$RedisConfig = "",
     [string]$MongoServiceName = "",
     [string]$RedisServiceName = "",
     [switch]$SkipMongo,
-    [switch]$SkipRedis
+    [switch]$SkipRedis,
+    [int]$WaitSeconds = 60
 )
 $ErrorActionPreference = "Stop"
-function Resolve-OptionalService {
-    param([string]$ExplicitName,[string]$Pattern,[string]$Label)
-    if ($ExplicitName) { return Get-Service -Name $ExplicitName -ErrorAction Stop }
-    $matches = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Pattern -or $_.DisplayName -match $Pattern })
-    if ($matches.Count -gt 1) { throw "$Label 匹配到多个 Windows 服务：$($matches.Name -join ',')。请显式指定服务名。" }
-    if ($matches.Count -eq 1) { return $matches[0] }
+. (Join-Path $PSScriptRoot "_common.ps1")
+function Get-OptionalService([string]$Name,[string]$Pattern) {
+    if ($Name) { return Get-Service -Name $Name -ErrorAction Stop }
+    $found=@(Get-Service -ErrorAction SilentlyContinue | Where-Object {$_.Name -match $Pattern -or $_.DisplayName -match $Pattern})
+    if ($found.Count -gt 1) { throw "Multiple matching Windows services found for $Pattern; specify exact service name." }
+    if ($found.Count -eq 1) { return $found[0] }
     return $null
 }
-function Wait-ServiceState {
-    param([string]$Name,[string]$Desired,[int]$Seconds=30)
-    $deadline=(Get-Date).AddSeconds($Seconds)
-    do {
-        $s=Get-Service -Name $Name -ErrorAction Stop
-        if ($s.Status.ToString() -eq $Desired) { return $true }
-        Start-Sleep -Milliseconds 500
-    } while ((Get-Date) -lt $deadline)
+function Wait-Service([string]$Name,[string]$State,[int]$Seconds) {
+    $until=(Get-Date).AddSeconds($Seconds)
+    do { $s=Get-Service -Name $Name -ErrorAction Stop;if($s.Status.ToString() -eq $State){return $true};Start-Sleep -Milliseconds 500 } while((Get-Date)-lt $until)
     return $false
 }
-$mongo = if ($SkipMongo) { $null } else { Resolve-OptionalService -ExplicitName $MongoServiceName -Pattern '^(MongoDB|MongoDBServer)$' -Label "MongoDB" }
-$redis = if ($SkipRedis) { $null } else { Resolve-OptionalService -ExplicitName $RedisServiceName -Pattern '^(Redis|RedisServer|Memurai)$' -Label "Redis" }
-$services = @(
-    [pscustomobject]@{Name="MongoDB";Service=$mongo;Port=27017;Skipped=[bool]$SkipMongo},
-    [pscustomobject]@{Name="Redis";Service=$redis;Port=6379;Skipped=[bool]$SkipRedis}
-)
-$mysqlStatusScript = Join-Path $PSScriptRoot "status_mysql.ps1"
-$mysqlStartScript = Join-Path $PSScriptRoot "start_mysql.ps1"
-$mysqlStopScript = Join-Path $PSScriptRoot "stop_mysql.ps1"
-if ($Action -eq "status") {
-    & $mysqlStatusScript -MySqlExe $MySqlExe -MyIni $MyIni
-    foreach ($item in $services) {
-        if ($item.Skipped) { [pscustomobject]@{service=$item.Name;state="SKIPPED"} | ConvertTo-Json -Compress; continue }
-        if (-not $item.Service) {
-            $tcp=Test-NetConnection 127.0.0.1 -Port $item.Port -InformationLevel Quiet -WarningAction SilentlyContinue
-            $state=if ($tcp) {"LISTENING_UNMANAGED"} else {"NOT_CONFIGURED"}
-            [pscustomobject]@{service=$item.Name;state=$state;port=$item.Port} | ConvertTo-Json -Compress
-            continue
+$mongoExePath=Resolve-DatabaseExecutable -Path $MongoExe -Label "MongoDB"
+$mongoConfigPath=(Resolve-Path -LiteralPath $MongoConfig).Path
+$mongoPort=Get-MongoConfigPort -ConfigPath $mongoConfigPath
+$redisExePath=Resolve-DatabaseExecutable -Path $RedisServerExe -Label "Redis server"
+$redisConfigPath=$RedisConfig
+$redisPort=Get-RedisConfigPort -ConfigPath $redisConfigPath
+$mongoService=if($SkipMongo){$null}else{Get-OptionalService $MongoServiceName '^(MongoDB|MongoDBServer)$'}
+$redisService=if($SkipRedis){$null}else{Get-OptionalService $RedisServiceName '^(Redis|RedisServer|Memurai)$'}
+function Get-MongoTargets { @(Get-MongoTargetProcesses -ExecutablePath $mongoExePath -ConfigPath $mongoConfigPath) }
+function Get-RedisTargets { @(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $redisConfigPath) }
+function Assert-NoForeignListener([int]$Port,[object[]]$Targets,[string]$Label) {
+    $owners=@(Get-TcpListenerOwner -Port $Port);$ids=@($Targets | ForEach-Object {[int]$_.ProcessId})
+    $foreign=@($owners | Where-Object {$_ -notin $ids})
+    if($foreign.Count -gt 0){throw "$Label port $Port is owned by non-target PID(s): $($foreign -join ','). No process was changed."}
+}
+function Start-ManagedDatabase {
+    param([string]$Label,[string]$Exe,[string]$Config,[int]$Port,[object]$Service,[scriptblock]$GetTargets)
+    $targets=@(& $GetTargets)
+    Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
+    if($targets.Count -eq 0){
+        if($Service){
+            Start-Service -Name $Service.Name
+        } elseif($Label -eq "MongoDB"){
+            $args='--config "'+$Config+'"'
+            Start-Process -FilePath $Exe -ArgumentList $args -WorkingDirectory (Split-Path -Parent $Exe) -WindowStyle Hidden | Out-Null
+        } else {
+            $args=""
+            if($Config){$args='"'+$Config+'"'}
+            Start-Process -FilePath $Exe -ArgumentList $args -WorkingDirectory (Split-Path -Parent $Exe) -WindowStyle Hidden | Out-Null
         }
-        $tcp=Test-NetConnection 127.0.0.1 -Port $item.Port -InformationLevel Quiet -WarningAction SilentlyContinue
-        [pscustomobject]@{service=$item.Name;state=$item.Service.Status.ToString().ToUpperInvariant();service_name=$item.Service.Name;port=$item.Port;tcp_ready=$tcp} | ConvertTo-Json -Compress
+    } else {Write-Host "$Label target process already exists; start skipped."}
+    if(-not (Wait-TargetListener -Port $Port -GetTargetProcesses $GetTargets -TimeoutSeconds $WaitSeconds)){
+        throw "$Label failed to become ready on port $Port with a matching executable/configuration process. Check its log; no force termination was attempted."
+    }
+    $now=@(& $GetTargets);$owners=@(Get-TcpListenerOwner -Port $Port);$ids=@($now|ForEach-Object{[int]$_.ProcessId})
+    if(@($owners|Where-Object{$_ -in $ids}).Count -eq 0){throw "$Label listener PID does not match the configured target process."}
+    Write-Host "$Label ready on 127.0.0.1:$Port; PID(s): $($ids -join ',')."
+}
+function Stop-ManagedDatabase {
+    param([string]$Label,[int]$Port,[object]$Service,[scriptblock]$GetTargets,[string]$Client,[string]$Kind)
+    $targets=@(& $GetTargets)
+    if($targets.Count -eq 0){
+        $owners=@(Get-TcpListenerOwner -Port $Port)
+        if($owners.Count -gt 0){throw "$Label port $Port belongs to unknown PID(s): $($owners -join ','); refusing to stop."}
+        Write-Host "$Label target instance is already stopped."
+        return
+    }
+    Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
+    $ids=@($targets|ForEach-Object{[int]$_.ProcessId})
+    if($Service){
+        $svcCim=Get-CimInstance Win32_Service -Filter "Name='$($Service.Name)'" -ErrorAction SilentlyContinue
+        if($svcCim -and $svcCim.ProcessId -notin $ids){throw "$Label Windows service PID does not match configured executable/config process; refusing stop."}
+        Stop-Service -Name $Service.Name
+        if(-not (Wait-Service -Name $Service.Name -State "Stopped" -Seconds $WaitSeconds)){throw "$Label Windows service stop timed out."}
+    } else {
+        if(-not (Test-Path -LiteralPath $Client -PathType Leaf)){throw "$Label graceful shutdown client not found: $Client. No process was terminated."}
+        if($Kind -eq "mongo"){
+            $eval='db.getSiblingDB("admin").shutdownServer()'
+            & $Client "mongodb://127.0.0.1:$Port/admin" --quiet --eval $eval 2>&1 | Out-Null
+        } else {
+            & $Client -h 127.0.0.1 -p $Port SHUTDOWN 2>&1 | Out-Null
+        }
+        # A graceful shutdown may close the client socket before it returns; verify process/port below.
+    }
+    $deadline=(Get-Date).AddSeconds($WaitSeconds)
+    do {
+        Start-Sleep -Milliseconds 500
+        $left=@(& $GetTargets);$owners=@(Get-TcpListenerOwner -Port $Port)
+        if($left.Count -eq 0 -and $owners.Count -eq 0){Write-Host "$Label stopped gracefully; previous PID(s): $($ids -join ',').";return}
+        if($owners.Count -gt 0 -and @($owners|Where-Object{$_ -notin $ids}).Count -gt 0){throw "$Label port $Port changed owner during shutdown; refusing further action."}
+    } while((Get-Date)-lt $deadline)
+    throw "$Label did not stop within $WaitSeconds seconds. No force termination was attempted."
+}
+if($Action -eq "status"){
+    & (Join-Path $PSScriptRoot "status_mysql.ps1") -MySqlExe $MySqlExe -MyIni $MyIni
+    foreach($x in @(
+        [pscustomobject]@{name="mongodb";port=$mongoPort;skip=[bool]$SkipMongo;service=$mongoService;targets=@(Get-MongoTargets);exe=$mongoExePath;config=$mongoConfigPath},
+        [pscustomobject]@{name="redis";port=$redisPort;skip=[bool]$SkipRedis;service=$redisService;targets=@(Get-RedisTargets);exe=$redisExePath;config=$redisConfigPath}
+    )){
+        if($x.skip){[pscustomobject]@{service=$x.name;state="SKIPPED"}|ConvertTo-Json -Compress;continue}
+        $owners=@(Get-TcpListenerOwner -Port $x.port);$ids=@($x.targets|ForEach-Object{[int]$_.ProcessId})
+        $matched=@($owners|Where-Object{$_ -in $ids}).Count -gt 0
+        $state=if($owners.Count -gt 0 -and -not $matched){"PORT_CONFLICT"}elseif($matched -and (Test-TcpPort -Port $x.port)){"RUNNING"}elseif($x.targets.Count -gt 0){"STARTING_OR_FAILED"}elseif($x.service -and $x.service.Status -eq "Running"){"SERVICE_RUNNING_PROCESS_UNVERIFIED"}else{"STOPPED"}
+        [pscustomobject]@{service=$x.name;state=$state;port=$x.port;executable=$x.exe;config_file=$x.config;target_process_ids=$ids;listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $x.port);windows_service=$(if($x.service){$x.service.Name}else{$null})}|ConvertTo-Json -Compress
     }
     return
 }
-if ($Action -eq "start") {
-    & $mysqlStartScript -MySqlExe $MySqlExe -MyIni $MyIni
-    foreach ($item in $services) {
-        if ($item.Skipped) { Write-Warning "$($item.Name) 按参数跳过。"; continue }
-        if (-not $item.Service) {
-            $tcp=Test-NetConnection 127.0.0.1 -Port $item.Port -InformationLevel Quiet -WarningAction SilentlyContinue
-            if ($tcp) { Write-Host "$($item.Name) 端口已监听，但未识别 Windows 服务；保持现状。" }
-            else { Write-Warning "$($item.Name) 未发现匹配 Windows 服务且端口未监听；需要提供现有启动脚本或服务名，当前不猜测启动命令。" }
-            continue
-        }
-        $svc=Get-Service -Name $item.Service.Name
-        if ($svc.Status -eq "Running") { Write-Host "$($item.Name) 已运行，跳过启动。"; continue }
-        Start-Service -Name $svc.Name
-        if (-not (Wait-ServiceState -Name $svc.Name -Desired "Running")) { throw "$($item.Name) 服务启动超时。" }
-        if (-not (Test-NetConnection 127.0.0.1 -Port $item.Port -InformationLevel Quiet -WarningAction SilentlyContinue)) { throw "$($item.Name) 服务状态为 Running，但端口 $($item.Port) 未就绪。" }
-        Write-Host "$($item.Name) 已启动并通过 TCP 检查。"
-    }
+if($Action -eq "start"){
+    & (Join-Path $PSScriptRoot "start_mysql.ps1") -MySqlExe $MySqlExe -MyIni $MyIni
+    if(-not $SkipMongo){Start-ManagedDatabase -Label "MongoDB" -Exe $mongoExePath -Config $mongoConfigPath -Port $mongoPort -Service $mongoService -GetTargets { Get-MongoTargets }}
+    if(-not $SkipRedis){Start-ManagedDatabase -Label "Redis" -Exe $redisExePath -Config $redisConfigPath -Port $redisPort -Service $redisService -GetTargets { Get-RedisTargets }}
     return
 }
-$stopItems=@($services | Where-Object { $_.Service })
-[array]::Reverse($stopItems)
-foreach ($item in $stopItems) {
-    $svc=Get-Service -Name $item.Service.Name
-    if ($svc.Status -ne "Stopped") {
-        Stop-Service -Name $svc.Name
-        if (-not (Wait-ServiceState -Name $svc.Name -Desired "Stopped")) { throw "$($item.Name) 停止超时。" }
-    }
-}
-& $mysqlStopScript -MySqlExe $MySqlExe -MyIni $MyIni -LoginPath $MySqlLoginPath
+if(-not $SkipRedis){Stop-ManagedDatabase -Label "Redis" -Port $redisPort -Service $redisService -GetTargets { Get-RedisTargets } -Client $RedisCliExe -Kind "redis"}
+if(-not $SkipMongo){Stop-ManagedDatabase -Label "MongoDB" -Port $mongoPort -Service $mongoService -GetTargets { Get-MongoTargets } -Client $MongoShellExe -Kind "mongo"}
+& (Join-Path $PSScriptRoot "stop_mysql.ps1") -MySqlExe $MySqlExe -MyIni $MyIni -LoginPath $MySqlLoginPath
