@@ -34,7 +34,10 @@ $mongoExePath=Resolve-DatabaseExecutable -Path $MongoExe -Label "MongoDB"
 $mongoConfigPath=(Resolve-Path -LiteralPath $MongoConfig).Path
 $mongoPort=Get-MongoConfigPort -ConfigPath $mongoConfigPath
 $redisExePath=Resolve-DatabaseExecutable -Path $RedisServerExe -Label "Redis server"
-$redisConfigPath=$RedisConfig
+$redisConfigPath=Resolve-RedisConfigPath -ConfigPath $RedisConfig -ServerExecutablePath $redisExePath
+if ([string]::IsNullOrWhiteSpace($redisConfigPath)) {
+    throw "No Redis config was found. Run scripts/db/ensure_redis_config.ps1 first; no database process was started or stopped."
+}
 $redisPort=Get-RedisConfigPort -ConfigPath $redisConfigPath
 $mongoService=if($SkipMongo){$null}else{Get-OptionalService $MongoServiceName '^(MongoDB|MongoDBServer)$'}
 $redisService=if($SkipRedis){$null}else{Get-OptionalService $RedisServiceName '^(Redis|RedisServer|Memurai)$'}
