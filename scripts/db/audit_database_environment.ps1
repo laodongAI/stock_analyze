@@ -3,17 +3,18 @@ param(
     [string]$MySqlExe = "D:\Program Files\MySQL\MySQL Server 8.3\bin\mysqld.exe",
     [string]$MyIni = "F:\mysql_data\my.ini",
     [string]$MySqlLoginPath = "stock-analyze-audit",
+    [string]$MongoExe = "D:\Program Files\MongoDB\Server\7.0\bin\mongod.exe",
+    [string]$MongoConfig = "D:\Program Files\MongoDB\Server\7.0\bin\mongod.cfg",
+    [string]$MongoShellExe = "D:\Program Files\MongoDB\Server\7.0\bin\mongosh.exe",
+    [string]$RedisServerExe = "D:\tools\Redis-x64-3.2.100\redis-server.exe",
+    [string]$RedisCliExe = "D:\tools\Redis-x64-3.2.100\redis-cli.exe",
+    [string]$RedisConfig = "",
     [string]$OutputDirectory = ""
 )
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root "data_cache\database_audit" }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-function Get-ApplicationPath([string]$Name) {
-    $command = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $command) { return $null }
-    return $command.Path
-}
 $results = [ordered]@{generated_at=(Get-Date).ToString("o");host=$env:COMPUTERNAME;safety="READ_ONLY_NO_DDL_NO_MIGRATION_NO_DATA_CHANGES";services=@()}
 function Add-Result($value) { $script:results.services += $value }
 function Get-PortOwner([int]$port) { @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) }
@@ -34,34 +35,46 @@ try {
     Add-Result $mysql
 } catch { Add-Result ([ordered]@{name="mysql";state="ERROR";error=$_.Exception.Message}) }
 try {
-    $port=27017;$owners=Get-PortOwner $port
-    $mongoExe=Get-ApplicationPath "mongod.exe"
-    $shell=Get-ApplicationPath "mongosh.exe"
-    $item=[ordered]@{name="mongodb";port=$port;listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);deployment_mode="UNKNOWN";database_inventory_state="SKIPPED"}
-    if ($mongoExe) { $v=& $mongoExe --version 2>&1 | Select-Object -First 2;$item.version_output=@($v | ForEach-Object {[string]$_}) } else {$item.version_state="mongod.exe_not_on_PATH"}
-    if ($item.tcp_ready -and $shell) {
-        $js='const a=db.adminCommand({listDatabases:1,nameOnly:true}); const h=db.adminCommand({hello:1}); print(JSON.stringify({databases:a.databases.map(x=>x.name),setName:h.setName||null,isWritablePrimary:h.isWritablePrimary||false,standalone:!h.setName}));'
-        $out=& $shell "mongodb://127.0.0.1:$port/admin" --quiet --eval $js 2>&1
-        if ($LASTEXITCODE -eq 0) {$item.database_inventory_state="SUCCESS";$item.metadata_output=@($out | ForEach-Object {[string]$_})}
-        else {$item.database_inventory_state="AUTH_OR_QUERY_FAILED";$item.error="mongosh returned non-zero; output omitted."}
-    } elseif ($item.tcp_ready -and -not $shell) { $item.database_inventory_state="mongosh.exe_not_on_PATH" }
+    . (Join-Path $PSScriptRoot "_common.ps1")
+    $mongoExePath=Resolve-DatabaseExecutable -Path $MongoExe -Label "MongoDB"
+    $configPath=(Resolve-Path -LiteralPath $MongoConfig).Path
+    $port=Get-MongoConfigPort -ConfigPath $configPath
+    $targets=@(Get-MongoTargetProcesses -ExecutablePath $mongoExePath -ConfigPath $configPath)
+    $owners=Get-PortOwner $port
+    $item=[ordered]@{name="mongodb";port=$port;executable=$mongoExePath;config_file=$configPath;process_ids=@($targets | ForEach-Object {$_.ProcessId});listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);deployment_mode="UNKNOWN";database_inventory_state="SKIPPED"}
+    $version=& $mongoExePath --version 2>&1
+    if ($LASTEXITCODE -eq 0) {$item.version_state="SUCCESS";$item.version_output=@($version | Select-Object -First 3 | ForEach-Object {[string]$_})}
+    else {$item.version_state="FAILED"}
+    if (Test-Path -LiteralPath $MongoShellExe -PathType Leaf) {
+        if ($item.tcp_ready) {
+            $js='const a=db.adminCommand({listDatabases:1,nameOnly:true}); const h=db.adminCommand({hello:1}); print(JSON.stringify({databases:a.databases.map(x=>x.name),setName:h.setName||null,isWritablePrimary:h.isWritablePrimary||false,standalone:!h.setName}));'
+            $out=& $MongoShellExe "mongodb://127.0.0.1:$port/admin" --quiet --eval $js 2>&1
+            if ($LASTEXITCODE -eq 0) {$item.database_inventory_state="SUCCESS";$item.metadata_output=@($out | ForEach-Object {[string]$_})}
+            else {$item.database_inventory_state="AUTH_OR_QUERY_FAILED";$item.error="mongosh returned non-zero; raw output omitted."}
+        } else {$item.database_inventory_state="SKIPPED_NOT_LISTENING"}
+    } else {$item.database_inventory_state="mongosh.exe_not_found_at_configured_path"}
     Add-Result $item
 } catch { Add-Result ([ordered]@{name="mongodb";state="ERROR";error=$_.Exception.Message}) }
 try {
-    $port=6379;$owners=Get-PortOwner $port
-    $cli=Get-ApplicationPath "redis-cli.exe"
-    $item=[ordered]@{name="redis";port=$port;listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
-    if ($cli -and $item.tcp_ready) {
-        $server=& $cli -h 127.0.0.1 -p $port INFO server 2>&1
-        $persist=& $cli -h 127.0.0.1 -p $port INFO persistence 2>&1
-        $size=& $cli -h 127.0.0.1 -p $port DBSIZE 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            $item.metadata_state="SUCCESS"
-            $item.server_info=@($server | Where-Object {$_ -match '^(redis_version|redis_mode|process_id|uptime_in_seconds):'} | ForEach-Object {[string]$_})
-            $item.persistence_info=@($persist | Where-Object {$_ -match '^(loading|rdb_changes_since_last_save|rdb_last_save_time|aof_enabled|aof_rewrite_in_progress):'} | ForEach-Object {[string]$_})
-            $item.dbsize=@($size | ForEach-Object {[string]$_})
-        } else {$item.metadata_state="AUTH_OR_QUERY_FAILED";$item.error="redis-cli returned non-zero; output omitted."}
-    } elseif (-not $cli) {$item.metadata_state="redis-cli_not_on_PATH"}
+    . (Join-Path $PSScriptRoot "_common.ps1")
+    $redisExePath=Resolve-DatabaseExecutable -Path $RedisServerExe -Label "Redis server"
+    $port=Get-RedisConfigPort -ConfigPath $RedisConfig
+    $targets=@(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $RedisConfig)
+    $owners=Get-PortOwner $port
+    $item=[ordered]@{name="redis";port=$port;executable=$redisExePath;config_file=$(if($RedisConfig){$RedisConfig}else{$null});process_ids=@($targets | ForEach-Object {$_.ProcessId});listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
+    if (Test-Path -LiteralPath $RedisCliExe -PathType Leaf) {
+        if ($item.tcp_ready) {
+            $server=& $RedisCliExe -h 127.0.0.1 -p $port INFO server 2>&1;$serverExit=$LASTEXITCODE
+            $persist=& $RedisCliExe -h 127.0.0.1 -p $port INFO persistence 2>&1;$persistExit=$LASTEXITCODE
+            $size=& $RedisCliExe -h 127.0.0.1 -p $port DBSIZE 2>&1;$sizeExit=$LASTEXITCODE
+            if ($serverExit -eq 0 -and $persistExit -eq 0 -and $sizeExit -eq 0) {
+                $item.metadata_state="SUCCESS"
+                $item.server_info=@($server | Where-Object {$_ -match '^(redis_version|redis_mode|process_id|uptime_in_seconds):'} | ForEach-Object {[string]$_})
+                $item.persistence_info=@($persist | Where-Object {$_ -match '^(loading|rdb_changes_since_last_save|rdb_last_save_time|aof_enabled|aof_rewrite_in_progress):'} | ForEach-Object {[string]$_})
+                $item.dbsize=@($size | ForEach-Object {[string]$_})
+            } else {$item.metadata_state="AUTH_OR_QUERY_FAILED";$item.error="redis-cli returned non-zero; raw output omitted."}
+        } else {$item.metadata_state="SKIPPED_NOT_LISTENING"}
+    } else {$item.metadata_state="redis-cli.exe_not_found_at_configured_path"}
     Add-Result $item
 } catch { Add-Result ([ordered]@{name="redis";state="ERROR";error=$_.Exception.Message}) }
 $jsonPath=Join-Path $OutputDirectory "database_environment_audit.json"
