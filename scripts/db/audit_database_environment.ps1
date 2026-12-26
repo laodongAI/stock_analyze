@@ -41,17 +41,20 @@ try {
     $port=Get-MongoConfigPort -ConfigPath $configPath
     $targets=@(Get-MongoTargetProcesses -ExecutablePath $mongoExePath -ConfigPath $configPath)
     $owners=Get-PortOwner $port
-    $item=[ordered]@{name="mongodb";port=$port;executable=$mongoExePath;config_file=$configPath;process_ids=@($targets | ForEach-Object {$_.ProcessId});listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);deployment_mode="UNKNOWN";database_inventory_state="SKIPPED"}
+    $targetIds=@($targets | ForEach-Object {[int]$_.ProcessId})
+    $targetOwnsListener=@($owners | Where-Object {$_ -in $targetIds}).Count -gt 0
+    $item=[ordered]@{name="mongodb";port=$port;executable=$mongoExePath;config_file=$configPath;process_ids=$targetIds;listener_process_ids=$owners;target_listener_match=$targetOwnsListener;tcp_ready=(Test-TcpPort -Port $port);deployment_mode="UNKNOWN";database_inventory_state="SKIPPED"}
     $version=& $mongoExePath --version 2>&1
     if ($LASTEXITCODE -eq 0) {$item.version_state="SUCCESS";$item.version_output=@($version | Select-Object -First 3 | ForEach-Object {[string]$_})}
     else {$item.version_state="FAILED"}
     if (Test-Path -LiteralPath $MongoShellExe -PathType Leaf) {
-        if ($item.tcp_ready) {
+        if ($item.tcp_ready -and $item.target_listener_match) {
             $js='const a=db.adminCommand({listDatabases:1,nameOnly:true}); const h=db.adminCommand({hello:1}); print(JSON.stringify({databases:a.databases.map(x=>x.name),setName:h.setName||null,isWritablePrimary:h.isWritablePrimary||false,standalone:!h.setName}));'
             $out=& $MongoShellExe "mongodb://127.0.0.1:$port/admin" --quiet --eval $js 2>&1
             if ($LASTEXITCODE -eq 0) {$item.database_inventory_state="SUCCESS";$item.metadata_output=@($out | ForEach-Object {[string]$_})}
             else {$item.database_inventory_state="AUTH_OR_QUERY_FAILED";$item.error="mongosh returned non-zero; raw output omitted."}
-        } else {$item.database_inventory_state="SKIPPED_NOT_LISTENING"}
+        } elseif (-not $item.tcp_ready) {$item.database_inventory_state="SKIPPED_NOT_LISTENING"}
+        else {$item.database_inventory_state="SKIPPED_FOREIGN_LISTENER"}
     } else {$item.database_inventory_state="mongosh.exe_not_found_at_configured_path"}
     Add-Result $item
 } catch { Add-Result ([ordered]@{name="mongodb";state="ERROR";error=$_.Exception.Message}) }
@@ -61,9 +64,11 @@ try {
     $port=Get-RedisConfigPort -ConfigPath $RedisConfig
     $targets=@(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $RedisConfig)
     $owners=Get-PortOwner $port
-    $item=[ordered]@{name="redis";port=$port;executable=$redisExePath;config_file=$(if($RedisConfig){$RedisConfig}else{$null});process_ids=@($targets | ForEach-Object {$_.ProcessId});listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
+    $targetIds=@($targets | ForEach-Object {[int]$_.ProcessId})
+    $targetOwnsListener=@($owners | Where-Object {$_ -in $targetIds}).Count -gt 0
+    $item=[ordered]@{name="redis";port=$port;executable=$redisExePath;config_file=$(if($RedisConfig){$RedisConfig}else{$null});process_ids=$targetIds;listener_process_ids=$owners;target_listener_match=$targetOwnsListener;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
     if (Test-Path -LiteralPath $RedisCliExe -PathType Leaf) {
-        if ($item.tcp_ready) {
+        if ($item.tcp_ready -and $item.target_listener_match) {
             $server=& $RedisCliExe -h 127.0.0.1 -p $port INFO server 2>&1;$serverExit=$LASTEXITCODE
             $persist=& $RedisCliExe -h 127.0.0.1 -p $port INFO persistence 2>&1;$persistExit=$LASTEXITCODE
             $size=& $RedisCliExe -h 127.0.0.1 -p $port DBSIZE 2>&1;$sizeExit=$LASTEXITCODE
@@ -73,7 +78,8 @@ try {
                 $item.persistence_info=@($persist | Where-Object {$_ -match '^(loading|rdb_changes_since_last_save|rdb_last_save_time|aof_enabled|aof_rewrite_in_progress):'} | ForEach-Object {[string]$_})
                 $item.dbsize=@($size | ForEach-Object {[string]$_})
             } else {$item.metadata_state="AUTH_OR_QUERY_FAILED";$item.error="redis-cli returned non-zero; raw output omitted."}
-        } else {$item.metadata_state="SKIPPED_NOT_LISTENING"}
+        } elseif (-not $item.tcp_ready) {$item.metadata_state="SKIPPED_NOT_LISTENING"}
+        else {$item.metadata_state="SKIPPED_FOREIGN_LISTENER"}
     } else {$item.metadata_state="redis-cli.exe_not_found_at_configured_path"}
     Add-Result $item
 } catch { Add-Result ([ordered]@{name="redis";state="ERROR";error=$_.Exception.Message}) }
