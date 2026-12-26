@@ -39,6 +39,20 @@ $redisPort=Get-RedisConfigPort -ConfigPath $redisConfigPath
 $mongoService=if($SkipMongo){$null}else{Get-OptionalService $MongoServiceName '^(MongoDB|MongoDBServer)$'}
 $redisService=if($SkipRedis){$null}else{Get-OptionalService $RedisServiceName '^(Redis|RedisServer|Memurai)$'}
 function Get-MongoTargets { @(Get-MongoTargetProcesses -ExecutablePath $mongoExePath -ConfigPath $mongoConfigPath) }
+function Assert-ServiceImage([object]$Service,[string]$Exe,[string]$Config,[string]$Label) {
+    if(-not $Service){return}
+    $svc=Get-CimInstance Win32_Service -Filter "Name='$($Service.Name)'" -ErrorAction Stop
+    $image=[string]$svc.PathName
+    if([string]::IsNullOrWhiteSpace($image) -or $image.IndexOf($Exe,[StringComparison]::OrdinalIgnoreCase) -lt 0){
+        throw "$Label Windows service ImagePath does not reference the configured executable; refusing service operation."
+    }
+    if($Config -and $image.IndexOf($Config,[StringComparison]::OrdinalIgnoreCase) -lt 0){
+        throw "$Label Windows service ImagePath does not reference the configured config file; refusing service operation."
+    }
+    if($Label -eq "Redis" -and -not $Config -and $image -match '\.conf\b'){
+        throw "Redis Windows service ImagePath specifies a config file but -RedisConfig was not supplied; refusing to manage an unidentified instance."
+    }
+}
 function Get-RedisTargets { @(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $redisConfigPath) }
 function Assert-NoForeignListener([int]$Port,[object[]]$Targets,[string]$Label) {
     $owners=@(Get-TcpListenerOwner -Port $Port);$ids=@($Targets | ForEach-Object {[int]$_.ProcessId})
@@ -51,6 +65,7 @@ function Start-ManagedDatabase {
     Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
     if($targets.Count -eq 0){
         if($Service){
+            Assert-ServiceImage -Service $Service -Exe $Exe -Config $Config -Label $Label
             Start-Service -Name $Service.Name
         } elseif($Label -eq "MongoDB"){
             $args='--config "'+$Config+'"'
@@ -80,6 +95,7 @@ function Stop-ManagedDatabase {
     Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
     $ids=@($targets|ForEach-Object{[int]$_.ProcessId})
     if($Service){
+        Assert-ServiceImage -Service $Service -Exe $(if($Kind -eq "mongo"){$mongoExePath}else{$redisExePath}) -Config $(if($Kind -eq "mongo"){$mongoConfigPath}else{$redisConfigPath}) -Label $Label
         $svcCim=Get-CimInstance Win32_Service -Filter "Name='$($Service.Name)'" -ErrorAction SilentlyContinue
         if($svcCim -and $svcCim.ProcessId -notin $ids){throw "$Label Windows service PID does not match configured executable/config process; refusing stop."}
         Stop-Service -Name $Service.Name
