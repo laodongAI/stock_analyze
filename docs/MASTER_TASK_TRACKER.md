@@ -1739,8 +1739,8 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 **已提交文件（均直接进入 main）：**
 - `scripts/db/_common.ps1`（`d527803253bedbe7826e4b1e6cf8fcc6a25f659a`）：按 my.ini 的 `[mysqld]` / `[server]` 段解析端口、datadir、错误日志、PID 文件；提供精确进程识别和 TCP 探测。
 - `scripts/db/status_mysql.ps1`（`b2563706377e5efd4d7539ac2efd4d608bd775a0`）：输出目标进程、监听 PID、端口、datadir、日志和同一服务段重复选项。
-- `scripts/db/start_mysql.ps1`（`5ed86956af0b5d0b250f225f733d7ea0e2f59dc3`）：按用户给定的 mysqld.exe + my.ini 启动；目标实例已运行则跳过；端口被其他 PID 占用则 fail-closed；要求监听 PID 对应目标进程。
-- `scripts/db/stop_mysql.ps1`（`dc8b6e74971648aa4b01aca4630326c0cabffbcc`）：只对精确识别的目标实例请求 `mysqladmin shutdown`；不使用强制结束进程。默认交互式密码提示，也支持 mysql_config_editor login-path。
+- `scripts/db/start_mysql.ps1`（`ede2a8400c8ed3f343a90a08b2a010061d46cb2f`）：按用户给定的 mysqld.exe + my.ini 启动；目标实例已运行则跳过；端口被其他 PID 占用则 fail-closed；要求监听 PID 对应目标进程。
+- `scripts/db/stop_mysql.ps1`（`a41e1759a2770286348d2fb3dc41e9d7f24f7712`）：只对精确识别的目标实例请求 `mysqladmin shutdown`；不使用强制结束进程。默认交互式密码提示，也支持 mysql_config_editor login-path。
 - `scripts/db/manage_database_services.ps1`（`d69fabda205ad2746b5dea0cd003046c3423f820`）：统一 status/start/stop；MySQL → MongoDB → Redis 启动，反向停止；MongoDB/Redis 只按明确 Windows 服务名识别，不能安全识别时跳过并报告，不猜测可执行文件或运行未知脚本。
 - `scripts/db/audit_database_environment.ps1`（`4f17ac571858e73e70012ddd27532ef7045625bd`）：只读采集 MySQL、MongoDB、Redis 连接与元数据；MySQL 可通过只读 login-path 查询版本、数据库表引擎分布；MongoDB 只查询 listDatabases/hello；Redis 只查询 INFO/DBSIZE，不读 key 名和值。
 - `scripts/db/README.md`（`e41ee98e616464804b17cec053c3c50936e7f3fc`）：使用说明、认证建议和边界。
@@ -1759,3 +1759,6 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | DB-SVC-01 MySQL 启停与状态识别 | 待本地验收 | 用户执行 status/start/stop，检查目标 PID、端口归属、正常关闭 |
 | DB-SVC-02 MongoDB/Redis 统一启停 | 部分完成 | 确认本机服务名或提供既有脚本路径/内容后，补齐脚本型服务适配 |
 | DB-AUDIT-01 MySQL/MongoDB/Redis 只读环境审计 | 待本地验收 | 配置只读连接后运行脚本并审阅报告 |
+
+
+**2026-12-26 安全复核补丁：** `start_mysql.ps1` 现在发现任何未能按指定配置识别的其他 `mysqld.exe` 进程时都会拒绝再启动，避免未知实例/共享 datadir 下重复拉起；`stop_mysql.ps1` 在发送 shutdown 前必须确认 3306 监听 PID 属于本脚本识别的目标实例，避免对同端口的其他实例发出关闭命令。更新提交：`ede2a8400c8ed3f343a90a08b2a010061d46cb2f`、`a41e1759a2770286348d2fb3dc41e9d7f24f7712`。
