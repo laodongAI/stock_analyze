@@ -1730,3 +1730,32 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - “买点观察/卖点观察”来自结构拐点，不能当作已执行策略信号或成交。真实成交标记必须以后续真实账本 Fill 为唯一证据源。
 - 继续顺序：先本机执行定向测试和前端 build；再做风险页面视觉与真实客户端无委托冒烟；修复失败后才标记相应任务已完成。既有 P0 数据库迁移门禁与交易账本审计顺序不变。
 
+
+
+### 2026-12-26 本机数据库服务管理与只读审计工具（DB-SVC / DB-AUDIT）
+
+**实施范围：** 新增 `scripts/db/` 本机 PowerShell 工具；只面向开发机服务进程和元数据审计，不触及业务数据、数据库结构或迁移。
+
+**已提交文件（均直接进入 main）：**
+- `scripts/db/_common.ps1`（`d527803253bedbe7826e4b1e6cf8fcc6a25f659a`）：按 my.ini 的 `[mysqld]` / `[server]` 段解析端口、datadir、错误日志、PID 文件；提供精确进程识别和 TCP 探测。
+- `scripts/db/status_mysql.ps1`（`b2563706377e5efd4d7539ac2efd4d608bd775a0`）：输出目标进程、监听 PID、端口、datadir、日志和同一服务段重复选项。
+- `scripts/db/start_mysql.ps1`（`5ed86956af0b5d0b250f225f733d7ea0e2f59dc3`）：按用户给定的 mysqld.exe + my.ini 启动；目标实例已运行则跳过；端口被其他 PID 占用则 fail-closed；要求监听 PID 对应目标进程。
+- `scripts/db/stop_mysql.ps1`（`dc8b6e74971648aa4b01aca4630326c0cabffbcc`）：只对精确识别的目标实例请求 `mysqladmin shutdown`；不使用强制结束进程。默认交互式密码提示，也支持 mysql_config_editor login-path。
+- `scripts/db/manage_database_services.ps1`（`d69fabda205ad2746b5dea0cd003046c3423f820`）：统一 status/start/stop；MySQL → MongoDB → Redis 启动，反向停止；MongoDB/Redis 只按明确 Windows 服务名识别，不能安全识别时跳过并报告，不猜测可执行文件或运行未知脚本。
+- `scripts/db/audit_database_environment.ps1`（`4f17ac571858e73e70012ddd27532ef7045625bd`）：只读采集 MySQL、MongoDB、Redis 连接与元数据；MySQL 可通过只读 login-path 查询版本、数据库表引擎分布；MongoDB 只查询 listDatabases/hello；Redis 只查询 INFO/DBSIZE，不读 key 名和值。
+- `scripts/db/README.md`（`e41ee98e616464804b17cec053c3c50936e7f3fc`）：使用说明、认证建议和边界。
+
+**本机环境已知输入：** MySQL Server `D:\Program Files\MySQL\MySQL Server 8.3\bin\mysqld.exe`；配置 `F:\mysql_data\my.ini`；端口 3306；datadir `F:/mysql_data\Data`；log-error `DESKTOP-TN903P3.err`。my.ini 有两处 port 行，脚本按服务段解析，不把不同配置段误判为重复。
+
+**尚未完成 / 验收门禁：**
+1. 用户需在 Windows 本机执行 status/start/stop 的安全冒烟，确认启动后目标 PID、监听 PID 与错误日志路径；停止必须正常退出。
+2. MongoDB / Redis 的本机既有管理脚本路径尚未从当前仓库的 `scripts/` 目录清单中识别；统一管理器目前只支持精确 Windows 服务名。若用户通过脚本启动，需回传脚本路径/内容，再纳入显式配置，不能猜测调用参数。
+3. 需要配置 MySQL 只读审计 login-path；MongoDB/Redis 若启用认证，需后续设计安全凭据接入。未认证/客户端缺失会显示 skipped/error，不代表无数据库。
+4. 用户执行 `audit_database_environment.ps1` 并回传 JSON/TXT；核对数据库清单、存储引擎、MongoDB standalone/replica 信息和 Redis 持久化状态。
+5. 本轮未在用户机器运行脚本，未运行 pytest/build/Actions；未安装 PostgreSQL、未执行 DDL/迁移、未改 SQLite 或业务表。
+
+| 子任务 | 当前状态 | 下一步 |
+|---|---|---|
+| DB-SVC-01 MySQL 启停与状态识别 | 待本地验收 | 用户执行 status/start/stop，检查目标 PID、端口归属、正常关闭 |
+| DB-SVC-02 MongoDB/Redis 统一启停 | 部分完成 | 确认本机服务名或提供既有脚本路径/内容后，补齐脚本型服务适配 |
+| DB-AUDIT-01 MySQL/MongoDB/Redis 只读环境审计 | 待本地验收 | 配置只读连接后运行脚本并审阅报告 |
