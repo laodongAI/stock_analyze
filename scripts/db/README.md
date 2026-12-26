@@ -53,3 +53,31 @@ MongoDB 使用 mongosh 读取 listDatabases/hello 元数据；Redis 使用 redis
 - data_cache/database_audit/database_environment_audit.txt
 
 脚本不创建数据库/表，不运行迁移，不改 SQLite，不执行 PostgreSQL 操作。
+
+
+## MongoDB 7.0 / Redis 3.2.100（显式路径与非服务进程）
+
+默认路径来自用户提供的本机安装位置：
+
+- MongoDB Server：D:\Program Files\MongoDB\Server\7.0\bin\mongod.exe
+- MongoDB 配置：D:\Program Files\MongoDB\Server\7.0\bin\mongod.cfg
+- MongoDB Shell：D:\Program Files\MongoDB\Server\7.0\bin\mongosh.exe（如未安装在此路径，可用 -MongoShellExe 指定）
+- Redis Server：D:\tools\Redis-x64-3.2.100\redis-server.exe
+- Redis CLI：D:\tools\Redis-x64-3.2.100\redis-cli.exe
+- Redis 配置：尚未确认；-RedisConfig 默认为空，不会猜测文件路径。
+
+审计使用 MongoDB/Redis 的绝对路径，不依赖 PATH。MongoDB 通过目标 mongod.exe --version 获取版本，并从 mongod.cfg 读取端口；mongosh 可用且服务监听时，只查询 listDatabases(nameOnly) 和 hello 元数据。Redis 通过同目录 redis-cli.exe 查询 INFO server、INFO persistence、DBSIZE，不读取 key 名和值。
+
+统一管理器支持 Windows 服务及非服务进程。非服务启动按显式 executable/config 执行；状态与启停前后均核对可执行文件路径、命令行配置路径和端口监听 PID。正常停止分别使用 MongoDB admin shutdown 和 Redis SHUTDOWN，不调用 Stop-Process。若认证未配置或服务端要求密码，优雅关闭可能失败；脚本不把密码放入命令行，也不强杀进程。
+
+常用命令：
+
+    .\scripts\db\manage_database_services.ps1 -Action status
+    .\scripts\db\manage_database_services.ps1 -Action start
+    .\scripts\db\manage_database_services.ps1 -Action stop
+
+Redis 如果使用配置文件，必须显式传入：
+
+    .\scripts\db\manage_database_services.ps1 -Action status -RedisConfig "完整配置文件路径"
+
+首次只执行 -Action status 并核对进程 PID 与监听 PID；不要直接把首次 start/stop 当作验收。代码提交不代表本机 PowerShell 5.1 验收通过。
