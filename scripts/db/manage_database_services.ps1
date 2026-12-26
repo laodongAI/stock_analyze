@@ -63,6 +63,14 @@ function Start-ManagedDatabase {
     param([string]$Label,[string]$Exe,[string]$Config,[int]$Port,[object]$Service,[scriptblock]$GetTargets)
     $targets=@(& $GetTargets)
     Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
+    $processName=if($Label -eq "MongoDB"){"mongod.exe"}else{"redis-server.exe"}
+    $knownIds=@($targets | ForEach-Object {[int]$_.ProcessId})
+    $sameNameProcesses=@(Get-CimInstance Win32_Process -Filter "Name='$processName'" -ErrorAction SilentlyContinue)
+    $unknownInstances=@($sameNameProcesses | Where-Object {[int]$_.ProcessId -notin $knownIds})
+    if($unknownInstances.Count -gt 0){
+        $unknownIds=@($unknownInstances | ForEach-Object {[int]$_.ProcessId})
+        throw "$Label has other unverified process instance(s): PID $($unknownIds -join ','). Refusing to launch a second instance."
+    }
     if($targets.Count -eq 0){
         if($Service){
             Assert-ServiceImage -Service $Service -Exe $Exe -Config $Config -Label $Label
