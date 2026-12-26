@@ -9,6 +9,11 @@ $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root "data_cache\database_audit" }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+function Get-ApplicationPath([string]$Name) {
+    $command = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $command) { return $null }
+    return $command.Path
+}
 $results = [ordered]@{generated_at=(Get-Date).ToString("o");host=$env:COMPUTERNAME;safety="READ_ONLY_NO_DDL_NO_MIGRATION_NO_DATA_CHANGES";services=@()}
 function Add-Result($value) { $script:results.services += $value }
 function Get-PortOwner([int]$port) { @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique) }
@@ -30,8 +35,8 @@ try {
 } catch { Add-Result ([ordered]@{name="mysql";state="ERROR";error=$_.Exception.Message}) }
 try {
     $port=27017;$owners=Get-PortOwner $port
-    $mongoExe=(Get-Command mongod.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-    $shell=(Get-Command mongosh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    $mongoExe=Get-ApplicationPath "mongod.exe"
+    $shell=Get-ApplicationPath "mongosh.exe"
     $item=[ordered]@{name="mongodb";port=$port;listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);deployment_mode="UNKNOWN";database_inventory_state="SKIPPED"}
     if ($mongoExe) { $v=& $mongoExe --version 2>&1 | Select-Object -First 2;$item.version_output=@($v | ForEach-Object {[string]$_}) } else {$item.version_state="mongod.exe_not_on_PATH"}
     if ($item.tcp_ready -and $shell) {
@@ -39,12 +44,12 @@ try {
         $out=& $shell "mongodb://127.0.0.1:$port/admin" --quiet --eval $js 2>&1
         if ($LASTEXITCODE -eq 0) {$item.database_inventory_state="SUCCESS";$item.metadata_output=@($out | ForEach-Object {[string]$_})}
         else {$item.database_inventory_state="AUTH_OR_QUERY_FAILED";$item.error="mongosh returned non-zero; output omitted."}
-    }
+    } elseif ($item.tcp_ready -and -not $shell) { $item.database_inventory_state="mongosh.exe_not_on_PATH" }
     Add-Result $item
 } catch { Add-Result ([ordered]@{name="mongodb";state="ERROR";error=$_.Exception.Message}) }
 try {
     $port=6379;$owners=Get-PortOwner $port
-    $cli=(Get-Command redis-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    $cli=Get-ApplicationPath "redis-cli.exe"
     $item=[ordered]@{name="redis";port=$port;listener_process_ids=$owners;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
     if ($cli -and $item.tcp_ready) {
         $server=& $cli -h 127.0.0.1 -p $port INFO server 2>&1
