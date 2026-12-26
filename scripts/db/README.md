@@ -1,0 +1,55 @@
+# 本机数据库服务管理与只读审计
+
+本目录仅用于本机 Windows 开发环境。
+
+## 已知 MySQL 配置
+
+- Server: D:\Program Files\MySQL\MySQL Server 8.3\bin\mysqld.exe
+- Option file: F:\mysql_data\my.ini
+- Data directory: F:\mysql_data\Data
+- Port: 3306
+- Error log option: DESKTOP-TN903P3.err
+
+_common.ps1 只解析 my.ini 的 [mysqld] / [server] 配置段，忽略 [client] 等段落。因此不同段中的两个 port=3306 不会被误判为重复；同一服务段中的重复选项会在状态报告中显示。
+
+## MySQL
+
+运行以下命令：
+
+    .\scripts\db\status_mysql.ps1
+    .\scripts\db\start_mysql.ps1
+    .\scripts\db\stop_mysql.ps1
+
+启动使用 --defaults-file，不重复启动已识别的目标进程；端口被其他 PID 占用时拒绝启动。停止只通过 mysqladmin shutdown 请求正常关闭，不使用 Stop-Process -Force。默认交互式提示 root 密码；如已配置 mysql_config_editor login-path，可传入 -LoginPath 名称。
+
+## 统一服务管理
+
+    .\scripts\db\manage_database_services.ps1 -Action status
+    .\scripts\db\manage_database_services.ps1 -Action start
+    .\scripts\db\manage_database_services.ps1 -Action stop
+
+MySQL 使用上述精确路径。MongoDB / Redis 当前只自动识别名称匹配的 Windows 服务（MongoDB、Redis、Memurai）；不会猜测用户本机脚本路径，也不会按端口强制结束进程。服务名不同时可显式传入：
+
+    .\scripts\db\manage_database_services.ps1 -Action start -MongoServiceName "实际 MongoDB 服务名" -RedisServiceName "实际 Redis 服务名"
+
+如果 MongoDB 或 Redis 不是 Windows 服务，管理器会报告未配置或 LISTENING_UNMANAGED 并跳过。需先审查既有 .bat/.cmd/.ps1 管理脚本，再将真实路径和参数契约纳入，不能自动执行未知脚本。
+
+启动顺序：MySQL → MongoDB → Redis。停止顺序：Redis → MongoDB → MySQL。停止数据库前应先人工停止使用它们的应用进程。
+
+## 只读环境审计
+
+可选配置 MySQL 审计 login-path（在本机执行，按 MySQL 客户端提示输入密码，不要把密码放在命令行）：
+
+    & "D:\Program Files\MySQL\MySQL Server 8.3\bin\mysql_config_editor.exe" set --login-path=stock-analyze-audit --host=127.0.0.1 --user=只读审计账号 --password
+
+建议该账号只有读取 information_schema 和目标库元数据所需权限。然后执行：
+
+    .\scripts\db\audit_database_environment.ps1
+
+MongoDB 使用 mongosh 读取 listDatabases/hello 元数据；Redis 使用 redis-cli INFO 与 DBSIZE，不读取 key 名称和值。客户端缺失或认证失败会明确标记为跳过/失败，不会输出凭据。
+
+报告：
+- data_cache/database_audit/database_environment_audit.json
+- data_cache/database_audit/database_environment_audit.txt
+
+脚本不创建数据库/表，不运行迁移，不改 SQLite，不执行 PostgreSQL 操作。
