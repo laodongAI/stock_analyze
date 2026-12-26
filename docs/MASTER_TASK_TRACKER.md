@@ -1765,3 +1765,6 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 
 **2026-12-26 DB-AUDIT-01 PowerShell 5.1 编码兼容修正：** 用户首次执行 `audit_database_environment.ps1` 时，在末尾中文 `Write-Host` 字符串处发生 ParserError（字符串缺少终止符）；审计主体尚未运行。已将两条控制台提示改为 ASCII 文本，避免 Windows PowerShell 5.1 对无 BOM UTF-8 脚本的本地代码页解码影响提示字符串。提交：`aee3333d2e69b5ede63d11cb1ca5abe16a498308`。该修改尚未经过用户本机复验；仍需重新拉取 main 后运行脚本并审阅报告。该错误不能视为数据库服务故障或审计结果。
+
+
+**2026-12-26 DB-AUDIT-01 首轮本机报告与可执行文件发现修复：** 用户回传 `database_environment_audit.json/.txt`（生成时间 `2026-12-26T13:37:39+08:00`）。MySQL 配置识别成功，3306 无监听/目标进程，在线 SQL inventory 未执行；MongoDB 与 Redis 两项均因脚本将 `Get-Command` 结果读取为不存在的 `.Source` 属性而进入 ERROR，故二者运行状态仍未知。已在 main 增加 `Get-ApplicationPath`，限定发现 Application 命令并读取 `.Path`，并为 mongosh 缺失增加明确状态；替换所有旧 `.Source` 访问。修复提交：`02c61bc4e85aa22f90b2db0cb941fb8676f287e8`。GitHub 源码回读确认三处调用均已替换且无旧 `.Source`。**尚未在 Windows PowerShell 5.1 本机执行复验**；DB-AUDIT-01 仍待重新拉取 main、运行脚本并审阅第二轮报告。此报告不证明 MongoDB/Redis 未安装或未运行。
