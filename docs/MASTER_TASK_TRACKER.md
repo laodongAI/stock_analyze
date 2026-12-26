@@ -1762,3 +1762,6 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 
 **2026-12-26 安全复核补丁：** `start_mysql.ps1` 现在发现任何未能按指定配置识别的其他 `mysqld.exe` 进程时都会拒绝再启动，避免未知实例/共享 datadir 下重复拉起；`stop_mysql.ps1` 在发送 shutdown 前必须确认 3306 监听 PID 属于本脚本识别的目标实例，避免对同端口的其他实例发出关闭命令。更新提交：`ede2a8400c8ed3f343a90a08b2a010061d46cb2f`、`a41e1759a2770286348d2fb3dc41e9d7f24f7712`。
+
+
+**2026-12-26 DB-AUDIT-01 PowerShell 5.1 编码兼容修正：** 用户首次执行 `audit_database_environment.ps1` 时，在末尾中文 `Write-Host` 字符串处发生 ParserError（字符串缺少终止符）；审计主体尚未运行。已将两条控制台提示改为 ASCII 文本，避免 Windows PowerShell 5.1 对无 BOM UTF-8 脚本的本地代码页解码影响提示字符串。提交：`aee3333d2e69b5ede63d11cb1ca5abe16a498308`。该修改尚未经过用户本机复验；仍需重新拉取 main 后运行脚本并审阅报告。该错误不能视为数据库服务故障或审计结果。
