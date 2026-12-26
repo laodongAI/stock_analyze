@@ -64,7 +64,7 @@ MongoDB 使用 mongosh 读取 listDatabases/hello 元数据；Redis 使用 redis
 - MongoDB Shell：D:\Program Files\MongoDB\Server\7.0\bin\mongosh.exe（如未安装在此路径，可用 -MongoShellExe 指定）
 - Redis Server：D:\tools\Redis-x64-3.2.100\redis-server.exe
 - Redis CLI：D:\tools\Redis-x64-3.2.100\redis-cli.exe
-- Redis 配置：尚未确认；-RedisConfig 默认为空，不会猜测文件路径。
+- Redis 配置：优先自动识别安装目录中的 `redis.windows.conf`、`redis.conf`、`redis.windows-service.conf`；若都不存在，运行 `ensure_redis_config.ps1` 创建本地配置。
 
 审计使用 MongoDB/Redis 的绝对路径，不依赖 PATH。MongoDB 通过目标 mongod.exe --version 获取版本，并从 mongod.cfg 读取端口；mongosh 可用且服务监听时，只查询 listDatabases(nameOnly) 和 hello 元数据。Redis 通过同目录 redis-cli.exe 查询 INFO server、INFO persistence、DBSIZE，不读取 key 名和值。
 
