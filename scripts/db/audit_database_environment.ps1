@@ -75,7 +75,7 @@ foreach ($service in $results.services) {
     $lines += ""
 }
 Set-Content -LiteralPath $txtPath -Value $lines -Encoding UTF8
-Write-Host "只读审计报告已生成："
+Write-Host "Read-only audit report generated:"
 Write-Host $jsonPath
 Write-Host $txtPath
-Write-Host "不会执行 DDL/迁移、写业务表、读取 Redis key 值或 MongoDB 文档内容。"
+Write-Host "Safety: no DDL, migrations, business-table writes, Redis key reads, or MongoDB document reads."
