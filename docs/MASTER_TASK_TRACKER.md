@@ -1776,19 +1776,19 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - MongoDB：D:\Program Files\MongoDB\Server\7.0\bin\mongod.exe
 - MongoDB 配置：D:\Program Files\MongoDB\Server\7.0\bin\mongod.cfg
 - Redis：D:\tools\Redis-x64-3.2.100\redis-server.exe
-- Redis 配置文件路径尚未提供；本轮保留可选 -RedisConfig，空值按 Redis 默认配置启动，不猜测配置文件。
+- 用户确认 Redis 当前没有配置文件；已新增 `scripts/db/ensure_redis_config.ps1`，先查找安装目录标准配置，若不存在则创建受限本机配置。
 
 **本轮实现：**
 1. _common.ps1 增加 MongoDB/Redis 可执行文件解析、配置端口读取、按 executable path + 命令行配置路径识别目标进程、等待目标 PID 成为端口监听 PID 的通用函数。
 2. audit_database_environment.ps1 改为使用 MongoDB/Redis 显式绝对路径；MongoDB 通过目标 mongod.exe 执行 --version 并读取 mongod.cfg 端口；Redis 通过安装目录的 redis-cli.exe 查询 INFO server、INFO persistence、DBSIZE。审计仍不读取 Redis key 或 MongoDB document。
 3. manage_database_services.ps1 增加显式路径参数，支持 Windows 服务及非 Windows 服务进程；状态、启动、停止均核验进程 executable、命令行配置与端口 PID。停止使用 MongoDB admin shutdown / Redis SHUTDOWN；不调用强制结束进程。
-4. README 增加默认路径、Redis 配置参数说明、认证限制和首次仅执行 status 的验收步骤。
+4. README 增加默认路径、Redis 配置自动发现/初始化、认证限制和首次仅执行 status 的验收步骤。
 
 **安全与验收边界：**
 - 本轮只修改脚本/文档；没有启动或停止任何数据库，没有连接并修改业务数据，没有 DDL/迁移，没有读取 MongoDB 文档或 Redis key。
 - Windows 服务若其实际 ImagePath/配置与指定路径不一致，进程身份校验会阻止误停；需先审查真实服务配置再适配。
 - MongoDB Shell 和 Redis CLI 默认不传密码。若实例启用认证，graceful shutdown 可能失败；不能把认证失败解释为服务停止。
-- Redis 配置路径尚未确认；空配置仅适用于用户确实以 Redis 默认参数运行的情形。若现有 Redis 进程实际带其他配置参数，目标进程识别会拒绝将其视为本脚本实例。
+- 初始版本未配置 Redis 文件；本轮已改为标准配置自动发现，且管理器在未找到配置时 fail-closed，不再无配置启动。首次创建的配置尚待用户检查并验收。
 - 所有代码尚待用户 Windows PowerShell 5.1 本机验收；助手没有运行 pytest、服务启动/停止或 GitHub Actions。
 
 | 子任务 | 状态 | 验收 |
@@ -1802,3 +1802,29 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 
 **重复实例保护补充：** MongoDB/Redis 启动前，除检查目标端口监听 PID 外，还会枚举同名服务进程；只要存在无法按显式 executable/config 识别的实例，就拒绝再启动第二实例。提交：2bf6d1533494a3e9d4dc7442d32bc33aed61dd85。该门禁是 fail-closed，不会终止或接管未知实例。
+
+
+**2026-12-26 Redis 配置文件初始化与自动发现补充（用户确认当前无配置文件）：**
+
+用户确认 Redis 3.2.100 安装目录为 `D:\tools\Redis-x64-3.2.100`，目前没有配置文件。已在 main 增加：
+- `scripts/db/ensure_redis_config.ps1`：先查找 `redis.windows.conf`、`redis.conf`、`redis.windows-service.conf`，发现现有文件只选择、不覆盖；均不存在时才在 Redis 安装目录创建 `redis.windows.conf` 和 `data` 目录。新配置只绑定 `127.0.0.1`、端口 6379，启用 RDB 快照，AOF 关闭，日志和数据放在安装目录，不启动 Redis。
+- `scripts/db/_common.ps1`：增加 `Resolve-RedisConfigPath`，按显式路径或安装目录标准文件名解析配置。
+- `scripts/db/manage_database_services.ps1`：自动发现配置；没有配置时 fail-closed 并提示先运行初始化脚本，不再以空参数启动 Redis。
+- `scripts/db/audit_database_environment.ps1`：自动发现已有配置；尚无配置时仍按默认 6379 做只读状态检查，不写配置、不启动服务。
+- `scripts/db/README.md`：记录配置发现和初始化行为。
+
+本轮提交均直接进入 main：
+- `09ba8e02bb413afc89c903739c85e2fbf8b36157` — Redis 配置路径自动发现函数。
+- `cfecf38fdbcbe0feedbd5ef0634c36b4089c8cd3` — 新增安全配置发现/初始化脚本。
+- `d6280b83ea6195338bc16116930dde69897c28bd` — 只读审计自动发现 Redis 配置。
+- `0fa7028e089de43ebc883ca53cce41c3477c6387` — 统一管理器要求明确配置并自动发现。
+- `d40911772aaa824fa154ab4b6be9ee64f72cde4e` — README 更新。
+
+**本机审计证据：** 用户上传的第二轮报告（2026-12-26 15:00:15）显示 MongoDB 7.0.8 版本读取成功，27017 无监听；mongosh 在配置路径未找到，因此 database inventory 未执行。Redis 6379 无监听，元数据状态为 `SKIPPED_NOT_LISTENING`；报告未证明 Redis CLI 缺失。MySQL 3306 无监听，SQL inventory 因 login-path/client 条件跳过。报告标记 `READ_ONLY_NO_DDL_NO_MIGRATION_NO_DATA_CHANGES`。
+
+**未完成与验收门禁：**
+1. 用户拉取最新 main 后先执行 `ensure_redis_config.ps1`，检查其输出的配置路径、127.0.0.1 绑定、6379 端口、RDB 数据目录；该脚本只创建本地配置/目录，不启动 Redis。
+2. 再执行 `manage_database_services.ps1 -Action status` 和只读审计，确认 Redis config_file 已识别；仍不启动任何数据库。
+3. MongoDB mongosh 实际安装路径待用户确认；不得把 mongosh 缺失解释为 MongoDB 服务不可用。
+4. 单服务 Redis/MongoDB 启停验收仍需用户明确执行；启动前再次核对配置、数据目录和端口归属。没有用户本机输出前，所有 DB-SVC/DB-AUDIT 任务仍标记为“代码已实现、待本机验收”。
+5. 未执行数据库启动/停止、未读取 Redis key 或 MongoDB document、未执行 DDL/迁移、未安装 PostgreSQL；助手未运行用户本机测试或服务操作。
