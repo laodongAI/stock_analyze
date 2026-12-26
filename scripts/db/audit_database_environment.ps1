@@ -61,12 +61,13 @@ try {
 try {
     . (Join-Path $PSScriptRoot "_common.ps1")
     $redisExePath=Resolve-DatabaseExecutable -Path $RedisServerExe -Label "Redis server"
-    $port=Get-RedisConfigPort -ConfigPath $RedisConfig
-    $targets=@(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $RedisConfig)
+    $redisConfigPath=Resolve-RedisConfigPath -ConfigPath $RedisConfig -ServerExecutablePath $redisExePath
+    $port=Get-RedisConfigPort -ConfigPath $redisConfigPath
+    $targets=@(Get-RedisTargetProcesses -ExecutablePath $redisExePath -ConfigPath $redisConfigPath)
     $owners=Get-PortOwner $port
     $targetIds=@($targets | ForEach-Object {[int]$_.ProcessId})
     $targetOwnsListener=@($owners | Where-Object {$_ -in $targetIds}).Count -gt 0
-    $item=[ordered]@{name="redis";port=$port;executable=$redisExePath;config_file=$(if($RedisConfig){$RedisConfig}else{$null});process_ids=$targetIds;listener_process_ids=$owners;target_listener_match=$targetOwnsListener;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
+    $item=[ordered]@{name="redis";port=$port;executable=$redisExePath;config_file=$redisConfigPath;process_ids=$targetIds;listener_process_ids=$owners;target_listener_match=$targetOwnsListener;tcp_ready=(Test-TcpPort -Port $port);metadata_state="SKIPPED"}
     if (Test-Path -LiteralPath $RedisCliExe -PathType Leaf) {
         if ($item.tcp_ready -and $item.target_listener_match) {
             $server=& $RedisCliExe -h 127.0.0.1 -p $port INFO server 2>&1;$serverExit=$LASTEXITCODE
