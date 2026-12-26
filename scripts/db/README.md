@@ -81,3 +81,6 @@ Redis 如果使用配置文件，必须显式传入：
     .\scripts\db\manage_database_services.ps1 -Action status -RedisConfig "完整配置文件路径"
 
 首次只执行 -Action status 并核对进程 PID 与监听 PID；不要直接把首次 start/stop 当作验收。代码提交不代表本机 PowerShell 5.1 验收通过。
+
+
+安全补充：即使检测到同名 Windows 服务，也会先核对服务 ImagePath 是否指向配置的 executable/config；停止前还必须确认该目标进程确实拥有配置端口的监听 PID。只读审计也只有在目标进程拥有监听 PID 时才查询对应 MongoDB/Redis 元数据，避免把其他程序占用的端口误认成目标数据库。
