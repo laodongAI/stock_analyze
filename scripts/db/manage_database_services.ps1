@@ -94,6 +94,8 @@ function Stop-ManagedDatabase {
     }
     Assert-NoForeignListener -Port $Port -Targets $targets -Label $Label
     $ids=@($targets|ForEach-Object{[int]$_.ProcessId})
+    $ownersNow=@(Get-TcpListenerOwner -Port $Port)
+    if(@($ownersNow|Where-Object{$_ -in $ids}).Count -eq 0){throw "$Label target process exists but does not own the configured listener on port $Port; refusing shutdown."}
     if($Service){
         Assert-ServiceImage -Service $Service -Exe $(if($Kind -eq "mongo"){$mongoExePath}else{$redisExePath}) -Config $(if($Kind -eq "mongo"){$mongoConfigPath}else{$redisConfigPath}) -Label $Label
         $svcCim=Get-CimInstance Win32_Service -Filter "Name='$($Service.Name)'" -ErrorAction SilentlyContinue
