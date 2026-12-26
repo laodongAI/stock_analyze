@@ -9,8 +9,13 @@ $ErrorActionPreference = "Stop"
 $config = Get-MySqlConfig -IniPath $MyIni
 $exe = Get-MySqlExecutable -Path $MySqlExe
 $owners = @(Get-TcpListenerOwner -Port $config.Port)
+$allMySqlProcesses = @(Get-CimInstance Win32_Process -Filter "Name='mysqld.exe'" -ErrorAction SilentlyContinue)
 $processes = @(Get-MySqlTargetProcesses -ExecutablePath $exe -IniPath $config.IniPath)
 $targetPids = @($processes | ForEach-Object { [int]$_.ProcessId })
+$otherMySqlPids = @($allMySqlProcesses | Where-Object { $_.ProcessId -notin $targetPids } | ForEach-Object { [int]$_.ProcessId })
+if ($otherMySqlPids.Count -gt 0) {
+    throw "检测到其他 mysqld.exe 实例（PID: $($otherMySqlPids -join ',')），当前脚本无法确认其 datadir/config；为避免重复实例，拒绝启动。"
+}
 if ($owners.Count -gt 0 -and @($owners | Where-Object { $_ -in $targetPids }).Count -eq 0) {
     throw "端口 $($config.Port) 已被其他进程占用（PID: $($owners -join ',')），拒绝启动，未结束任何进程。"
 }
