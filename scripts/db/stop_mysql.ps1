@@ -17,6 +17,11 @@ if ($processes.Count -eq 0) {
     Write-Host "目标 MySQL 已停止。"
     return
 }
+$targetPids = @($processes | ForEach-Object { [int]$_.ProcessId })
+$owners = @(Get-TcpListenerOwner -Port $config.Port)
+if ($owners.Count -eq 0 -or @($owners | Where-Object { $_ -in $targetPids }).Count -eq 0) {
+    throw "目标进程存在，但端口 $($config.Port) 的监听 PID 不属于该目标实例；拒绝发送 shutdown，防止关闭错误的 MySQL 实例。"
+}
 $admin = Join-Path (Split-Path -Parent $exe) "mysqladmin.exe"
 if (-not (Test-Path -LiteralPath $admin -PathType Leaf)) { throw "未找到 mysqladmin.exe；为避免破坏数据库，本脚本不会强制结束 mysqld。" }
 $mysqlArgs = @("--protocol=tcp","--host=127.0.0.1","--port=$($config.Port)")
