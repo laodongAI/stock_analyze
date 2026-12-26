@@ -74,3 +74,56 @@ function Wait-TcpPort {
     }
     return $false
 }
+
+
+# Explicit MongoDB / Redis process identity helpers.
+function Resolve-DatabaseExecutable {
+    param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$Label)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Label executable not found: $Path" }
+    return (Resolve-Path -LiteralPath $Path).Path
+}
+function Get-MongoConfigPort {
+    param([Parameter(Mandatory)][string]$ConfigPath)
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "MongoDB config not found: $ConfigPath" }
+    $values=@(Get-Content -LiteralPath $ConfigPath | ForEach-Object { if ($_ -match '^\s*port\s*:\s*(?<port>\d+)\s*(?:#.*)?$') { [int]$Matches.port } } | Where-Object { $_ -ne $null })
+    if ($values.Count -gt 1 -and @($values | Select-Object -Unique).Count -gt 1) { throw "MongoDB config contains conflicting port values." }
+    if ($values.Count) { return [int]$values[-1] }
+    return 27017
+}
+function Get-RedisConfigPort {
+    param([string]$ConfigPath)
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return 6379 }
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "Redis config not found: $ConfigPath" }
+    $values=@(Get-Content -LiteralPath $ConfigPath | ForEach-Object { $line=$_.Trim(); if ($line -match '^port\s+(?<port>\d+)\s*(?:#.*)?$') { [int]$Matches.port } } | Where-Object { $_ -ne $null })
+    if ($values.Count -gt 1 -and @($values | Select-Object -Unique).Count -gt 1) { throw "Redis config contains conflicting port values." }
+    if ($values.Count) { return [int]$values[-1] }
+    return 6379
+}
+function Get-MongoTargetProcesses {
+    param([string]$ExecutablePath,[string]$ConfigPath)
+    $exe=[IO.Path]::GetFullPath($ExecutablePath);$cfg=[IO.Path]::GetFullPath($ConfigPath)
+    @(Get-CimInstance Win32_Process -Filter "Name='mongod.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath),$exe,[StringComparison]::OrdinalIgnoreCase) -and
+        $_.CommandLine -and $_.CommandLine.IndexOf($cfg,[StringComparison]::OrdinalIgnoreCase) -ge 0
+    })
+}
+function Get-RedisTargetProcesses {
+    param([string]$ExecutablePath,[string]$ConfigPath)
+    $exe=[IO.Path]::GetFullPath($ExecutablePath);$name=[IO.Path]::GetFileName($exe)
+    @(Get-CimInstance Win32_Process -Filter "Name='$name'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath),$exe,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -and
+        $(if ($ConfigPath) { $_.CommandLine.IndexOf([IO.Path]::GetFullPath($ConfigPath),[StringComparison]::OrdinalIgnoreCase) -ge 0 }
+          else { $_.CommandLine.Trim() -match ('^"' + [regex]::Escape($exe) + '"$') -or $_.CommandLine.Trim() -match ('^' + [regex]::Escape($exe) + '$') })
+    })
+}
+function Wait-TargetListener {
+    param([int]$Port,[scriptblock]$GetTargetProcesses,[int]$TimeoutSeconds=60)
+    $deadline=(Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        $targets=@(& $GetTargetProcesses);$ids=@($targets | ForEach-Object {[int]$_.ProcessId})
+        $owners=@(Get-TcpListenerOwner -Port $Port)
+        if ((Test-TcpPort -Port $Port -TimeoutMs 500) -and @($owners | Where-Object {$_ -in $ids}).Count -gt 0) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
