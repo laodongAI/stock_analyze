@@ -1768,3 +1768,31 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 
 **2026-12-26 DB-AUDIT-01 首轮本机报告与可执行文件发现修复：** 用户回传 `database_environment_audit.json/.txt`（生成时间 `2026-12-26T13:37:39+08:00`）。MySQL 配置识别成功，3306 无监听/目标进程，在线 SQL inventory 未执行；MongoDB 与 Redis 两项均因脚本将 `Get-Command` 结果读取为不存在的 `.Source` 属性而进入 ERROR，故二者运行状态仍未知。已在 main 增加 `Get-ApplicationPath`，限定发现 Application 命令并读取 `.Path`，并为 mongosh 缺失增加明确状态；替换所有旧 `.Source` 访问。修复提交：`02c61bc4e85aa22f90b2db0cb941fb8676f287e8`。GitHub 源码回读确认三处调用均已替换且无旧 `.Source`。**尚未在 Windows PowerShell 5.1 本机执行复验**；DB-AUDIT-01 仍待重新拉取 main、运行脚本并审阅第二轮报告。此报告不证明 MongoDB/Redis 未安装或未运行。
+
+
+### 2026-12-26 DB-SVC-02 / DB-AUDIT-01 MongoDB、Redis 显式路径与非服务进程适配
+
+**用户确认的本机路径：**
+- MongoDB：D:\Program Files\MongoDB\Server\7.0\bin\mongod.exe
+- MongoDB 配置：D:\Program Files\MongoDB\Server\7.0\bin\mongod.cfg
+- Redis：D:\tools\Redis-x64-3.2.100\redis-server.exe
+- Redis 配置文件路径尚未提供；本轮保留可选 -RedisConfig，空值按 Redis 默认配置启动，不猜测配置文件。
+
+**本轮实现：**
+1. _common.ps1 增加 MongoDB/Redis 可执行文件解析、配置端口读取、按 executable path + 命令行配置路径识别目标进程、等待目标 PID 成为端口监听 PID 的通用函数。
+2. audit_database_environment.ps1 改为使用 MongoDB/Redis 显式绝对路径；MongoDB 通过目标 mongod.exe 执行 --version 并读取 mongod.cfg 端口；Redis 通过安装目录的 redis-cli.exe 查询 INFO server、INFO persistence、DBSIZE。审计仍不读取 Redis key 或 MongoDB document。
+3. manage_database_services.ps1 增加显式路径参数，支持 Windows 服务及非 Windows 服务进程；状态、启动、停止均核验进程 executable、命令行配置与端口 PID。停止使用 MongoDB admin shutdown / Redis SHUTDOWN；不调用强制结束进程。
+4. README 增加默认路径、Redis 配置参数说明、认证限制和首次仅执行 status 的验收步骤。
+
+**安全与验收边界：**
+- 本轮只修改脚本/文档；没有启动或停止任何数据库，没有连接并修改业务数据，没有 DDL/迁移，没有读取 MongoDB 文档或 Redis key。
+- Windows 服务若其实际 ImagePath/配置与指定路径不一致，进程身份校验会阻止误停；需先审查真实服务配置再适配。
+- MongoDB Shell 和 Redis CLI 默认不传密码。若实例启用认证，graceful shutdown 可能失败；不能把认证失败解释为服务停止。
+- Redis 配置路径尚未确认；空配置仅适用于用户确实以 Redis 默认参数运行的情形。若现有 Redis 进程实际带其他配置参数，目标进程识别会拒绝将其视为本脚本实例。
+- 所有代码尚待用户 Windows PowerShell 5.1 本机验收；助手没有运行 pytest、服务启动/停止或 GitHub Actions。
+
+| 子任务 | 状态 | 验收 |
+|---|---|---|
+| DB-SVC-02A 显式路径与进程识别 | 已实现，待本机验收 | status 中 executable/config/target PID 与 listener PID 对照 |
+| DB-SVC-02B 非 Windows 服务启停 | 已实现，待本机验收 | 用户确认后分别执行单服务 start/stop，验证 graceful exit |
+| DB-AUDIT-01 MongoDB/Redis 绝对路径审计 | 已实现，待本机验收 | 重新运行只读审计，确认 version/INFO 元数据状态 |
