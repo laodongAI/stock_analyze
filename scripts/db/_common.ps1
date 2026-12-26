@@ -99,6 +99,19 @@ function Get-RedisConfigPort {
     if ($values.Count) { return [int]$values[-1] }
     return 6379
 }
+function Resolve-RedisConfigPath {
+    param([string]$ConfigPath,[Parameter(Mandatory)][string]$ServerExecutablePath)
+    if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+        if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "Redis config not found: $ConfigPath" }
+        return (Resolve-Path -LiteralPath $ConfigPath).Path
+    }
+    $directory=Split-Path -Parent ([IO.Path]::GetFullPath($ServerExecutablePath))
+    foreach ($name in @("redis.windows.conf","redis.conf","redis.windows-service.conf")) {
+        $candidate=Join-Path $directory $name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
+    }
+    return $null
+}
 function Get-MongoTargetProcesses {
     param([string]$ExecutablePath,[string]$ConfigPath)
     $exe=[IO.Path]::GetFullPath($ExecutablePath);$cfg=[IO.Path]::GetFullPath($ConfigPath)
