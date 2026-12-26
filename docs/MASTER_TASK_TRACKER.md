@@ -1796,3 +1796,6 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | DB-SVC-02A 显式路径与进程识别 | 已实现，待本机验收 | status 中 executable/config/target PID 与 listener PID 对照 |
 | DB-SVC-02B 非 Windows 服务启停 | 已实现，待本机验收 | 用户确认后分别执行单服务 start/stop，验证 graceful exit |
 | DB-AUDIT-01 MongoDB/Redis 绝对路径审计 | 已实现，待本机验收 | 重新运行只读审计，确认 version/INFO 元数据状态 |
+
+
+**追加安全复核：** Windows 服务启动/停止前增加 ImagePath 与显式 executable/config 一致性检查；停止时必须确认目标进程拥有配置端口的 listener PID。只读审计也增加 target_listener_match，只有目标进程拥有监听 PID 才查询 MongoDB/Redis 元数据；端口被其他进程占用时标记 SKIPPED_FOREIGN_LISTENER。提交：服务 ImagePath 检查 b974ef5c099d15bbe5f5d1ef764a83680fa3fce1；停止 listener 所有权门禁 f591265c459d80845c5c9672db6a4c809b1e7687；审计 listener 所有权门禁 ce4c098f4921257794d31f207e48c430152af903。
