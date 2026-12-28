@@ -257,11 +257,16 @@ class CB5MShadowPipeline:
             identity.symbol, pool_tier,
             event_ts.isoformat() if event_ts else observation.bar_timestamp.isoformat(),
         )
+        stock_candidate_bar = stock_bars[-1] if stock_bars else {}
         bar_fingerprint = self._id(
             candidate_bar.get("exchange_ts"), candidate_bar.get("open"),
             candidate_bar.get("high"), candidate_bar.get("low"),
             candidate_bar.get("close"), candidate_bar.get("volume"),
             candidate_bar.get("source_provider"), candidate_bar.get("time_semantics"),
+            stock_candidate_bar.get("exchange_ts"), stock_candidate_bar.get("open"),
+            stock_candidate_bar.get("high"), stock_candidate_bar.get("low"),
+            stock_candidate_bar.get("close"), stock_candidate_bar.get("volume"),
+            stock_candidate_bar.get("source_provider"), stock_candidate_bar.get("time_semantics"),
         ) if candidate_bar else None
         prior_events = self._ledger.list_events(signal_id=signal_id, limit=20)
         prior_signal = next((row for row in prior_events if row.get("event_type") == "SIGNAL"), None)
@@ -297,28 +302,59 @@ class CB5MShadowPipeline:
                 "breakout_bar_low_5m": result.state.breakout_low,
                 "strategy_content_hash": result.strategy_content_hash,
             }
-        signal_event = self._ledger.append_event(
-            event_id="signal:" + signal_id, event_type="SIGNAL",
-            signal_id=signal_id, pool_tier=pool_tier,
-            strategy_version=f"{identity.strategy_version}:{content_hash}",
-            source_batch_id=batch_id, exchange_ts=event_ts,
-            payload={
-                **transition_payload,
-                "symbol": identity.symbol,
-                "underlying_code": underlying_code,
-                "freshness_status": evaluated.freshness_status,
-                "data_completeness": evaluated.data_completeness,
-                "risk_gate_result": observation.risk_gate.value,
-                "blocked_reasons": list(evaluated.blocked_reasons),
-                "features": dict(evaluated.features),
-                "ref_entry_price": observation.close,
-                "breakout_bar_low_5m": transition_payload.get("breakout_bar_low_5m"),
-                "bar_fingerprint": bar_fingerprint,
-                "time_semantics": candidate_bar.get("time_semantics") if candidate_bar else None,
-                "provider_contract_status": candidate_bar.get("provider_contract_status") if candidate_bar else None,
-                "execution_authorized_snapshot": False,
-            },
+        candidate_unverified = bool(candidate_bar) and (
+            candidate_bar.get("time_semantics") != "EXCHANGE_EVENT"
+            or candidate_bar.get("provider_contract_status") != "VERIFIED"
         )
+        if candidate_unverified:
+            # Keep vendor candidates in the existing append-only ledger without
+            # misclassifying them as strategy SIGNAL events.
+            signal_event = False
+            self._ledger.append_event(
+                event_id="candidate:" + signal_id, event_type="PROVIDER_CANDIDATE",
+                signal_id=signal_id, pool_tier=pool_tier,
+                strategy_version=f"{identity.strategy_version}:{content_hash}",
+                source_batch_id=batch_id, exchange_ts=event_ts,
+                payload={
+                    "symbol": identity.symbol,
+                    "underlying_code": underlying_code,
+                    "bar_fingerprint": bar_fingerprint,
+                    "time_semantics": candidate_bar.get("time_semantics"),
+                    "provider_contract_status": candidate_bar.get("provider_contract_status"),
+                    "source_provider": candidate_bar.get("source_provider"),
+                    "provider_contract_version": candidate_bar.get("provider_contract_version"),
+                    "ingested_ts": candidate_bar.get("ingested_ts"),
+                    "blocked_reasons": list(evaluated.blocked_reasons),
+                    "feature_evaluation_wired": False,
+                    "live_signal_eligible": False,
+                    "execution_authorized_snapshot": False,
+                },
+            )
+        elif event_ts is not None:
+            signal_event = self._ledger.append_event(
+                event_id="signal:" + signal_id, event_type="SIGNAL",
+                signal_id=signal_id, pool_tier=pool_tier,
+                strategy_version=f"{identity.strategy_version}:{content_hash}",
+                source_batch_id=batch_id, exchange_ts=event_ts,
+                payload={
+                    **transition_payload,
+                    "symbol": identity.symbol,
+                    "underlying_code": underlying_code,
+                    "freshness_status": evaluated.freshness_status,
+                    "data_completeness": evaluated.data_completeness,
+                    "risk_gate_result": observation.risk_gate.value,
+                    "blocked_reasons": list(evaluated.blocked_reasons),
+                    "features": dict(evaluated.features),
+                    "ref_entry_price": observation.close,
+                    "breakout_bar_low_5m": transition_payload.get("breakout_bar_low_5m"),
+                    "bar_fingerprint": bar_fingerprint,
+                    "time_semantics": candidate_bar.get("time_semantics") if candidate_bar else None,
+                    "provider_contract_status": candidate_bar.get("provider_contract_status") if candidate_bar else None,
+                    "execution_authorized_snapshot": False,
+                },
+            )
+        else:
+            signal_event = False
 
         synthetic_execution = None
         execution_event_written = False
