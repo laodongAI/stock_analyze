@@ -126,6 +126,8 @@ class CB5MDataProvider(Protocol):
 
     def load_risk_snapshot(self, *, symbol: str, as_of: datetime) -> TrustedCB5MRiskSnapshot: ...
 
+    def load_replay_context(self, task: Mapping[str, Any]) -> Mapping[str, Any] | None: ...
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderUnavailable:
