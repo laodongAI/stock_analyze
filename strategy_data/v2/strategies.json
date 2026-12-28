@@ -1363,6 +1363,96 @@
           "missing_data_policy": "block_new_entry_allow_risk_reduction"
         }
       }
+    },
+    {
+      "strategy_id": "cb5m_accumulation_breakout_v1",
+      "name": "可转债蓄势池与5分钟起爆（研究版）",
+      "strategy_type": "buy",
+      "description": "自定义CB5M跨Bar状态机。当前仅允许离线回放/Shadow Mode；参数属于待验证研究假设，不授权自动交易。",
+      "expression": {
+        "type": "literal",
+        "value": true
+      },
+      "metadata": {
+        "engine": {
+          "id": "cb5m_accumulation_breakout",
+          "version": 1
+        },
+        "native_evaluator_ready": false,
+        "execution_gate": {
+          "status": "blocked",
+          "reason": "CB5M custom state machine requires independent replay, shadow and risk validation"
+        },
+        "research_only": true,
+        "cb5m_config": {
+          "accumulation_window_bars": 24,
+          "accumulation_max_bars": 48,
+          "accumulation_max_range_pct": 0.06,
+          "ma_compression_max_pct": 0.015,
+          "volume_contraction_max_ratio": 0.8,
+          "breakout_volume_min_ratio": 1.5,
+          "breakout_max_bars": 3,
+          "pullback_max_bars": 3,
+          "pullback_tolerance_pct": 0.01,
+          "trigger_max_bars": 3,
+          "require_retest": true,
+          "require_stock_confirmation": true,
+          "stop_on_breakout_low": true,
+          "opening_noise_bars": 1,
+          "new_trigger_cutoff_local": "14:45"
+        },
+        "native_contract": {
+          "schema_version": 1,
+          "contract_type": "entry_state_machine",
+          "source": {
+            "strategy_id": "cb5m_accumulation_breakout_v1",
+            "version": 1
+          },
+          "rule_mappings": [
+            {
+              "source_path": "cb5m_state_machine_v1",
+              "source_value": "new research state machine; parity not proven",
+              "status": "unsupported"
+            }
+          ],
+          "parity": {
+            "status": "not_proven",
+            "exact": 0,
+            "different": 0,
+            "unsupported": 1
+          },
+          "required_features": [
+            "open_5m",
+            "high_5m",
+            "low_5m",
+            "close_5m",
+            "volume_5m",
+            "macd_hist_5m",
+            "macd_hist_15m",
+            "stock_close_5m"
+          ],
+          "required_timeframes": [
+            "5m",
+            "15m"
+          ],
+          "phases": [
+            "AT"
+          ],
+          "timeframes": [
+            "5m",
+            "15m"
+          ],
+          "signal_bar_policy": "completed_bar_only",
+          "fill_policy": "next_executable_bar_only",
+          "parameters": {},
+          "tranches": [
+            [
+              0.1,
+              "research_probe"
+            ]
+          ]
+        }
+      }
     }
   ]
 }
