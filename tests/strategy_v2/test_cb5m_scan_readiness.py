@@ -79,7 +79,7 @@ class _Calendar:
 
 
 class _Mapper:
-    def resolve_underlying(self, *, bond_code):
+    def resolve_underlying(self, *, bond_code, as_of):
         assert bond_code == "123456"
         return {
             "status": "VERIFIED",
