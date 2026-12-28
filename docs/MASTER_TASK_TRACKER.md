@@ -2485,3 +2485,5 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 仍需基于官方/可验证数据契约完成具体供应商适配器，不能以 registry 或模拟 Provider 代替。
 - 仍需将 scan 服务端路由改为读取可信 Provider、交易日历、正股映射和独立风险快照；此项完成前 `live_signal_eligible=false`。
 - Worker 当前仅具备生命周期接线点；无 Provider 时不会启动。提供真实 Provider 后再做端到端回放、lease/恢复和 shutdown 验收。
+
+- Worker 生命周期并发收口：增加独立 `_cb5m_replay_lock` 串行化 start/stop/status；停止超时保留 thread 句柄，避免 shutdown/start race 产生重复 Worker。提交：`f65e38439bdb7102f4398e91b781bc0587547128`、`3a42f86a541bb2684de7ec512fcdf700021472fb`。
