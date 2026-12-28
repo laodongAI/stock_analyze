@@ -767,10 +767,10 @@ def test_shadow_gate_reconstructs_paired_synthetic_round_trip_cost_breakdown():
     pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
     assert pool["round_trip_sample_count"] == 1
     assert pool["expectancy_before_fees_after_spread_slippage_pct"] == pytest.approx(1.0, abs=1e-9)
-    assert pool["expectancy_after_costs_pct"] == 0.96
-    assert pool["average_round_trip_spread_bps"] == 20.0
-    assert pool["average_round_trip_slippage_bps"] == 10.0
-    assert pool["average_round_trip_fee_bps"] == 4.0
+    assert pool["expectancy_after_costs_pct"] == pytest.approx(0.96, abs=1e-9)
+    assert pool["average_round_trip_spread_bps"] == pytest.approx(20.0, abs=1e-9)
+    assert pool["average_round_trip_slippage_bps"] == pytest.approx(10.0, abs=1e-9)
+    assert pool["average_round_trip_fee_bps"] == pytest.approx(4.0, abs=1e-9)
 
 
 def test_shadow_gate_does_not_hide_unclassified_completed_false_breakouts():
