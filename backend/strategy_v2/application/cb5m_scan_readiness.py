@@ -59,7 +59,15 @@ class CB5MScanReadinessService:
             return asdict(value)
         raise ValueError("EVIDENCE_SHAPE_INVALID")
 
-    def inspect(self, *, bond_code: str, as_of: datetime | None = None) -> dict[str, Any]:
+    def resolve_underlying(self, *, bond_code: str, as_of: datetime) -> Mapping[str, Any]:
+        if self._instrument_mapper is None:
+            return {"status": "UNKNOWN", "reason_code": "BOND_UNDERLYING_MAPPING_NOT_CONFIGURED"}
+        return self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code, as_of=as_of))
+
+    def inspect(
+        self, *, bond_code: str, as_of: datetime | None = None,
+        candidate_pair: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         now = as_of or self._clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("scan_as_of_must_be_timezone_aware")
@@ -85,7 +93,7 @@ class CB5MScanReadinessService:
                 time_semantics="VENDOR_BAR_END_CANDIDATE" if provider_status != "VERIFIED" else "EXCHANGE_EVENT",
             )
             bars_state, trusted_bars = self._inspect_bars(
-                provider, bond_code, now_utc, provider_health,
+                provider, bond_code, now_utc, provider_health, candidate_pair,
             )
             risk_state = self._inspect_risk(
                 provider, bond_code, now_utc, trusted_bars, provider_health,
@@ -133,19 +141,18 @@ class CB5MScanReadinessService:
     def _inspect_bars(
         self, provider: Any, bond_code: str, now: datetime,
         provider_health: Mapping[str, Any],
+        candidate_pair: Mapping[str, Any] | None = None,
     ) -> tuple[dict[str, Any], list[TrustedCB5MBar]]:
         try:
-            candidate_pair: Mapping[str, Any] = {}
+            paired_rows: Mapping[str, Any] = candidate_pair or {}
             if str(provider_health.get("status") or "UNKNOWN") != "VERIFIED":
-                mapping_result = (
-                    self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code, as_of=now))
-                    if self._instrument_mapper is not None else {}
-                )
-                underlying = mapping_result.get("underlying_code") or mapping_result.get("observed_underlying_code")
-                candidate_pair = provider.load_bond_stock_bars(
-                    bond_code=bond_code, underlying_code=underlying, limit=24,
-                )
-                raw_bars = candidate_pair.get("bond_bars") or []
+                if candidate_pair is None:
+                    mapping_result = self.resolve_underlying(bond_code=bond_code, as_of=now)
+                    underlying = mapping_result.get("underlying_code") or mapping_result.get("observed_underlying_code")
+                    paired_rows = provider.load_bond_stock_bars(
+                        bond_code=bond_code, underlying_code=underlying, limit=24,
+                    )
+                raw_bars = paired_rows.get("bond_bars") or []
             else:
                 raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
             if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
@@ -175,7 +182,7 @@ class CB5MScanReadinessService:
                     raise ValueError("BOND_BAR_INGEST_TIME_ORDER_INVALID")
                 if not self._valid_session_segmented_window(times):
                     raise ValueError("BOND_5M_BAR_GAP_OR_SESSION_BREAK")
-                stock_bars = list(candidate_pair.get("stock_bars") or [])
+                stock_bars = list(paired_rows.get("stock_bars") or [])
                 if len(stock_bars) != len(bars):
                     raise ValueError("UNDERLYING_5M_WINDOW_INCOMPLETE")
                 for bond_row, stock_row in zip(bars, stock_bars):
