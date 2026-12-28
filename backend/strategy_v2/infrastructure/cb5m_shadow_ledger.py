@@ -71,13 +71,21 @@ class CB5MShadowLedger:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT payload_json,event_type,signal_id FROM cb5m_shadow_event_v1 WHERE event_id=?",
+                """SELECT payload_json,event_type,signal_id,pool_tier,strategy_version,
+                          source_batch_id,exchange_ts
+                   FROM cb5m_shadow_event_v1 WHERE event_id=?""",
                 (event_id,),
             ).fetchone()
             if existing:
-                same = (existing["payload_json"] == encoded
-                        and existing["event_type"] == event_type
-                        and existing["signal_id"] == signal_id)
+                same = (
+                    existing["payload_json"] == encoded
+                    and existing["event_type"] == event_type
+                    and existing["signal_id"] == signal_id
+                    and existing["pool_tier"] == pool_tier
+                    and existing["strategy_version"] == strategy_version
+                    and existing["source_batch_id"] == source_batch_id
+                    and existing["exchange_ts"] == (exchange_ts.isoformat() if exchange_ts else None)
+                )
                 db.execute("ROLLBACK")
                 if not same:
                     raise ValueError("shadow_event_idempotency_conflict")
