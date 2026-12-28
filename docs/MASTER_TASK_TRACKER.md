@@ -2539,3 +2539,5 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `9c25850cebaf370210c2c1a6a1d40a1381a3f8d2`、`ce7a6cc300e46de0b8d561c19e7edb976f9d73be`、`b447b9adcdf922d5255dba628578e6040e2727ef`、`03bb9d7cb48bb5c5531f75e18c1d3923b3d2adc5`、`36003fe381c68461f893f2aca02ba94f613db7d8`、`e4e54f31885ccde4c8ce05deca0410a237ca6fad`、`8998dcad3420bd0efd2604d0c3d92f4190198df3`：Provider 身份绑定、可信对象验证、Bar 连续性、风险/休市状态硬化。
 - `6b6141999b11e728fe974a82ac70677d89d517d6`：前端 API 类型。
 - `5b20442a3fd651fdc1d6708f01356d941f7e272f`：前端准入状态展示。
+
+- 准入回归用例进一步补充：Bar 超过420秒标记 `STALE_ALERT`；交易日历返回 CLOSED 时显示 `CLOSED`，不会误报为行情断流。测试仍未运行。提交：`81dfd61160ebd0d88cdb7c67e550373219140ff9`、`e598f29dca4ff4670b019f79fdc639fb25ce1daa`。
