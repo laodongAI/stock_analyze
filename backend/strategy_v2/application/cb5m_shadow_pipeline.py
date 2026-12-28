@@ -1,0 +1,160 @@
+"""Trusted CB5M Shadow Mode orchestration; explicitly no live execution path."""
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+from typing import Any, Mapping, Sequence
+
+from backend.strategy_v2.application.cb5m_feature_evaluator import evaluate_cb5m_features
+from backend.strategy_v2.application.cb5m_shadow_execution import simulate_synthetic_execution
+from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
+from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
+from backend.strategy_v2.infrastructure.cb5m_shadow_ledger import CB5MShadowLedger
+
+
+class CB5MShadowPipeline:
+    """Runs server-provided, normalized bars through feature, state and audit layers.
+
+    The collaborators are injected by the server composition root. Request bodies
+    must not be forwarded as risk assessments or as verified bar contracts.
+    """
+
+    def __init__(self, state_service: CB5MShadowService, ledger: CB5MShadowLedger) -> None:
+        self._state_service = state_service
+        self._ledger = ledger
+
+    @staticmethod
+    def _id(*parts: object) -> str:
+        raw = "|".join(str(part) for part in parts)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def advance(
+        self, *, identity: CB5MState,
+        bond_bars: Sequence[Mapping[str, Any]],
+        stock_bars: Sequence[Mapping[str, Any]],
+        underlying_code: str | None,
+        session_state: str,
+        calendar_verified: bool,
+        server_risk_assessment: Mapping[str, Any],
+        now_utc: datetime,
+        pool_tier: str,
+        premium_pct: float | None,
+        st_or_delist_risk: bool | None,
+        call_status: str | None,
+        liquidity_gate: str | None,
+        best_bid: float | None = None,
+        best_ask: float | None = None,
+        available_quote_notional: float | None = None,
+        extra_slippage_bps: float = 15.0,
+        fee_bps_per_side: float = 5.0,
+    ) -> dict[str, Any]:
+        config, content_hash = self._state_service.get_strategy_config(identity)
+        evaluated = evaluate_cb5m_features(
+            bond_bars=bond_bars, stock_bars=stock_bars,
+            underlying_code=underlying_code, session_state=session_state,
+            calendar_verified=calendar_verified,
+            risk_assessment=server_risk_assessment, now_utc=now_utc,
+            strategy_config=config, pool_tier=pool_tier,
+            premium_pct=premium_pct, st_or_delist_risk=st_or_delist_risk,
+            call_status=call_status, liquidity_gate=liquidity_gate,
+        )
+        observation = evaluated.observation
+        event_ts = evaluated.exchange_ts
+        batch_id = evaluated.source_batch_id
+        signal_id = self._id(
+            identity.scope_id, identity.strategy_id, identity.strategy_version,
+            identity.symbol, batch_id or "NO_BATCH",
+            event_ts.isoformat() if event_ts else observation.bar_timestamp.isoformat(),
+        )
+        persisted_transition = False
+        transition_payload: dict[str, Any] = {
+            "decision": "UNKNOWN" if observation.quality.value == "UNKNOWN" else "BLOCKED",
+            "reason_code": list(evaluated.blocked_reasons),
+            "phase": None,
+        }
+        if observation.completed and observation.quality.value == "VALID":
+            result = self._state_service.advance(
+                identity, observation,
+                event_metadata={
+                    "source_batch_id": batch_id,
+                    "exchange_ts": event_ts.isoformat() if event_ts else None,
+                    "pool_tier": pool_tier,
+                    "features": dict(evaluated.features),
+                    "freshness_status": evaluated.freshness_status,
+                    "data_completeness": evaluated.data_completeness,
+                    "risk_gate_result": observation.risk_gate.value,
+                },
+            )
+            persisted_transition = result.persisted
+            transition_payload = {
+                "decision": result.transition.decision,
+                "reason_code": result.transition.reason_code,
+                "phase": result.state.phase.value,
+                "revision": result.revision,
+                "triggered": result.transition.triggered,
+                "strategy_content_hash": result.strategy_content_hash,
+            }
+        signal_event = self._ledger.append_event(
+            event_id="signal:" + signal_id, event_type="SIGNAL",
+            signal_id=signal_id, pool_tier=pool_tier,
+            strategy_version=f"{identity.strategy_version}:{content_hash}",
+            source_batch_id=batch_id, exchange_ts=event_ts,
+            payload={
+                **transition_payload,
+                "symbol": identity.symbol,
+                "underlying_code": underlying_code,
+                "freshness_status": evaluated.freshness_status,
+                "data_completeness": evaluated.data_completeness,
+                "risk_gate_result": observation.risk_gate.value,
+                "blocked_reasons": list(evaluated.blocked_reasons),
+                "features": dict(evaluated.features),
+                "ref_entry_price": observation.close,
+                "breakout_bar_low_5m": observation.low if transition_payload.get("triggered") else None,
+                "execution_authorized_snapshot": False,
+            },
+        )
+
+        synthetic_execution = None
+        execution_event_written = False
+        if transition_payload.get("triggered"):
+            synthetic_execution = simulate_synthetic_execution(
+                side="BUY", best_bid=best_bid, best_ask=best_ask,
+                reference_price=float(observation.close),
+                extra_slippage_bps=extra_slippage_bps,
+                fee_bps_per_side=fee_bps_per_side,
+                available_notional=available_quote_notional,
+            )
+            execution_event_written = self._ledger.append_event(
+                event_id="synthetic-execution:" + signal_id,
+                event_type="SYNTHETIC_EXECUTION", signal_id=signal_id,
+                pool_tier=pool_tier,
+                strategy_version=f"{identity.strategy_version}:{content_hash}",
+                source_batch_id=batch_id, exchange_ts=event_ts,
+                payload={
+                    **asdict(synthetic_execution),
+                    "execution_authorized_snapshot": False,
+                    "real_order_sent": False,
+                },
+            )
+
+        return {
+            "mode": "SHADOW",
+            "order_submission": False,
+            "execution_authorized_snapshot": False,
+            "signal_id": signal_id,
+            "signal_event_written": signal_event,
+            "transition_persisted": persisted_transition,
+            "transition": transition_payload,
+            "synthetic_execution": asdict(synthetic_execution) if synthetic_execution else None,
+            "synthetic_execution_event_written": execution_event_written,
+            "freshness_status": evaluated.freshness_status,
+            "data_completeness": evaluated.data_completeness,
+            "risk_gate_result": observation.risk_gate.value,
+            "blocked_reasons": list(evaluated.blocked_reasons),
+            "source_batch_id": batch_id,
+            "exchange_ts": event_ts.isoformat() if event_ts else None,
+        }
+
+
+__all__ = ["CB5MShadowPipeline"]
