@@ -51,6 +51,38 @@ class CB5MBondUnderlyingResolver:
             rows = self._repository.get_history(bond_code=bond_code)
             if not isinstance(rows, (list, tuple)) or not rows:
                 raise ValueError("BOND_MAPPING_HISTORY_NOT_FOUND")
+            # V1 bond_profile_history is a real observed-at history, but it
+            # does not record business-valid-from/to. Reuse it as historical
+            # knowledge evidence without upgrading it to a fully PIT-valid map.
+            observed_rows = [row for row in rows if isinstance(row, Mapping)
+                             and row.get("temporal_quality") == "OBSERVED_AT_ONLY"]
+            if observed_rows:
+                visible = []
+                for row in observed_rows:
+                    observed_at = self._datetime(row.get("observed_at"), "OBSERVED_AT")
+                    if observed_at <= as_of:
+                        visible.append((observed_at, row))
+                if not visible:
+                    raise ValueError("BOND_MAPPING_NOT_OBSERVED_AT_AS_OF")
+                visible.sort(key=lambda item: item[0], reverse=True)
+                latest_at = visible[0][0]
+                latest = [row for observed_at, row in visible if observed_at == latest_at]
+                codes = {str(row.get("underlying_code") or "") for row in latest}
+                if len(codes) != 1 or not next(iter(codes)).isdigit() or len(next(iter(codes))) != 6:
+                    raise ValueError("BOND_MAPPING_OBSERVATION_CONFLICT_OR_INVALID")
+                row = latest[0]
+                return {
+                    "status": "PARTIAL",
+                    "reason_code": "BOND_MAPPING_VALID_TIME_NOT_ESTABLISHED",
+                    "bond_code": bond_code,
+                    "observed_underlying_code": next(iter(codes)),
+                    "observed_at": row["observed_at"].isoformat() if isinstance(row["observed_at"], datetime) else str(row["observed_at"]),
+                    "source_id": str(row.get("source_id") or ""),
+                    "mapping_fingerprint": str(row.get("mapping_fingerprint") or ""),
+                    "change_fields": list(row.get("change_fields") or []),
+                    "temporal_quality": "OBSERVED_AT_ONLY",
+                }
+
             candidates = []
             for row in rows:
                 if not isinstance(row, Mapping):
