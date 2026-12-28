@@ -994,3 +994,121 @@ def import_strategy_data_file(payload: dict[str, Any] = Body(...)) -> dict[str, 
     except Exception as exc:
         raise HTTPException(409, f"策略文件导入失败: {type(exc).__name__}: {exc}") from exc
     return {"ok": True, "report": report}
+
+
+# CB5M shadow research endpoints. These endpoints persist research state only;
+# they do not submit, amend, or cancel Paper/Live orders.
+def _cb5m_state_payload(state: Any) -> dict[str, Any]:
+    return {
+        "scope_id": state.scope_id, "strategy_id": state.strategy_id,
+        "strategy_version": state.strategy_version, "symbol": state.symbol,
+        "phase": state.phase.value, "entered_bar_index": state.entered_bar_index,
+        "last_bar_index": state.last_bar_index,
+        "last_bar_timestamp": state.last_bar_timestamp.isoformat() if state.last_bar_timestamp else None,
+        "platform_high": state.platform_high, "platform_low": state.platform_low,
+        "invalidation_price": state.invalidation_price,
+        "breakout_high": state.breakout_high, "breakout_low": state.breakout_low,
+        "trigger_bar_index": state.trigger_bar_index, "reason_code": state.reason_code,
+    }
+
+
+@bp.post("/cb5m/shadow/advance")
+def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Advance one externally validated completed 5m observation in shadow-only mode."""
+    from datetime import datetime
+    from backend.strategy_v2.domain.cb5m_state_machine import (
+        CB5MConfig, CB5MObservation, CB5MState, GateStatus, ObservationQuality,
+    )
+    from backend.strategy_v2.application.cb5m_shadow_service import CB5MStateConflict
+    from app.strategy_v2_composition import cb5m_shadow_service
+
+    try:
+        observation_data = payload.get("observation")
+        if not isinstance(observation_data, dict):
+            raise ValueError("observation 必须是对象")
+        identity = CB5MState(
+            strategy_id=payload.get("strategy_id", ""),
+            strategy_version=payload.get("strategy_version"),
+            symbol=payload.get("symbol", ""),
+            scope_id=payload.get("scope_id", "shadow"),
+        )
+        stamp_value = observation_data.get("bar_timestamp")
+        if not isinstance(stamp_value, str) or not stamp_value.strip():
+            raise ValueError("observation.bar_timestamp 必须是带时区的 ISO 时间")
+        stamp = datetime.fromisoformat(stamp_value.replace("Z", "+00:00"))
+        observation = CB5MObservation(
+            bar_timestamp=stamp,
+            bar_index=observation_data.get("bar_index"),
+            completed=observation_data.get("completed"),
+            quality=ObservationQuality(observation_data.get("quality", "UNKNOWN")),
+            accumulation=observation_data.get("accumulation"),
+            breakout=observation_data.get("breakout"),
+            stock_confirm=observation_data.get("stock_confirm"),
+            retest_confirm=observation_data.get("retest_confirm"),
+            invalidated=observation_data.get("invalidated"),
+            continuation=observation_data.get("continuation"),
+            exit_signal=observation_data.get("exit_signal"),
+            risk_gate=GateStatus(observation_data.get("risk_gate", "UNKNOWN")),
+            close=observation_data.get("close"), high=observation_data.get("high"),
+            low=observation_data.get("low"), platform_high=observation_data.get("platform_high"),
+            platform_low=observation_data.get("platform_low"),
+            invalidation_price=observation_data.get("invalidation_price"),
+        )
+        config_data = payload.get("config") or {}
+        if not isinstance(config_data, dict):
+            raise ValueError("config 必须是对象")
+        config = CB5MConfig(
+            accumulation_max_bars=config_data.get("accumulation_max_bars", 48),
+            breakout_max_bars=config_data.get("breakout_max_bars", 3),
+            pullback_max_bars=config_data.get("pullback_max_bars", 3),
+            trigger_max_bars=config_data.get("trigger_max_bars", 3),
+            require_retest=config_data.get("require_retest", True),
+            stop_on_breakout_low=config_data.get("stop_on_breakout_low", True),
+        )
+        result = cb5m_shadow_service().advance(
+            identity, observation, config=config,
+            event_metadata={
+                "mode": "SHADOW", "source": payload.get("source", "external_replay"),
+                "data_contract": payload.get("data_contract", "UNVERIFIED"),
+            },
+        )
+        return {
+            "ok": True, "mode": "SHADOW", "order_submission": False,
+            "persisted": result.persisted, "revision": result.revision,
+            "state": _cb5m_state_payload(result.state),
+            "transition": {
+                "changed": result.transition.changed,
+                "decision": result.transition.decision,
+                "reason_code": result.transition.reason_code,
+                "triggered": result.transition.triggered,
+            },
+        }
+    except CB5MStateConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/cb5m/shadow/{symbol}")
+def get_cb5m_shadow_state(
+    symbol: str,
+    strategy_id: Annotated[str, Query(min_length=1, max_length=128)],
+    strategy_version: Annotated[int, Query(ge=1)],
+    scope_id: Annotated[str, Query(min_length=1, max_length=128)] = "shadow",
+    event_limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+) -> dict[str, Any]:
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
+    from app.strategy_v2_composition import cb5m_shadow_service
+
+    identity = CB5MState(
+        strategy_id=strategy_id, strategy_version=strategy_version,
+        symbol=symbol, scope_id=scope_id,
+    )
+    service = cb5m_shadow_service()
+    state, revision = service.get_state(identity)
+    return {
+        "ok": True, "mode": "SHADOW", "revision": revision,
+        "state": _cb5m_state_payload(state),
+        "events": service.list_events(identity, limit=event_limit),
+        "order_submission": False,
+    }
