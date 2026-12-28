@@ -725,3 +725,49 @@ def test_shadow_gate_uses_only_completed_evaluations_for_mfe_mae():
     pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
     assert pool["mfe_30m_p50_pct"] == 2.0
     assert pool["mae_30m_p50_pct"] == -1.0
+
+
+def test_shadow_gate_reconstructs_paired_synthetic_round_trip_cost_breakdown():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_id": "signal-1", "event_type": "SIGNAL", "signal_id": "sig-1",
+            "pool_tier": "LINKAGE_CORE", "strategy_version": "v1",
+            "exchange_ts": "2026-12-01T02:00:00+00:00", "source_batch_id": "batch-1",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "data_completeness": "FULL", "risk_gate_result": "PASS",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+        {
+            "event_id": "entry-1", "event_type": "SYNTHETIC_EXECUTION", "signal_id": "sig-1",
+            "pool_tier": "LINKAGE_CORE", "strategy_version": "v1",
+            "exchange_ts": "2026-12-01T02:00:00+00:00", "source_batch_id": "batch-1",
+            "payload": {"side": "BUY", "executable": True, "synthetic_price": 100.0,
+                        "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 5.0},
+        },
+        {
+            "event_id": "exit-1", "event_type": "SYNTHETIC_EXECUTION", "signal_id": "sig-1",
+            "pool_tier": "LINKAGE_CORE", "strategy_version": "v1",
+            "exchange_ts": "2026-12-01T02:30:00+00:00", "source_batch_id": "batch-1",
+            "payload": {"side": "SELL", "execution_leg": "EXIT", "executable": True,
+                        "paired_entry_event_id": "entry-1", "synthetic_price": 101.0,
+                        "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 5.0},
+        },
+        {
+            "event_id": "eval-1", "event_type": "EVALUATION", "signal_id": "sig-1",
+            "pool_tier": "LINKAGE_CORE", "strategy_version": "v1",
+            "payload": {"completed": True, "round_trip_executable": True,
+                        "paired_entry_event_id": "entry-1", "paired_exit_event_id": "exit-1",
+                        "net_return_after_costs_pct": 0.96},
+        },
+    ]
+    pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
+    assert pool["round_trip_sample_count"] == 1
+    assert pool["expectancy_before_fees_after_spread_slippage_pct"] == 1.0
+    assert pool["expectancy_after_costs_pct"] == 0.96
+    assert pool["average_round_trip_spread_bps"] == 20.0
+    assert pool["average_round_trip_slippage_bps"] == 10.0
+    assert pool["average_round_trip_fee_bps"] == 4.0
