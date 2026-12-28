@@ -2321,3 +2321,9 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `294707edc92e6210367560a0d47ca43562b1dcca` 修复 Pipeline 触发证据中 breakout_bar_low 丢失。
 - `926a9507e551dac4bbc33bd2d04e394652ff2ff4` 增加 legacy probe 不得晋升为实时信号的定向测试。
 - 当前API已具备服务端读取和UNKNOWN审计闭环，但由于 V1 数据缺少真实 exchange_ts/ingested_ts/source_batch_id、正股Bar可信映射、正式交易日历与PIT风险快照，预期只返回UNKNOWN；这不是盘中Shadow Gate通过。下一步补Provider契约/认证源适配，不得用V1 bar label伪造。
+
+- 后续加固：`17b65b1848829e2db0d3f683166351da3836e0b6` 修复 Composition Root 导出格式；`358c060be40344bde1514ca0798af237b56de16b` 将 pool_tier 纳入 signal_id，避免两个池同一行情批次发生身份碰撞；`d141ee194627e9db42426ab39ded533fa454c283` 让账本幂等比较覆盖 event_type/signal_id/pool_tier/strategy_version/source_batch_id/exchange_ts/payload 全部身份字段；`62f10f8ec71cd56643576efe358794efffd9b338` 增加跨池身份冲突测试。
+- 风险门禁再收紧：`92d0baf3d67480461a6ae1370ebefcde942f5754` 将强赎临界状态 `CALL_NEAR_THRESHOLD` 和任何非PASS流动性（包括WARN_THIN）列为硬阻断，并校验ingested_ts单调和不晚于当前时刻；`430199f0380b6db4fa38f879a5e5aab22d1bf25f` 增加高溢价博弈池仍必须遵守强赎/流动性硬门禁的测试。
+- `6dcde3c163745c28b1779b5225ee9b3150582868` 新增两池独立Shadow Gate评估器，按“10个交易日 OR 150条TRIGGERED信号”检查样本，另外强制覆盖早盘/午后窗口、stale leak=0、审计追溯100%、硬过滤覆盖≥99%；精确分位数统计MFE/MAE和假突破率。由于目前没有完整合成平仓成交/双边净收益，经济门禁明确为NOT_EVALUABLE，不能通过。
+- `3a663ba28b1fb63679bdf22045bf6d30376b91a2` 新增 `GET /api/v2/strategy/cb5m/shadow/gate`；`c60eb8cef860ab322c3fc727f5fd996c320e9dd1` 增加两池隔离和经济证据必需测试；`2420de7dfcce06064df832ac89fa652be7e3b6be` / `fd5ae4a76e57f92a433f4e1155ca0d6b3a6838cc` 让Gate读取最近5000条事件，而非从最早事件开始。
+- 新增服务端只读扫描入口：`GET /api/v2/strategy/cb5m/shadow/scan/{symbol}?strategy_id=...&strategy_version=...&pool_tier=LINKAGE_CORE`；旧客户端 `POST /cb5m/shadow/advance` 返回410。扫描只读取真实V1 5m Bar覆盖和revision，并明确legacy时间语义，随后记录UNKNOWN证据。注意：当前Gate报告基于最近5000条事件，达到5000条会提示可能截断；尚无分页/聚合索引。
