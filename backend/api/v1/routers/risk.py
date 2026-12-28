@@ -265,6 +265,17 @@ def read_only_risk_cards(ledger_type: Ledger, account_id: str,
             row_missing.append("two_sided_quote")
         if not position.get("stops"):
             row_missing.append("verified_stop_protection")
+        if not profile.get("stock_code"):
+            row_missing.append("underlying_mapping")
+        else:
+            row_missing.append("underlying_mapping_verification")
+        if "ST_DELIST_RISK" not in rule_ids:
+            row_missing.append("st_status")
+        if "DELIST_RISK" not in rule_ids:
+            row_missing.append("delist_risk_status")
+        if not (tick.get("best_bid_size") and tick.get("best_ask_size")
+                and tick.get("available_notional")):
+            row_missing.append("liquidity_depth")
         missing_sell.update(row_missing)
         position_rows.append(T0SellPositionDTO(
             code=code, quantity=quantity, available_quantity=available,
