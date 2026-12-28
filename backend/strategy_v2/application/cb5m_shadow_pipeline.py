@@ -136,8 +136,9 @@ class CB5MShadowPipeline:
                             exit_ts = parsed_exit_ts
                     except ValueError:
                         exit_ts = None
+                exit_event_id = f"synthetic-exit:{signal_id}:{required_bars}bars"
                 exit_event_written = self._ledger.append_event(
-                    event_id=f"synthetic-exit:{signal_id}:{required_bars}bars",
+                    event_id=exit_event_id,
                     event_type="SYNTHETIC_EXECUTION", signal_id=signal_id,
                     pool_tier=pool_tier,
                     strategy_version=f"{identity.strategy_version}:{content_hash}",
@@ -158,8 +159,16 @@ class CB5MShadowPipeline:
                         "real_order_sent": False,
                     },
                 )
+                # append_event returns False for an idempotent retry; the persisted
+                # immutable exit is still valid evidence and must remain linkable.
+                exit_event_persisted = exit_event_written or any(
+                    row.get("event_id") == exit_event_id
+                    for row in self._ledger.list_events(signal_id=signal_id, limit=50)
+                )
                 if not exit_execution.executable:
                     round_trip_reason = "EXIT_NOT_EXECUTABLE:" + exit_execution.reason_code
+                elif not exit_event_persisted:
+                    round_trip_reason = "EXIT_EVENT_NOT_PERSISTED"
                 else:
                     entry_price_filled = float(entry["synthetic_price"])
                     exit_price_filled = float(exit_execution.synthetic_price)
@@ -192,7 +201,7 @@ class CB5MShadowPipeline:
                 "paired_entry_event_id": entry_event["event_id"] if entry_event else None,
                 "paired_exit_event_id": (
                     f"synthetic-exit:{signal_id}:{required_bars}bars"
-                    if exit_event_written else None
+                    if round_trip_executable else None
                 ),
                 "execution_authorized_snapshot": False,
             },
@@ -206,6 +215,7 @@ class CB5MShadowPipeline:
             "net_return_after_costs_pct": net_return_after_costs_pct,
             "exit_execution": asdict(exit_execution) if exit_execution else None,
             "exit_event_written": exit_event_written,
+            "exit_event_persisted": bool(round_trip_executable),
         }
 
     def advance(
@@ -412,6 +422,7 @@ class CB5MShadowPipeline:
                 source_batch_id=batch_id, exchange_ts=event_ts,
                 payload={
                     **execution_payload,
+                    "execution_leg": "ENTRY",
                     "execution_authorized_snapshot": False,
                     "real_order_sent": False,
                 },
