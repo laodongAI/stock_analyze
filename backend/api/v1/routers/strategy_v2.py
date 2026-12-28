@@ -1036,9 +1036,10 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
         if not isinstance(stamp_value, str) or not stamp_value.strip():
             raise ValueError("observation.bar_timestamp 必须是带时区的 ISO 时间")
         stamp = datetime.fromisoformat(stamp_value.replace("Z", "+00:00"))
-        contract_status = payload.get("data_contract_status", "UNVERIFIED")
+        contract_status = "UNVERIFIED_SERVER_SIDE_ADAPTER_PENDING"
         requested_quality = ObservationQuality(observation_data.get("quality", "UNKNOWN"))
-        effective_quality = requested_quality if contract_status == "VERIFIED" else ObservationQuality.UNKNOWN
+        # Client-provided payloads cannot attest their own event-time/data-quality contract.
+        effective_quality = ObservationQuality.UNKNOWN
         observation = CB5MObservation(
             bar_timestamp=stamp,
             bar_index=observation_data.get("bar_index"),
