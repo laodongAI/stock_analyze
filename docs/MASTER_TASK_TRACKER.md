@@ -2591,3 +2591,15 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `c043b750fa7bb4b09af35cdf0713412a28eea68f`、`35d6e1fbfda1b8f90f61d16eb671bee0ccfb0988`：强化 session 语义和上海时区 PIT 日期。
 
 - 后续硬化：Scan Readiness 现在保留 Resolver 返回的 UNKNOWN reason_code；午休、集合竞价、收盘竞价、假日和盘后不会折叠成行情故障，非连续竞价时段显示 CLOSED 并携带 session_state。新增午休准入回归用例（未运行）。提交：`3ab9ec2351968a157c5b9436d9f8a29834f7b703`、`0a8a621c05a47da6fee7f02f4250c4def66125aa`。
+
+
+**补充：复用现有 V1 档案历史（只读）**
+
+- 深入审计发现 bond_profile_history 确实保存了 stock_code 的历史快照、observed_at、source、change_fields_json 和 fingerprint。它是有价值的历史观测证据，不应忽略。
+- 但它只有系统观测时间，没有业务有效期 valid_from/valid_to；写入代码使用无时区 datetime.now().strftime(...)，不能证明观测时间的时区。source=eastmoney_profile_sync 也只是同步来源标签，不是供应商发布版本或原始公告 ID。
+- 新增 backend/strategy_v2/infrastructure/v1_bond_profile_mapping_history.py，以 SQLite mode=ro 只读读取 bond_profile_history，不创建表、不写库；输出 stock_code、source、fingerprint、change_fields 和 observed_at。
+- CB5MBondUnderlyingResolver 可复用带时区的历史观测记录作为 PARTIAL 诊断，但因缺少业务有效期仍不返回 VERIFIED；若 observed_at 无时区，则返回 PARTIAL / BOND_MAPPING_OBSERVED_AT_TIMEZONE_UNKNOWN，不按 UTC 或上海时间擅自解释，也不把它用于 as-of 映射。
+- Composition Root 已接入该只读适配器。若本机数据库缺少 bond_profile_history 表，读取失败会被 Resolver 收敛为 UNKNOWN，不触发建表或迁移。
+- 新增测试覆盖 V1 历史快照只读读取、无时区标记、观测历史 PARTIAL。未运行测试。
+
+补充提交：01139e4369f62a9fa93f14f79b9f251d4fcd9586、0576d5871027d88865a08f96a6c3ee77aa545dea、9cf89614d7a3d423ada1995283af55250a1d2e79、1e90977876f0f6683568a720ac47d2831be7d71e、b69f9b22ce29904e8cf570633452a1ac2da7ad9c、a3820e6cf3b6c18796b9064e8f6c5b504908fdc9、c4fba7cadda84111c1250f918efdcd94fa282d29、8c44697f33bc0fb749fa382463cc84f7007e81cb。
