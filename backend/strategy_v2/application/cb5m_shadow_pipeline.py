@@ -61,7 +61,7 @@ class CB5MShadowPipeline:
         bars_after_trigger: Sequence[Mapping[str, Any]],
         source_batch_id: str | None, trigger_exchange_ts: datetime | None,
     ) -> dict[str, Any]:
-        """Append an evaluation using thresholds from the exact imported strategy version."""
+        """Append fixed-window evaluation and, when evidence permits, a paired synthetic exit."""
         config, content_hash = self._state_service.get_strategy_config(identity)
         configured = (
             config.false_breakout_window_bars,
@@ -91,6 +91,71 @@ class CB5MShadowPipeline:
             price_stall_max_pct=float(config.false_breakout_price_stall_max_pct),
             underlying_weak_max_pct=float(config.false_breakout_underlying_weak_max_pct),
         )
+
+        entry_event = next((
+            row for row in signal_events
+            if row["event_type"] == "SYNTHETIC_EXECUTION"
+            and (row.get("payload") or {}).get("side") == "BUY"
+        ), None)
+        round_trip_executable = False
+        round_trip_reason = "WINDOW_NOT_COMPLETED" if not result.completed else "ENTRY_SYNTHETIC_EXECUTION_MISSING"
+        net_return_after_costs_pct = None
+        round_trip_fee_bps = None
+        exit_execution = None
+        exit_event_written = False
+
+        if result.completed and entry_event is not None:
+            entry = entry_event.get("payload") or {}
+            if not entry.get("executable"):
+                round_trip_reason = "ENTRY_NOT_EXECUTABLE:" + str(entry.get("reason_code") or "UNKNOWN")
+            else:
+                final_bar = list(bars_after_trigger[:required_bars])[-1]
+                exit_execution = simulate_synthetic_execution(
+                    side="SELL",
+                    best_bid=final_bar.get("best_bid"),
+                    best_ask=final_bar.get("best_ask"),
+                    reference_price=float(final_bar.get("close")),
+                    extra_slippage_bps=float(entry.get("slippage_bps", 0.0)),
+                    fee_bps_per_side=float(entry.get("fee_bps", 0.0)),
+                    available_notional=final_bar.get("available_notional"),
+                )
+                exit_ts = None
+                raw_exit_ts = final_bar.get("exchange_ts")
+                if isinstance(raw_exit_ts, str):
+                    try:
+                        parsed_exit_ts = datetime.fromisoformat(raw_exit_ts.replace("Z", "+00:00"))
+                        if parsed_exit_ts.tzinfo is not None and parsed_exit_ts.utcoffset() is not None:
+                            exit_ts = parsed_exit_ts
+                    except ValueError:
+                        exit_ts = None
+                exit_event_written = self._ledger.append_event(
+                    event_id=f"synthetic-exit:{signal_id}:{required_bars}bars",
+                    event_type="SYNTHETIC_EXECUTION", signal_id=signal_id,
+                    pool_tier=pool_tier,
+                    strategy_version=f"{identity.strategy_version}:{content_hash}",
+                    source_batch_id=final_bar.get("source_batch_id") or source_batch_id,
+                    exchange_ts=exit_ts,
+                    payload={
+                        **asdict(exit_execution),
+                        "execution_leg": "EXIT",
+                        "paired_entry_event_id": entry_event["event_id"],
+                        "execution_authorized_snapshot": False,
+                        "real_order_sent": False,
+                    },
+                )
+                if not exit_execution.executable:
+                    round_trip_reason = "EXIT_NOT_EXECUTABLE:" + exit_execution.reason_code
+                else:
+                    entry_price_filled = float(entry["synthetic_price"])
+                    exit_price_filled = float(exit_execution.synthetic_price)
+                    round_trip_fee_bps = float(entry.get("fee_bps", 0.0)) + float(exit_execution.fee_bps)
+                    net_return_after_costs_pct = (
+                        (exit_price_filled / entry_price_filled - 1.0) * 100.0
+                        - round_trip_fee_bps / 100.0
+                    )
+                    round_trip_executable = True
+                    round_trip_reason = "PAIRED_SYNTHETIC_ENTRY_EXIT"
+
         event_id = f"evaluation:{signal_id}:{required_bars}bars"
         written = self._ledger.append_event(
             event_id=event_id, event_type="EVALUATION",
@@ -101,10 +166,26 @@ class CB5MShadowPipeline:
                 **asdict(result),
                 "window_minutes": required_bars * 5,
                 "strategy_content_hash": content_hash,
+                "round_trip_executable": round_trip_executable,
+                "round_trip_reason": round_trip_reason,
+                "round_trip_fee_bps": round_trip_fee_bps,
+                "net_return_after_costs_pct": net_return_after_costs_pct,
+                "paired_exit_event_id": (
+                    f"synthetic-exit:{signal_id}:{required_bars}bars"
+                    if exit_event_written else None
+                ),
                 "execution_authorized_snapshot": False,
             },
         )
-        return {"evaluation": asdict(result), "event_written": written}
+        return {
+            "evaluation": asdict(result),
+            "event_written": written,
+            "round_trip_executable": round_trip_executable,
+            "round_trip_reason": round_trip_reason,
+            "net_return_after_costs_pct": net_return_after_costs_pct,
+            "exit_execution": asdict(exit_execution) if exit_execution else None,
+            "exit_event_written": exit_event_written,
+        }
 
     def advance(
         self, *, identity: CB5MState,
