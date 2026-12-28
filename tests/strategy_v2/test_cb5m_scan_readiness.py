@@ -192,8 +192,9 @@ def test_scan_readiness_rejects_bar_evidence_from_another_registered_provider():
 
 def test_scan_readiness_marks_old_completed_bar_as_stale_alert():
     provider = _Provider()
-    provider.bars[-1]["exchange_ts"] = NOW - timedelta(minutes=10)
-    provider.bars[-1]["ingested_ts"] = NOW - timedelta(minutes=10) + timedelta(seconds=1)
+    for bar in provider.bars:
+        bar["exchange_ts"] -= timedelta(minutes=9)
+        bar["ingested_ts"] -= timedelta(minutes=9)
     service = CB5MScanReadinessService(
         provider_registry=_registry(provider),
         calendar_resolver=_Calendar(),
