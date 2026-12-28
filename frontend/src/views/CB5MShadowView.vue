@@ -77,7 +77,9 @@ function statusLabel(status?: string): string {
     PENDING: "待完成", PENDING_OR_BLOCKED: "未通过 / 待补证据",
     FRESH: "新鲜", STALE_ALERT: "行情过期", REPLAY_STUCK: "回放停滞",
     FULL: "完整", LEGACY_INGEST_ONLY: "旧数据仅供离线参考", LEGACY_BAR_TIME_ONLY: "旧 Bar 时间标签（非交易所事件时间）",
-    EXCHANGE_EVENT: "交易所事件时间",
+    EXCHANGE_EVENT: "交易所事件时间（已审核）",
+    VENDOR_BAR_END_CANDIDATE: "供应商 Bar 结束时间候选（未认证）",
+    UNVERIFIED: "未认证",
   };
   return labels[status || ""] || status || "未知";
 }
