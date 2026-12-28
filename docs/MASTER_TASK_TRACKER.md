@@ -2441,3 +2441,47 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 补充提交：`a2b0ffa2088d66b7e7d8857210f758e8c1b83c08`（旧 Bar 时间语义标签）、`c4f05ffee34ffd6644978f2a7825ce91dc2150de`（切池清空 scan 结果）。
 
 - 前端静态检查调整：将两池切换 watcher 放到响应式状态声明之后，避免引用声明顺序问题。提交：`28b361f0b78d8514a933a5695a2c3fb6ea4d6a47`。该修改仍待本机 TypeScript/build 验证。
+
+
+### CB5M Provider 注册与 Replay Worker 生命周期接线（2026-12-28，继续实现）
+
+1. **Provider 注册边界**
+   - 新增 `CB5MProviderRegistry`：默认无 Provider，健康状态为 UNKNOWN；仅允许通过应用组合层显式注册。
+   - 注册时必须同时核对 Provider 自报 VERIFIED、契约版本和 evidence ID，且具备 `load_completed_bars`、`load_risk_snapshot`、`load_replay_context` 三个接口；不提供任何 HTTP 注册入口。
+   - 重要边界：即使未来注册了 VERIFIED Provider，当前 scan HTTP 路由仍在使用 legacy V1 probe，因此 registry 的 `live_signal_eligible` 始终为 false，`live_scan_status=NOT_WIRED`。不能仅凭 Provider 注册就放开盘中触发。
+   - 当前没有任何真实供应商适配器注册；默认 API 必须返回 UNKNOWN。
+
+2. **Replay Worker 生命周期**
+   - 将独立 CB5M Replay Scheduler 接入 `worker_supervisor`，使用 `SA_CB5M_REPLAY_WORKER_ENABLED=1` 显式启用。
+   - 只有已注册且 VERIFIED、具备 replay context loader 的 Provider 才能启动 Worker；未配置 Provider 时明确记录日志并保持不启动，不会用 V1 legacy bars 运行回放。
+   - Worker 使用独立 stop Event/thread；停止超时保留存活线程句柄，阻止重复启动；停止成功后才清空句柄。
+   - Replay Worker 是可选研究服务，启动失败单独记录，不应拖垮行情同步、告警和其他 Paper 服务。
+   - 生命周期停止结果加入 `stop_background_services` 返回值；新增只读 `GET /api/v2/strategy/cb5m/shadow/provider`，返回 Provider 状态、Replay Worker 状态和始终关闭的 execution authorization。
+   - 扩展 `CB5MDataProvider` 契约，增加 `load_replay_context(task)`。
+
+3. **前端 Provider/Worker 健康展示**
+   - Shadow 页面新增 Provider 契约状态、盘中扫描接线状态、Replay Worker 状态。
+   - Provider 即使为 VERIFIED，若盘中 scan 尚未通过 Provider composition 接线，仍显示 `NOT_WIRED`，不能误解为可盘中触发。
+
+4. **新增测试（未运行）**
+   - `tests/strategy_v2/test_cb5m_provider_registry.py` 覆盖默认 UNKNOWN、拒绝未认证 Provider、契约版本/evidence ID不匹配、显式注册和注销。
+   - 本批未运行 pytest、npm build 或 GitHub Actions；由用户本机验收。
+
+**本批提交：**
+- `1858e26ad1ed052ee00d5ef5891e4de09622985b`：Provider registry。
+- `66fa323e47592ed90e71226f154081df55315e78`：Provider replay context port。
+- `7ba2a45b3c9c64cac8bedb72aaabb80bd418a93e`：Composition Root 注册。
+- `5b34ba832f85c437c560775ec719021c14187a8d`：Worker lifecycle 初接线。
+- `c8a674409dc2911a7366f7a3ae89050b5b59ffe4`：修正 Worker supervisor 全局状态声明位置。
+- `522f628d1facf61df6d3fd5cea2932664731ec12`：Provider/Worker 只读状态 API。
+- `9abed732bf55ddf485a7b000518295f0b6404f98`：Provider registry 测试。
+- `3cddac342a6f9cb46a5359ce368e0a008e17b81e`：保持 live scan 未接线时绝不授权。
+- `b6459b78ce64043592da31986e3773c789ecbeca`：更新 Provider fail-closed 测试。
+- `996cf55ab4ef292a0a46cfb9eb6919175109467c`：前端 Provider/Worker API client。
+- `d6aeac8aa9f30231cc1eb9c40adbfc40d9699008`、`896842828461404049c72a81348bda36360cedb9`：前端 Provider/Worker 健康展示。
+- `efbcac23ee03359dbfce917af0775dc2477da832`：隔离可选 Replay Worker 启动失败。
+
+**剩余真实工作：**
+- 仍需基于官方/可验证数据契约完成具体供应商适配器，不能以 registry 或模拟 Provider 代替。
+- 仍需将 scan 服务端路由改为读取可信 Provider、交易日历、正股映射和独立风险快照；此项完成前 `live_signal_eligible=false`。
+- Worker 当前仅具备生命周期接线点；无 Provider 时不会启动。提供真实 Provider 后再做端到端回放、lease/恢复和 shutdown 验收。
