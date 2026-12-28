@@ -462,7 +462,7 @@ defineExpose({status,focus:(time:string)=>chart.value?.focus(time)});
             <span v-else>当前账户没有该券持仓记录</span>
             <small v-if="props.position">
               可用 {{ props.position.available ?? '未知' }} 张 · 权重 {{ props.position.weight_pct!=null ? props.position.weight_pct.toFixed(1)+'%' : '未知' }}
-              · 浮动估算 {{ props.position.mark!=null && props.position.cost>0 ? ((props.position.mark/props.position.cost-1)*100).toFixed(2)+'%' : '未知' }}
+              · 浮动估算 {{ props.position.unrealized_pnl_pct!=null ? props.position.unrealized_pnl_pct.toFixed(2)+'%' : '未知' }}
               · 非成交或自动止损指令
             </small>
           </div>
