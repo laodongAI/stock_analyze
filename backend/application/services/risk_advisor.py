@@ -142,8 +142,10 @@ class RiskAdvisor:
                 trial = self._manual_checks(data, intent, issue)
 
         for p in positions:
-            p["weight"] = (p["value"] * 100 / float(equity)
-                           if equity and p["value"] is not None else None)
+            p["weight_pct"] = (p["value"] * 100 / float(equity)
+                               if equity and p["value"] is not None else None)
+            # Backward-compatible alias; both fields are percentage points (77.62 means 77.62%).
+            p["weight"] = p["weight_pct"]
         positions.sort(key=lambda p: p["value"] or 0, reverse=True)
         if not results:
             issue("SCOPE", "本次只核对账本余额和预留", "输入标的进行买入试算，交易资格仍需单独核验"
