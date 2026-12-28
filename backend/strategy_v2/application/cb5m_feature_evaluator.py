@@ -16,12 +16,14 @@ from zoneinfo import ZoneInfo
 from backend.strategy_v2.domain.cb5m_state_machine import (
     CB5MObservation, GateStatus, ObservationQuality,
 )
+from backend.domains.market.volume_provenance import validate_minute_volume_metadata
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _ALLOWED_SESSIONS = {"MORNING_SESSION", "AFTERNOON_SESSION"}
 _REQUIRED_BAR_FIELDS = {
     "exchange_ts", "ingested_ts", "source_provider", "source_batch_id",
-    "open", "high", "low", "close", "volume", "completed",\n    "volume_source", "volume_unit", "volume_mode", "volume_period",
+    "open", "high", "low", "close", "volume", "completed",
+    "volume_source", "volume_unit", "volume_mode", "volume_period",
 }
 
 
@@ -121,8 +123,14 @@ def evaluate_cb5m_features(
                 raise ValueError("BAR_INCOMPLETE")
             if bar.get("time_semantics") != "EXCHANGE_EVENT":
                 raise ValueError("BAR_TIME_SEMANTICS_UNVERIFIED")
-            if bar.get("volume_metadata_valid") is not True:
-                raise ValueError("VOLUME_METADATA_UNVERIFIED")
+            volume_contract = validate_minute_volume_metadata({
+                "volume_source": bar.get("volume_source"),
+                "volume_unit": bar.get("volume_unit"),
+                "volume_mode": bar.get("volume_mode"),
+                "volume_period": bar.get("volume_period"),
+            }, "5")
+            if not volume_contract.get("trusted"):
+                raise ValueError("VOLUME_METADATA_UNVERIFIED:" + str(volume_contract.get("reason")))
 
         times = [_timestamp(row["exchange_ts"], "exchange_ts") for row in bars]
         ingested = [_timestamp(row["ingested_ts"], "ingested_ts") for row in bars]
