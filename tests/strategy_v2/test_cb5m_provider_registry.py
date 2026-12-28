@@ -3,6 +3,15 @@ import pytest
 from backend.strategy_v2.application.cb5m_provider_registry import CB5MProviderRegistry
 
 
+def _approved_registry():
+    return CB5MProviderRegistry({
+        "reviewed-vendor": {
+            "contract_version": "vendor-contract-v1",
+            "evidence_id": "reviewed-evidence-1",
+        }
+    })
+
+
 class _Provider:
     provider_contract_status = "VERIFIED"
     provider_contract_version = "vendor-contract-v1"
@@ -29,7 +38,7 @@ def test_registry_defaults_to_unknown_and_not_eligible():
 
 
 def test_registry_rejects_unverified_provider():
-    registry = CB5MProviderRegistry()
+    registry = _approved_registry()
 
     class Unverified(_Provider):
         provider_contract_status = "UNVERIFIED"
@@ -43,13 +52,13 @@ def test_registry_rejects_unverified_provider():
 
 
 def test_registry_requires_matching_contract_and_evidence():
-    registry = CB5MProviderRegistry()
-    with pytest.raises(ValueError, match="version_mismatch"):
+    registry = _approved_registry()
+    with pytest.raises(ValueError, match="approval_evidence_mismatch"):
         registry.register_verified(
             provider=_Provider(), provider_id="vendor",
             contract_version="vendor-contract-v2", evidence_id="reviewed-evidence-1",
         )
-    with pytest.raises(ValueError, match="evidence_id_mismatch"):
+    with pytest.raises(ValueError, match="approval_evidence_mismatch"):
         registry.register_verified(
             provider=_Provider(), provider_id="vendor",
             contract_version="vendor-contract-v1", evidence_id="unreviewed",
@@ -57,8 +66,18 @@ def test_registry_requires_matching_contract_and_evidence():
     assert registry.get_provider() is None
 
 
-def test_registry_registers_only_explicitly_verified_provider():
+def test_registry_rejects_provider_without_approved_evidence_catalog_entry():
     registry = CB5MProviderRegistry()
+    with pytest.raises(ValueError, match="not_in_approved_contract_catalog"):
+        registry.register_verified(
+            provider=_Provider(), provider_id="reviewed-vendor",
+            contract_version="vendor-contract-v1", evidence_id="reviewed-evidence-1",
+        )
+    assert registry.get_provider() is None
+
+
+def test_registry_registers_only_explicitly_verified_provider():
+    registry = _approved_registry()
     provider = _Provider()
     registry.register_verified(
         provider=provider, provider_id="reviewed-vendor",
@@ -74,7 +93,7 @@ def test_registry_registers_only_explicitly_verified_provider():
 
 
 def test_registry_unregister_returns_to_unknown():
-    registry = CB5MProviderRegistry()
+    registry = _approved_registry()
     registry.register_verified(
         provider=_Provider(), provider_id="reviewed-vendor",
         contract_version="vendor-contract-v1", evidence_id="reviewed-evidence-1",
