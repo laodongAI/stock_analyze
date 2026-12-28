@@ -222,3 +222,35 @@ def test_feature_evaluator_blocks_thin_liquidity_in_speculative_pool():
     )
     assert result.observation.risk_gate is GateStatus.BLOCKED
     assert "LIQUIDITY_BLOCKED" in result.blocked_reasons
+
+
+def test_shadow_gate_keeps_pools_separate_and_never_passes_without_economics():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
+            "source_batch_id": "batch-core",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+        {
+            "event_type": "SIGNAL", "pool_tier": "SPECULATIVE_GAMBLE",
+            "exchange_ts": "2026-12-01T06:00:00+00:00",
+            "source_batch_id": "batch-spec",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+    ]
+    report = evaluate_cb5m_shadow_gate(events)
+    core = report["pools"]["LINKAGE_CORE"]
+    speculative = report["pools"]["SPECULATIVE_GAMBLE"]
+    assert core["triggered_signal_count"] == 1
+    assert speculative["triggered_signal_count"] == 1
+    assert core["morning_window_covered"] is True
+    assert speculative["morning_window_covered"] is False
+    assert core["slippage_adjusted_economics_status"] == "NOT_EVALUABLE"
+    assert report["overall_status"] == "PENDING_OR_BLOCKED"
