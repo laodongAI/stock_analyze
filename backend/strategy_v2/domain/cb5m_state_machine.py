@@ -56,6 +56,11 @@ class CB5MConfig:
     stop_on_breakout_low: bool
     opening_noise_bars: int
     new_trigger_cutoff_local: str
+    false_breakout_window_bars: int | None = None
+    false_breakout_min_mfe_pct: float | None = None
+    false_breakout_volume_contraction_ratio: float | None = None
+    false_breakout_price_stall_max_pct: float | None = None
+    false_breakout_underlying_weak_max_pct: float | None = None
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, object]) -> "CB5MConfig":
@@ -69,8 +74,14 @@ class CB5MConfig:
             "trigger_max_bars", "require_retest", "require_stock_confirmation",
             "stop_on_breakout_low", "opening_noise_bars", "new_trigger_cutoff_local",
         }
-        if set(values) != required:
-            raise ValueError(f"cb5m_config_fields_mismatch:missing={sorted(required-set(values))}:extra={sorted(set(values)-required)}")
+        optional = {
+            "false_breakout_window_bars", "false_breakout_min_mfe_pct",
+            "false_breakout_volume_contraction_ratio",
+            "false_breakout_price_stall_max_pct",
+            "false_breakout_underlying_weak_max_pct",
+        }
+        if not required.issubset(values) or set(values) - required - optional:
+            raise ValueError(f"cb5m_config_fields_mismatch:missing={sorted(required-set(values))}:extra={sorted(set(values)-required-optional)}")
         return cls(**dict(values))
 
     def __post_init__(self) -> None:
@@ -96,6 +107,35 @@ class CB5MConfig:
                 raise ValueError(f"{name}_must_be_boolean")
         if not isinstance(self.opening_noise_bars, int) or isinstance(self.opening_noise_bars, bool) or not 0 <= self.opening_noise_bars <= 10:
             raise ValueError("invalid_opening_noise_bars")
+        if self.false_breakout_window_bars is not None and (
+            not isinstance(self.false_breakout_window_bars, int)
+            or isinstance(self.false_breakout_window_bars, bool)
+            or self.false_breakout_window_bars not in {3, 6}
+        ):
+            raise ValueError("invalid_false_breakout_window_bars")
+        for name, minimum, maximum in (
+            ("false_breakout_min_mfe_pct", 0.0, 20.0),
+            ("false_breakout_volume_contraction_ratio", 0.01, 2.0),
+            ("false_breakout_price_stall_max_pct", 0.0, 5.0),
+            ("false_breakout_underlying_weak_max_pct", -20.0, 20.0),
+        ):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not isfinite(float(value)) or not minimum <= float(value) <= maximum
+            ):
+                raise ValueError(f"invalid_{name}")
+        evaluation_fields = (
+            self.false_breakout_window_bars,
+            self.false_breakout_min_mfe_pct,
+            self.false_breakout_volume_contraction_ratio,
+            self.false_breakout_price_stall_max_pct,
+            self.false_breakout_underlying_weak_max_pct,
+        )
+        if any(value is not None for value in evaluation_fields) and any(
+            value is None for value in evaluation_fields
+        ):
+            raise ValueError("false_breakout_config_must_be_complete")
         if (not isinstance(self.new_trigger_cutoff_local, str)
                 or len(self.new_trigger_cutoff_local) != 5
                 or self.new_trigger_cutoff_local[2] != ":"
