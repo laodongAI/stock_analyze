@@ -51,7 +51,8 @@ class OfficialCB5MCalendarFileAdapter:
         return {
             "calendar_version": document["calendar_version"],
             "evidence_id": f'{annual["document_id"]}|{rule["document_id"]}',
-            "published_at": document["published_at"],
+            "published_at": document.get("published_at"),
+            "published_date": document.get("published_date"),
             "valid_for_date": target.isoformat(),
             "trading_day": target.isoformat(),
             "is_trading_day": trading_day,
