@@ -771,3 +771,31 @@ def test_shadow_gate_reconstructs_paired_synthetic_round_trip_cost_breakdown():
     assert pool["average_round_trip_spread_bps"] == 20.0
     assert pool["average_round_trip_slippage_bps"] == 10.0
     assert pool["average_round_trip_fee_bps"] == 4.0
+
+
+def test_shadow_gate_does_not_hide_unclassified_completed_false_breakouts():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:00:00+00:00", "source_batch_id": "batch-1",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "data_completeness": "FULL", "risk_gate_result": "PASS",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+        {
+            "event_type": "EVALUATION", "pool_tier": "LINKAGE_CORE",
+            "payload": {"completed": True, "false_breakout_type": "STRUCT"},
+        },
+        {
+            "event_type": "EVALUATION", "pool_tier": "LINKAGE_CORE",
+            "payload": {"completed": True, "false_breakout_type": None},
+        },
+    ]
+    pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
+    assert pool["false_breakout_rate_pct"] is None
+    assert pool["false_breakout_unclassified_count"] == 1
+    assert pool["gate_checks"]["false_breakout_classification_complete"] is False
