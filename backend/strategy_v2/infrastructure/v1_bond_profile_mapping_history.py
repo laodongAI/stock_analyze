@@ -34,6 +34,11 @@ class V1BondProfileMappingHistoryAdapter:
         result = []
         for observed_at, source, profile_json, change_fields_json, fingerprint in rows:
             profile = json.loads(profile_json)
+            try:
+                parsed_observed = __import__("datetime").datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+                has_timezone = parsed_observed.tzinfo is not None and parsed_observed.utcoffset() is not None
+            except ValueError:
+                has_timezone = False
             result.append({
                 "bond_code": code,
                 "underlying_code": profile.get("stock_code"),
@@ -41,7 +46,7 @@ class V1BondProfileMappingHistoryAdapter:
                 "source_id": source,
                 "mapping_fingerprint": fingerprint,
                 "change_fields": json.loads(change_fields_json or "[]"),
-                "temporal_quality": "OBSERVED_AT_ONLY",
+                "temporal_quality": "OBSERVED_AT_ONLY" if has_timezone else "OBSERVED_AT_ONLY_TIMEZONE_UNKNOWN",
             })
         return result
 
