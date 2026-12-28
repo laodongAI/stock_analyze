@@ -146,6 +146,7 @@ class CB5MShadowPipeline:
                 "phase": result.state.phase.value,
                 "revision": result.revision,
                 "triggered": result.transition.triggered,
+                "breakout_bar_low_5m": result.state.breakout_low,
                 "strategy_content_hash": result.strategy_content_hash,
             }
         signal_event = self._ledger.append_event(
