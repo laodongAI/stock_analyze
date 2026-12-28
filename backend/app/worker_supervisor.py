@@ -41,6 +41,83 @@ def _checkpoint_loop():
         store.checkpoint()
 
 
+
+def _start_cb5m_replay_worker() -> bool:
+    """Start replay only when explicitly enabled and a verified provider is registered."""
+    global _cb5m_replay_thread
+    if os.environ.get("SA_CB5M_REPLAY_WORKER_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        return False
+    if _cb5m_replay_thread is not None and _cb5m_replay_thread.is_alive():
+        return False
+    from backend.app.strategy_v2_composition import cb5m_provider_registry, cb5m_replay_scheduler
+    registry = cb5m_provider_registry()
+    provider = registry.get_provider()
+    if provider is None:
+        log.warning(
+            "CB5M replay worker not started: trusted Provider is UNKNOWN; "
+            "legacy V1 bars are not eligible for replay"
+        )
+        return False
+    health = registry.health()
+    if health.get("status") != "VERIFIED" or health.get("replay_worker_eligible") is not True:
+        log.warning("CB5M replay worker not started: Provider health is not VERIFIED")
+        return False
+    worker_id = os.environ.get("SA_CB5M_REPLAY_WORKER_ID") or (
+        f"cb5m-replay-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    )
+    scheduler = cb5m_replay_scheduler()
+    _cb5m_replay_stop.clear()
+    _cb5m_replay_thread = threading.Thread(
+        target=scheduler.run_forever,
+        kwargs={
+            "worker_id": worker_id,
+            "context_loader": provider.load_replay_context,
+            "stop_event": _cb5m_replay_stop,
+        },
+        daemon=True,
+        name="cb5m-shadow-replay-worker",
+    )
+    _cb5m_replay_thread.start()
+    log.info("CB5M Shadow replay worker started: %s", worker_id)
+    return True
+
+
+def _stop_cb5m_replay_worker(timeout: float = 10.0) -> bool:
+    global _cb5m_replay_thread
+    if _cb5m_replay_thread is None:
+        return True
+    _cb5m_replay_stop.set()
+    _cb5m_replay_thread.join(max(0.0, float(timeout)))
+    stopped = not _cb5m_replay_thread.is_alive()
+    if stopped:
+        _cb5m_replay_thread = None
+    return stopped
+
+
+def cb5m_replay_worker_status() -> dict:
+    from backend.app.strategy_v2_composition import cb5m_provider_registry
+    health = cb5m_provider_registry().health()
+    thread = _cb5m_replay_thread
+    enabled = os.environ.get("SA_CB5M_REPLAY_WORKER_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    running = bool(thread is not None and thread.is_alive())
+    if running:
+        status = "RUNNING"
+    elif not enabled:
+        status = "DISABLED_BY_CONFIG"
+    elif health.get("status") != "VERIFIED":
+        status = "BLOCKED_PROVIDER_UNKNOWN"
+    else:
+        status = "STOPPED"
+    return {
+        "status": status,
+        "enabled_by_config": enabled,
+        "thread_alive": running,
+        "stop_requested": _cb5m_replay_stop.is_set(),
+        "provider": health,
+        "execution_authorized": False,
+    }
+
+
 def _start_v2_paper_worker() -> bool:
     """Start the V2 Paper worker only when explicitly enabled by deployment config."""
     global _v2_paper_thread
@@ -72,6 +149,8 @@ def _stop_v2_paper_worker(timeout: float = 10.0) -> bool:
     stopped = not _v2_paper_thread.is_alive()
     if stopped:
         _v2_paper_thread = None
+_cb5m_replay_stop = threading.Event()
+_cb5m_replay_thread = None
     return stopped
 
 
@@ -119,12 +198,15 @@ def start_background_services() -> bool:
         # 策略集自动迭代：交易日 15:20 复盘 → 候选 → 护栏 → 版本 → 实测晋升（只写 rs_*）
         strategy_set_evolution.start_thread()
         _start_v2_paper_worker()
+        _start_cb5m_replay_worker()
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎、策略集实时模拟引擎、策略集自动迭代线程")
         return True
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
+        cb5m_replay_stopped = _stop_cb5m_replay_worker(10.0)
         v2_paper_stopped = _stop_v2_paper_worker(10.0)
         rollback = (
+            cb5m_replay_stopped,
             v2_paper_stopped,
             strategy_set_evolution.stop_thread(),
             strategy_set_live.live_engine.stop(),
@@ -160,6 +242,7 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         if not _services_started:
             # 允许重复停止；不会创建或影响新的后台服务实例。
             pass
+    cb5m_replay_stopped = _stop_cb5m_replay_worker(timeout)
     v2_paper_stopped = _stop_v2_paper_worker(timeout)
     evolution_stopped = strategy_set_evolution.stop_thread(timeout)
     sets_stopped = strategy_set_live.live_engine.stop(timeout)
@@ -185,13 +268,15 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((v2_paper_stopped, evolution_stopped, sets_stopped, paper_stopped, market_stopped,
+    all_stopped = all((cb5m_replay_stopped, v2_paper_stopped, evolution_stopped, sets_stopped, paper_stopped, market_stopped,
                        scope_stopped, terms_stopped, announcements_stopped, cb_events_stopped,
                        selfopt_stopped, t0_stopped, alert_stopped, trade_stopped,
                        em_sync_stopped, supervisor_stopped, checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
-    result = {"v2_paper_worker_stopped": v2_paper_stopped,
+    result = {"cb5m_replay_worker_stopped": cb5m_replay_stopped,
+              "cb5m_replay_worker": cb5m_replay_worker_status(),
+              "v2_paper_worker_stopped": v2_paper_stopped,
               "paper_engine_stopped": paper_stopped,
               "strategy_set_engine_stopped": sets_stopped,
               "strategy_set_evolution_stopped": evolution_stopped,
