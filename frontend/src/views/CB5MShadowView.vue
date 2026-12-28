@@ -159,6 +159,7 @@ onMounted(() => { void refreshOverview(); });
         <p>蓄势池 WATCH_ACCUMULATION → 起爆候选 BREAKOUT_CANDIDATE / TRIGGERED。仅研究与证据观测，不构成交易授权。</p>
       </div>
       <div class="heading-actions">
+        <el-tag type="info">旧 observation 接口已停用 · HTTP 410</el-tag>
         <el-tag type="warning" effect="dark">SHADOW ONLY</el-tag>
         <el-tag type="danger" effect="dark">真实下单关闭</el-tag>
         <el-button :loading="loading" @click="refreshOverview">刷新证据</el-button>
