@@ -126,10 +126,10 @@ class SQLiteCB5MStateRepository:
             raise ValueError("expected_revision_must_be_non_negative")
         if bar_timestamp.tzinfo is None or bar_timestamp.utcoffset() is None:
             raise ValueError("bar_timestamp_must_be_timezone_aware")
-        if next_state.last_bar_index != bar_index or next_state.last_bar_timestamp != bar_timestamp:
-            raise ValueError("event_bar_identity_must_match_persisted_state")
         identity = self._identity(previous_state)
         next_state = transition.state
+        if next_state.last_bar_index != bar_index or next_state.last_bar_timestamp != bar_timestamp:
+            raise ValueError("event_bar_identity_must_match_persisted_state")
         if self._identity(next_state) != identity:
             raise ValueError("transition_identity_changed")
         now = datetime.now(timezone.utc).isoformat()
