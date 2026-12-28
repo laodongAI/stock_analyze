@@ -579,3 +579,85 @@ def test_shadow_gate_ignores_unpaired_or_cross_pool_synthetic_exit():
     assert core["slippage_adjusted_win_rate_pct"] is None
     assert core["expectancy_after_costs_pct"] is None
     assert core["gate_checks"]["slippage_adjusted_economics"] is False
+
+def test_window_evaluation_links_existing_idempotent_synthetic_exit():
+    from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MConfig, CB5MState
+
+    config = CB5MConfig.from_mapping({
+        "accumulation_window_bars": 24, "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06, "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80, "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3, "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01, "trigger_max_bars": 3,
+        "require_retest": True, "require_stock_confirmation": True,
+        "stop_on_breakout_low": True, "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+        "false_breakout_window_bars": 6, "false_breakout_min_mfe_pct": 1.0,
+        "false_breakout_volume_contraction_ratio": 0.65,
+        "false_breakout_price_stall_max_pct": 0.15,
+        "false_breakout_underlying_weak_max_pct": 0.0,
+        "shadow_extra_slippage_bps": 8.0, "shadow_fee_bps_per_side": 2.0,
+        "shadow_minimum_notional": 10000.0,
+    })
+
+    class FakeService:
+        def get_strategy_config(self, identity):
+            return config, "version-hash"
+
+    class FakeLedger:
+        def __init__(self):
+            self.events = [
+                {"event_id": "signal-event", "event_type": "SIGNAL",
+                 "signal_id": "signal-3", "pool_tier": "LINKAGE_CORE"},
+                {"event_id": "entry-event", "event_type": "SYNTHETIC_EXECUTION",
+                 "signal_id": "signal-3", "pool_tier": "LINKAGE_CORE",
+                 "payload": {"side": "BUY", "executable": True,
+                             "synthetic_price": 100.1, "slippage_bps": 8.0,
+                             "fee_bps": 2.0, "minimum_notional": 10000.0}},
+                {"event_id": "synthetic-exit:signal-3:6bars",
+                 "event_type": "SYNTHETIC_EXECUTION", "signal_id": "signal-3",
+                 "pool_tier": "LINKAGE_CORE",
+                 "payload": {"side": "SELL", "execution_leg": "EXIT",
+                             "paired_entry_event_id": "entry-event",
+                             "executable": True, "synthetic_price": 100.8}},
+            ]
+            self.appended = []
+
+        def list_events(self, **kwargs):
+            return list(self.events)
+
+        def append_event(self, **kwargs):
+            event_id = kwargs["event_id"]
+            if any(row.get("event_id") == event_id for row in self.events):
+                return False
+            row = {**kwargs, "payload": dict(kwargs["payload"])}
+            self.events.append(row)
+            self.appended.append(row)
+            return True
+
+    ledger = FakeLedger()
+    pipeline = CB5MShadowPipeline(FakeService(), ledger)
+    trigger_ts = datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc)
+    bars = [
+        {"high": 101.0, "low": 99.0, "close": 100.2, "volume": 100.0,
+         "completed": True, "best_bid": 100.7, "best_ask": 100.8,
+         "available_notional": 100000.0,
+         "exchange_ts": (trigger_ts + timedelta(minutes=5 * (i + 1))).isoformat(),
+         "source_batch_id": "exit-batch"}
+        for i in range(6)
+    ]
+    result = pipeline.append_window_evaluation(
+        identity=CB5MState("strategy", 3, "123456"),
+        signal_id="signal-3", pool_tier="LINKAGE_CORE",
+        entry_price=100.0, breakout_bar_low=98.0,
+        bars_after_trigger=bars, source_batch_id="entry-batch",
+        trigger_exchange_ts=trigger_ts,
+    )
+
+    evaluation = next(row for row in ledger.appended if row["event_type"] == "EVALUATION")
+    assert result["round_trip_executable"] is True
+    assert result["exit_event_written"] is False
+    assert result["exit_event_persisted"] is True
+    assert evaluation["payload"]["paired_entry_event_id"] == "entry-event"
+    assert evaluation["payload"]["paired_exit_event_id"] == "synthetic-exit:signal-3:6bars"
