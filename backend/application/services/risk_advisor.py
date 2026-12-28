@@ -223,7 +223,7 @@ class RiskAdvisor:
                 output.append(row)
             return sorted(output, key=lambda row: row["value"], reverse=True)
 
-        mapping_known = known_value > 0 or not positions
+        stock_mapping_conflict = any(group["mapping_conflict"] for group in stock_groups.values())
         stock_coverage = (float((known_value - unmapped_stock_value) * 100 / known_value)
                           if known_value > 0 else (100.0 if not positions else None))
         industry_coverage = (float((known_value - unmapped_industry_value) * 100 / known_value)
@@ -232,7 +232,7 @@ class RiskAdvisor:
             "basis": "convertible_bond_market_value_grouped_by_current_underlying_profile",
             "as_of": now.isoformat(),
             "stock": {
-                "status": "UNKNOWN" if unknown_value_count else ("PARTIAL" if unmapped_stock_value else "COMPLETE"),
+                "status": "UNKNOWN" if unknown_value_count else ("PARTIAL" if unmapped_stock_value or stock_mapping_conflict else "COMPLETE"),
                 "coverage_pct": stock_coverage,
                 "mapped_value": float(known_value - unmapped_stock_value),
                 "unmapped_value": float(unmapped_stock_value),
