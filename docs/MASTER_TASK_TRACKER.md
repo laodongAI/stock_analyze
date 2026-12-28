@@ -2034,3 +2034,17 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 固定 0.5% 止损、1.5% 止盈、价格/成交额/规模过滤均仅作参数研究，不作为未经验证的默认实盘阈值。
 
 **当前执行门禁：** 用户此前已确认 P0 数据可信度优先；RISK-P0-02A 尚待本机只读 Provider 原始响应和 market_tick schema。故本次只建立策略规格和任务跟踪，不改业务代码、不建表/DDL、不运行 pytest/build/Actions，也不声称已经完成真实历史回测。收到本机采样证据并通过时间契约审查后，按 CB5M-02 → CB5M-03 顺序继续。
+
+
+## 2026-12-28 RISK-P0-02A 连续 Provider 时间字段采样工具
+
+- 新增只读诊断脚本：`scripts/diagnostics/sample_provider_snapshot_timestamps.py`。
+- 默认对同一转债连续采样 3 轮、间隔 30 秒；每轮分别记录本机上海时区采样开始/响应接收时间及 UTC 时间。
+- Sina 原样记录字段 [30]/[31]/[32]，并记录价格、成交量、成交额原始字段；Tencent 原样记录字段 [30]，并记录价格、成交量、成交额及涨跌幅原始字段。
+- 脚本不把原始时间字段解析成 UTC，不认定其为 exchange_ts，不写数据库，不调用交易/风控接口；单个 Provider 失败会记录错误并继续采样另一个 Provider。
+- EastMoney 本轮不在脚本中重试；此前采样的 RemoteDisconnected 作为独立失败证据保留，待网络链路稳定后单独复核。
+- 运行命令（仓库根目录 PowerShell）：
+  `python scripts/diagnostics/sample_provider_snapshot_timestamps.py --code 113712 --rounds 3 --interval 30`
+- 提交：脚本 `2096888ffe64cffe0569d6ad24547a93838e2300`；本跟踪记录为后续提交。
+- **状态仍为部分完成/待本机连续采样**：工具提交不代表 Provider 时间语义通过。采样后仍需验证字段时区、精度、是否随报价更新、盘中/收盘行为和不同 Provider 时间口径；在证据通过前禁止映射为 exchange_ts。
+- 本轮未运行 pytest、前端 build、CI/Actions；未执行 DDL、数据库迁移或在线数据库写入。
