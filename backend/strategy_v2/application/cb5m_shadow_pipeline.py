@@ -7,7 +7,7 @@ import hashlib
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.application.cb5m_feature_evaluator import evaluate_cb5m_features
-from backend.strategy_v2.application.cb5m_shadow_execution import simulate_synthetic_execution
+from backend.strategy_v2.application.cb5m_shadow_execution import (\n    evaluate_trigger_window, simulate_synthetic_execution,\n)
 from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
 from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
 from backend.strategy_v2.infrastructure.cb5m_shadow_ledger import CB5MShadowLedger
@@ -28,6 +28,33 @@ class CB5MShadowPipeline:
     def _id(*parts: object) -> str:
         raw = "|".join(str(part) for part in parts)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def append_window_evaluation(
+        self, *, signal_id: str, pool_tier: str, strategy_version: str,
+        entry_price: float, breakout_bar_low: float,
+        bars_after_trigger: Sequence[Mapping[str, Any]],
+        source_batch_id: str | None, trigger_exchange_ts: datetime | None,
+        required_bars: int = 6,
+    ) -> dict[str, Any]:
+        """Append fixed-window evaluation evidence; never mutate the signal event."""
+        result = evaluate_trigger_window(
+            signal_id=signal_id, entry_price=entry_price,
+            breakout_bar_low=breakout_bar_low,
+            bars_after_trigger=bars_after_trigger, required_bars=required_bars,
+        )
+        event_id = f"evaluation:{signal_id}:{required_bars}bars"
+        written = self._ledger.append_event(
+            event_id=event_id, event_type="EVALUATION",
+            signal_id=signal_id, pool_tier=pool_tier,
+            strategy_version=strategy_version,
+            source_batch_id=source_batch_id, exchange_ts=trigger_exchange_ts,
+            payload={
+                **asdict(result),
+                "window_minutes": required_bars * 5,
+                "execution_authorized_snapshot": False,
+            },
+        )
+        return {"evaluation": asdict(result), "event_written": written}
 
     def advance(
         self, *, identity: CB5MState,
@@ -110,7 +137,7 @@ class CB5MShadowPipeline:
                 "blocked_reasons": list(evaluated.blocked_reasons),
                 "features": dict(evaluated.features),
                 "ref_entry_price": observation.close,
-                "breakout_bar_low_5m": observation.low if transition_payload.get("triggered") else None,
+                "breakout_bar_low_5m": transition_payload.get("breakout_bar_low_5m"),
                 "execution_authorized_snapshot": False,
             },
         )
