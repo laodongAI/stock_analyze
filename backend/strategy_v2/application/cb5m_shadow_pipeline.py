@@ -22,9 +22,11 @@ class CB5MShadowPipeline:
     must not be forwarded as risk assessments or as verified bar contracts.
     """
 
-    def __init__(self, state_service: CB5MShadowService, ledger: CB5MShadowLedger) -> None:
+    def __init__(self, state_service: CB5MShadowService, ledger: CB5MShadowLedger,
+                 replay_tasks: Any | None = None) -> None:
         self._state_service = state_service
         self._ledger = ledger
+        self._replay_tasks = replay_tasks
 
     @staticmethod
     def _id(*parts: object) -> str:
@@ -60,6 +62,7 @@ class CB5MShadowPipeline:
         entry_price: float, breakout_bar_low: float,
         bars_after_trigger: Sequence[Mapping[str, Any]],
         source_batch_id: str | None, trigger_exchange_ts: datetime | None,
+        window_bars: int | None = None,
     ) -> dict[str, Any]:
         """Append fixed-window evaluation and, when evidence permits, a paired synthetic exit."""
         config, content_hash = self._state_service.get_strategy_config(identity)
@@ -80,7 +83,9 @@ class CB5MShadowPipeline:
             for row in signal_events
         ):
             raise ValueError("shadow_signal_event_not_found_for_evaluation")
-        required_bars = int(config.false_breakout_window_bars)
+        required_bars = int(window_bars or config.false_breakout_window_bars)
+        if required_bars not in {3, 6}:
+            raise ValueError("window_bars_must_be_3_or_6")
         result = evaluate_trigger_window(
             signal_id=signal_id, entry_price=entry_price,
             breakout_bar_low=breakout_bar_low,
@@ -156,7 +161,11 @@ class CB5MShadowPipeline:
                     round_trip_executable = True
                     round_trip_reason = "PAIRED_SYNTHETIC_ENTRY_EXIT"
 
-        event_id = f"evaluation:{signal_id}:{required_bars}bars"
+        progress_key = "complete" if result.completed else "pending:" + self._id(*[
+            row.get("exchange_ts") or row.get("bar_timestamp") or index
+            for index, row in enumerate(bars_after_trigger[:required_bars])
+        ])[:16]
+        event_id = f"evaluation:{signal_id}:{required_bars}bars:{progress_key}"
         written = self._ledger.append_event(
             event_id=event_id, event_type="EVALUATION",
             signal_id=signal_id, pool_tier=pool_tier,
@@ -179,6 +188,7 @@ class CB5MShadowPipeline:
         )
         return {
             "evaluation": asdict(result),
+            "event_id": event_id,
             "event_written": written,
             "round_trip_executable": round_trip_executable,
             "round_trip_reason": round_trip_reason,
@@ -297,6 +307,45 @@ class CB5MShadowPipeline:
                 },
             )
 
+        replay_tasks_scheduled = 0
+        replay_schedule_errors: list[str] = []
+        if transition_payload.get("triggered") and self._replay_tasks is not None:
+            breakout_low = transition_payload.get("breakout_bar_low_5m")
+            if observation.close is None or breakout_low is None or event_ts is None:
+                replay_schedule_errors.append("TRIGGER_REPLAY_IDENTITY_INCOMPLETE")
+            else:
+                for window_bars in (3, 6):
+                    try:
+                        if self._replay_tasks.enqueue(
+                            signal_id=signal_id, pool_tier=pool_tier,
+                            strategy_id=identity.strategy_id,
+                            strategy_version=identity.strategy_version,
+                            symbol=identity.symbol, scope_id=identity.scope_id,
+                            window_bars=window_bars, source_batch_id=batch_id,
+                            trigger_exchange_ts=event_ts,
+                            entry_price=float(observation.close),
+                            breakout_bar_low=float(breakout_low),
+                        ):
+                            replay_tasks_scheduled += 1
+                    except Exception as exc:
+                        replay_schedule_errors.append(
+                            f"{window_bars}BAR:{type(exc).__name__}:{exc}"[:500]
+                        )
+                        self._ledger.append_event(
+                            event_id=f"replay-schedule-error:{signal_id}:{window_bars}bars",
+                            event_type="EVALUATION", signal_id=signal_id,
+                            pool_tier=pool_tier,
+                            strategy_version=f"{identity.strategy_version}:{content_hash}",
+                            source_batch_id=batch_id, exchange_ts=event_ts,
+                            payload={
+                                "status": "REPLAY_SCHEDULE_FAILED",
+                                "window_bars": window_bars,
+                                "reason": replay_schedule_errors[-1],
+                                "completed": False,
+                                "execution_authorized_snapshot": False,
+                            },
+                        )
+
         return {
             "mode": "SHADOW",
             "order_submission": False,
@@ -307,6 +356,8 @@ class CB5MShadowPipeline:
             "transition": transition_payload,
             "synthetic_execution": asdict(synthetic_execution) if synthetic_execution else None,
             "synthetic_execution_event_written": execution_event_written,
+            "replay_tasks_scheduled": replay_tasks_scheduled,
+            "replay_schedule_errors": replay_schedule_errors,
             "freshness_status": evaluated.freshness_status,
             "data_completeness": evaluated.data_completeness,
             "risk_gate_result": observation.risk_gate.value,
