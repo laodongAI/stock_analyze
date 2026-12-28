@@ -2330,3 +2330,5 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 
 - Gate评估器再收紧：`7189c9794349206e81b9c5efe19e7c8b5f2837d9` 仅把同时满足FRESH、FULL、risk_gate PASS、source_batch_id和exchange_ts齐全的TRIGGERED计入样本与时段覆盖；`d984313ebc65691f9e3d4580113348588c895ec7` / `1b286baf01641e8505727b68893e238a1e7c1db9` / `37f28a2242fede0e3202e2ced76350e23cd005de` 修正对应验收测试和报告字段格式。Gate报告因此不会被UNKNOWN或不可追溯信号凑够样本。
 - `2420de7dfcce06064df832ac89fa652be7e3b6be` 增加账本 newest_first 查询，`fd5ae4a76e57f92a433f4e1155ca0d6b3a6838cc` Gate API读取最新5000条；`79c101b6dccf43c00829cb8dbe256f0a280c19db` 清理probe无用import。
+
+- Gate报告补全：`3e0be6444c4513b46049a56c722cf5211859b611` / `7449c095cdea48429f07337bd42b635f820fa0be` 增加 STRUCT/FADE/NO_FOLLOW 分类计数，并显式输出滑点后胜率、费用后期望值为NOT_EVALUABLE及缺少配对合成退出成交的原因；报告不会把尚未实现的净收益字段省略或填0冒充结果。
