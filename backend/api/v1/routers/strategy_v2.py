@@ -1070,6 +1070,20 @@ def scan_cb5m_shadow_from_server(
         raise HTTPException(503, "V1 market database unavailable") from exc
 
 
+@bp.get("/cb5m/shadow/gate")
+def get_cb5m_shadow_gate_report() -> dict[str, Any]:
+    """Return separate LINKAGE_CORE and SPECULATIVE_GAMBLE acceptance reports."""
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import evaluate_cb5m_shadow_gate
+    from app.strategy_v2_composition import cb5m_shadow_ledger
+
+    events = cb5m_shadow_ledger().list_events(limit=5000)
+    report = evaluate_cb5m_shadow_gate(events)
+    report["events_scanned"] = len(events)
+    report["event_scan_limit"] = 5000
+    report["truncated_possible"] = len(events) == 5000
+    return {"ok": True, **report}
+
+
 @bp.get("/cb5m/shadow/evidence")
 def list_cb5m_shadow_evidence(
     signal_id: str | None = Query(default=None, max_length=128),
