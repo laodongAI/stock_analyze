@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from statistics import median
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -115,21 +116,82 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
         stale_ok = stale_leaks == 0
         audit_ok = bool(signals) and traceability_pct == 100.0
         hard_filter_ok = hard_filter_coverage is not None and hard_filter_coverage >= 99.0
-        round_trip_returns = [
-            float(row["net_return_after_costs_pct"]) for row in eval_payloads
-            if row.get("completed") and row.get("round_trip_executable") is True
-            and row.get("net_return_after_costs_pct") is not None
-        ]
+        # Economics are derived from immutable, linked entry/exit execution
+        # events. Never trust a free-standing return number in an evaluation row.
+        executions_by_id = {
+            str(row.get("event_id")): row
+            for row in pool_events
+            if row.get("event_type") == "SYNTHETIC_EXECUTION"
+            and row.get("event_id")
+        }
+        round_trip_returns: list[float] = []
+        gross_returns: list[float] = []
+        round_trip_spreads: list[float] = []
+        round_trip_slippage: list[float] = []
+        round_trip_fees: list[float] = []
+        paired_round_trip_ids: list[str] = []
+        for evaluation in evaluations:
+            payload = evaluation.get("payload") or {}
+            if payload.get("completed") is not True or payload.get("round_trip_executable") is not True:
+                continue
+            entry_id = payload.get("paired_entry_event_id")
+            exit_id = payload.get("paired_exit_event_id")
+            entry_event = executions_by_id.get(str(entry_id)) if entry_id else None
+            exit_event = executions_by_id.get(str(exit_id)) if exit_id else None
+            if not entry_event or not exit_event:
+                continue
+            if any(row.get("signal_id") != evaluation.get("signal_id")
+                   or row.get("pool_tier") != pool
+                   for row in (entry_event, exit_event)):
+                continue
+            entry = entry_event.get("payload") or {}
+            exit_fill = exit_event.get("payload") or {}
+            if (entry.get("side") != "BUY" or exit_fill.get("side") != "SELL"
+                    or exit_fill.get("execution_leg") != "EXIT"
+                    or exit_fill.get("paired_entry_event_id") != entry_id
+                    or entry.get("executable") is not True
+                    or exit_fill.get("executable") is not True):
+                continue
+            try:
+                entry_price = float(entry["synthetic_price"])
+                exit_price = float(exit_fill["synthetic_price"])
+                entry_fee = float(entry["fee_bps"])
+                exit_fee = float(exit_fill["fee_bps"])
+                spread_cost = float(entry["spread_bps"]) + float(exit_fill["spread_bps"])
+                slippage_cost = float(entry["slippage_bps"]) + float(exit_fill["slippage_bps"])
+                values = (entry_price, exit_price, entry_fee, exit_fee,
+                          spread_cost, slippage_cost)
+                if (not all(isfinite(value) for value in values)
+                        or entry_price <= 0 or exit_price <= 0
+                        or min(entry_fee, exit_fee, spread_cost, slippage_cost) < 0):
+                    continue
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            gross_return = (exit_price / entry_price - 1.0) * 100.0
+            net_return = gross_return - (entry_fee + exit_fee) / 100.0
+            # If the evaluation carries a cached result, require it to agree
+            # with the independently reconstructed immutable fills.
+            cached_net = payload.get("net_return_after_costs_pct")
+            if cached_net is not None:
+                try:
+                    if not isfinite(float(cached_net)) or abs(float(cached_net) - net_return) > 1e-6:
+                        continue
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            round_trip_returns.append(net_return)
+            gross_returns.append(gross_return)
+            round_trip_spreads.append(spread_cost)
+            round_trip_slippage.append(slippage_cost)
+            round_trip_fees.append(entry_fee + exit_fee)
+            paired_round_trip_ids.append(str(evaluation.get("event_id") or ""))
+
         round_trip_count = len(round_trip_returns)
-        win_rate = (
-            sum(value > 0 for value in round_trip_returns) * 100.0 / round_trip_count
-            if round_trip_count else None
-        )
-        expectancy = (
-            sum(round_trip_returns) / round_trip_count if round_trip_count else None
-        )
+        win_count = sum(value > 0 for value in round_trip_returns)
+        loss_count = sum(value < 0 for value in round_trip_returns)
+        win_rate = win_count * 100.0 / round_trip_count if round_trip_count else None
+        expectancy = sum(round_trip_returns) / round_trip_count if round_trip_count else None
         economics_status = (
-            "EVIDENCE_AVAILABLE_THRESHOLDS_UNCONFIGURED"
+            "CALCULATED_PENDING_VERSIONED_THRESHOLDS"
             if round_trip_count else "NOT_EVALUABLE"
         )
         gate_checks = {
@@ -139,7 +201,7 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "stale_leak_zero": stale_ok,
             "audit_traceability_100pct": audit_ok,
             "hard_filter_coverage_ge_99pct": hard_filter_ok,
-            "slippage_adjusted_economics": False,
+            "slippage_adjusted_economics": round_trip_count > 0,
         }
         passed = all(gate_checks.values())
         reports[pool] = {
@@ -164,10 +226,25 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "slippage_adjusted_economics_status": economics_status,
             "slippage_adjusted_win_rate_pct": win_rate,
             "expectancy_after_costs_pct": expectancy,
+            "gross_expectancy_after_spread_slippage_pct": (
+                sum(gross_returns) / round_trip_count if round_trip_count else None
+            ),
+            "average_round_trip_spread_bps": (
+                sum(round_trip_spreads) / round_trip_count if round_trip_count else None
+            ),
+            "average_round_trip_slippage_bps": (
+                sum(round_trip_slippage) / round_trip_count if round_trip_count else None
+            ),
+            "average_round_trip_fee_bps": (
+                sum(round_trip_fees) / round_trip_count if round_trip_count else None
+            ),
+            "round_trip_win_count": win_count,
+            "round_trip_loss_count": loss_count,
             "round_trip_sample_count": round_trip_count,
+            "paired_evaluation_event_ids": paired_round_trip_ids,
             "economics_missing_reason": (
                 "VERSIONED_ECONOMIC_THRESHOLDS_REQUIRED" if round_trip_count
-                else "PAIRED_SYNTHETIC_EXIT_AND_FILL_EVIDENCE_REQUIRED"
+                else "PAIRED_SYNTHETIC_ENTRY_EXIT_FILL_EVIDENCE_REQUIRED"
             ),
             "gate_checks": gate_checks,
             "missing_evidence": [
