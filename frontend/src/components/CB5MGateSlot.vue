@@ -77,5 +77,5 @@ onMounted(() => { void refresh(); });
 .switch-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;}
 .switch-grid>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px;background:var(--el-fill-color-light);border-radius:5px;font-size:11px;}
 .error{color:var(--el-color-danger);font-size:12px;}
-@media(max-width:760px){.side-grid{grid-template-columns:1fr;}.switch-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:760px){.side-grid,.pool-status-grid{grid-template-columns:1fr;}.switch-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
 </style>
