@@ -1841,14 +1841,14 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 | RISK-ACC-01 | 持仓比例不得重复乘 100 | 部分完成（代码与定向断言已提交，待本机验收） | 后端新增明确的 `weight_pct` 百分数口径（value × 100 / equity），保留 `weight` 兼容别名；RiskAdvisorView 和 MinuteStructure 统一消费 `weight_pct`，删除右侧摘要重复乘 100。新增测试断言 40% 与缺失估值时 null。相关提交：`37d5aa1`、`b0148b6`、`96bee0a`、`0a6cd1f`、`742a26c`、`21615a8`。仍需本地 build/pytest 和真实账户快照核对。 | P4-03、P5-01 |
 | RISK-ACC-02 | 休市期间不产生错误行情断流报警 | 未开始（待专项核查） | 使用正式交易日历及交易阶段识别连续交易、午休、集合竞价、盘后、周末和法定节假日；休市期间按最近有效 Bar/报价与数据源规则进入静默/休市状态，不把正常无新 Bar 判为 FAILED；仍需标记数据年龄，不能无限保持 HEALTHY。 | P1-04、P4-03、P5-01 |
 | RISK-ACC-03 | 交易期间行情中断能够及时识别 | 未开始（待专项核查） | 按资产、周期、Provider、交易阶段和预期更新间隔计算 freshness；结合最近尝试/成功、Bar event time、received_at、连续失败次数和 fallback 结果；定义检测延迟、恢复条件和告警去抖。交易时段中断必须在约定 SLA 内降级/失败并阻断依赖该行情的新增风险评估。 | P1-01、P1-04、P4-03 |
-| RISK-ACC-04 | 账户、行情、委托、持仓分别判断数据有效性 | 未开始（待专项核查） | 四类证据分别维护 source、as_of/event_time、received_at、recorded_at、freshness、完整性、冲突和来源状态；不可用一个全局时间或行情状态代替账户/委托/持仓校验。报告逐域给出 OK/STALE/MISSING/PARTIAL/CONFLICTED/INVALID/UNKNOWN 与原因。 | P0-06、P4-01、P4-03 |
+| RISK-ACC-04 | 账户、行情、委托、持仓分别判断数据有效性 | 部分完成（存在分项规则，口径未分离） | 四类证据分别维护 source、as_of/event_time、received_at、recorded_at、freshness、完整性、冲突和来源状态；不可用一个全局时间或行情状态代替账户/委托/持仓校验。报告逐域给出 OK/STALE/MISSING/PARTIAL/CONFLICTED/INVALID/UNKNOWN 与原因。 | P0-06、P4-01、P4-03 |
 | RISK-ACC-05 | 单券、正股、行业、组合风险关联分析 | 未开始（待专项核查） | 建立可追溯的转债—正股—行业映射及有效时间；统一 as_of 计算单券/正股/行业/组合敞口、集中度、共同因子与相关性。映射缺失、过期或时间不一致必须显示未知/降级；不得把不同账本或不同时间快照拼成同一组合。 | P4-03、P4-06、P5-01、P5-09 |
 | RISK-ACC-06 | 压力测试可追溯模型、输入和计算依据 | 未开始 | 每次压力测试记录 scenario/model/version/hash、输入快照引用及 as_of、冲击假设、参数单位、计算方法、输出、缺失项和可信度；区分正股冲击、转债估值/溢价/债底/信用冲击和流动性冲击，不得将正股跌幅简单等同转债跌幅；可按相同输入重放。 | P4-01、P4-03、P4-09 |
-| RISK-ACC-07 | 止损保护必须有真实证据 | 未开始（待专项核查） | 配置存在不等于保护有效。验证账户、证券、方向、数量覆盖、保护价格/触发条件、有效期、券商委托 ID、券商确认/查询回执、当前委托状态及撤单/拒单/部分成交变化；无法读取真实委托时为 UNKNOWN/待核，不显示已保护。 | P0-03、P3-03、P4-03、P4-09、P5-01 |
+| RISK-ACC-07 | 止损保护必须有真实证据 | 部分完成（模拟账本有保护核算，券商保护证据未接入） | 配置存在不等于保护有效。验证账户、证券、方向、数量覆盖、保护价格/触发条件、有效期、券商委托 ID、券商确认/查询回执、当前委托状态及撤单/拒单/部分成交变化；无法读取真实委托时为 UNKNOWN/待核，不显示已保护。 | P0-03、P3-03、P4-03、P4-09、P5-01 |
 | RISK-ACC-08 | 风险解除必须保留历史记录 | 未开始 | 风险从触发、持续、确认、缓解到解除采用追加式生命周期记录；保存事件 ID、规则版本、首次/最近发现时间、证据快照、操作者/原因、解除条件、解除时间及关联 correlation ID。恢复行情或刷新页面不得删除/覆盖历史事件；重启后仍可查询。 | P4-01、P4-09、P5-01 |
 | RISK-ACC-09 | 风控诊断不能冒充交易准入拦截 | 部分完成（待专项复核） | RiskAssessment/只读报告与交易 Admission/ExecutionGuard 明确分离；页面文案准确表达诊断状态，不声称实际订单入口已拦截。若宣称交易准入受控，必须按 P0-03 调用图证明所有 BUY/订单提交入口均接入正式 admission；SELL 减仓、撤单和停机有独立风险降低通道。 | P0-03、P4-01、P4-04、P4-05、P5-01 |
-| RISK-ACC-10 | 前端不得自行计算与后端口径不一致的风险结果 | 未开始（待专项核查） | 风险数值、决策、阈值、风险等级和证据由后端统一服务计算并返回带单位/口径/质量状态的 DTO；前端仅做展示格式化和交互，不复制风险公式、不用本地估算覆盖权威值。对字段缺失、版本不匹配和 API 失败必须 fail-closed 展示。 | P0-06、P4-01、P4-03、P5-01 |
-| RISK-ACC-11 | 缺失数据必须显示未知，不能默认安全 | 部分完成（待专项复核） | 对数值、状态、来源、时间和关系映射统一使用显式质量状态；缺失不得填 0、空数组、绿色、ALLOW 或“无风险”。区分真实为零与未知；风险聚合保留 blockers/missing_evidence/conflicts，不因其他规则通过而抹去缺证。 | P4-01、P4-03、P5-01 |
+| RISK-ACC-10 | 前端不得自行计算与后端口径不一致的风险结果 | 部分完成（持仓派生指标已迁至后端，待本机验收） | 风险数值、决策、阈值、风险等级和证据由后端统一服务计算并返回带单位/口径/质量状态的 DTO；前端仅做展示格式化和交互，不复制风险公式、不用本地估算覆盖权威值。对字段缺失、版本不匹配和 API 失败必须 fail-closed 展示。 | P0-06、P4-01、P4-03、P5-01 |
+| RISK-ACC-11 | 缺失数据必须显示未知，不能默认安全 | 部分完成（部分字段 fail-closed，需全量 DTO/组件审计） | 对数值、状态、来源、时间和关系映射统一使用显式质量状态；缺失不得填 0、空数组、绿色、ALLOW 或“无风险”。区分真实为零与未知；风险聚合保留 blockers/missing_evidence/conflicts，不因其他规则通过而抹去缺证。 | P4-01、P4-03、P5-01 |
 | RISK-ACC-12 | 使用真实本地账户数据完成验收 | 未开始（最终门禁） | 在用户 Windows 本机、真实运行服务和真实本地账户/账本快照上完成验收；记录脱敏账户/账本类型、数据 as_of、运行版本/commit、接口原始响应、页面核对、异常场景及用户回传日志。模拟账户/fixture 仅用于测试，不得作为真实账户验收证据；不得执行真实委托来验证。 | P6-01、P6-02、P6-03、P6-04 |
 
 #### RISK-ACC 执行顺序与关闭规则
@@ -1878,3 +1878,25 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `tests/test_risk_advisor.py` 增加真实服务 DTO 的百分数与 null 断言。
 - 相关 main 提交：`37d5aa108d20070e1410d0dfa44ce8c37c5568a6`、`b0148b668e24f5102ed612223ed6136f1384054b`、`96bee0a922984ba466ba99dda0d90b9c0f627dc1`、`0a6cd1f605d26ab2f3aabc107d10a0acf51e1039`、`742a26cfe6cc084fae4c64db632107379bdaba77`、`21615a884f38b4a1c794ffbd4658c1b4b3d8b5be`。
 - 本机 pytest/build/浏览器和真实账户核验均未执行；RISK-ACC-01 仍保持部分完成。
+
+
+**2026-12-28 RISK-ACC-10 前端风险派生指标收敛：**
+
+- 审计发现前端 `RiskAdvisorView.vue` 原先自行计算浮动盈亏金额/比例和距保护线百分比；这类风险相关数值应由后端统一计算。
+- `backend/application/services/risk_advisor.py` 现为每个持仓返回 `unrealized_pnl_amount`、`unrealized_pnl_pct`、`stop_distance_pct`，成本/估值/保护线缺失时返回 null。
+- `RiskAdvisorView.vue` 与 `MinuteStructure.vue` 改为消费后端字段，不再自行计算上述盈亏和保护距离；进度条仅将已返回百分比映射为视觉宽度。
+- `frontend/src/api/risk.ts` 增加 DTO 字段类型；`tests/test_risk_advisor.py` 增加真实 RiskAdvisor 输出的盈亏金额、比例及缺失值断言。
+- 相关提交：`9ecd9d7eadfa0548af2a4d148f5e35bba24e9da5`、`793d39ba2d18294e7b7c175fa4df7f246c3454fd`、`610afcd5456177de01eaf1f0be5345594db45377`、`7fef4866477d9027c0b3ccd40db4eed8eb6913f4`、`45d526aa400b2de800b5ab1b51483ed61c4bd8cc`、`3fcee910f38b08139520b5e3c4071aabb9601b69`。
+- 本机 pytest/build 未运行。RISK-ACC-10 仍为部分完成，待本地测试及真实账户页面核对。
+
+**2026-12-28 RISK-ACC-02/03/04/07/08/11 进一步静态审计：**
+
+1. `risk_advisor.py` 当前 `fresh()` 对行情、账户、持仓统一使用 180 秒；QUOTE_TIME、ACCOUNT_TIME、POSITION_TIME 虽有分项规则，但阈值/时间语义尚未按数据域分离。
+2. `domains/market/trading_calendar.py` 已有交易日、连续交易时段、午休和最近交易日纯函数；但 RiskAdvisor 尚未使用它。前端 `phase` 是本地时钟估计，不能作为后端门禁依据。
+3. `risk_reader.py` 的市场快照目前读取 `market_tick.ts`，没有同时提供独立的 market event time、received_at 和 source revision；因此不能直接把休市时 180 秒放宽为“最近记录日期相同”或按入库时间推断行情事件新鲜度。必须先核对 market_tick 写入语义与 Provider 原始时间字段，防止把旧行情重新采集后伪装成新行情。
+4. `RiskReader._live()` 读取券商资金/持仓快照，但实盘 `orders` 仍返回空列表，RiskAdvisor 将券商委托状态列为 `BROKER_ORDERS` 未核实；Manual/V2 虽读取订单，但当前没有各自独立的订单时间有效性校验。因此 RISK-ACC-04 仍未通过。
+5. Manual Paper 的止损来自内部 `fusion_manual_stop` 与父订单关联，具备模拟账本保护风险计算；Live/V2 仍统一发出 `STOP_UNKNOWN`，没有券商保护委托 ID、券商读回回执及真实数量覆盖证明。因此 RISK-ACC-07 仍未通过。
+6. 健康诊断事件仍保存在 `MarketDataHealthRegistry` 的进程内 deque，重启即丢失；未发现风险事件触发/确认/缓解/解除的持久化追加历史。RISK-ACC-08 未开始，需先完成现有 alert/risk_event/audit 表盘点和 P0-05/P0-06 门禁，不得直接新增 DDL。
+7. 当前若行情/账户/持仓/委托数据缺失，部分 API 字段使用 null，页面部分位置显示“未知/—”；但尚未证明所有指标和聚合路径都区分真实 0 与缺失，RISK-ACC-11 保持部分完成。
+
+**当前推进判断：** 先继续审计 `market_tick` 的时间戳写入和 Provider 原始字段，再决定 RISK-ACC-02/03 的安全实现；不能在缺少 event_time 的情况下仅通过调大 TTL 来消除休市报警。以上均为远端源码静态核查，不代表用户本机运行状态。
