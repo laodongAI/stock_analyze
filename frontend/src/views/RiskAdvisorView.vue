@@ -25,6 +25,7 @@ const unavailable = ref<string[]>([]);
 const selected = ref("");
 const report = ref<RiskReport>();
 const riskCards = ref<RiskReadOnlyCards>();
+const riskCardsError = ref("");
 const busy = ref(true);
 const error = ref("");
 const tab = ref("checks");
@@ -185,9 +186,12 @@ async function heartbeat() {
       if (sequence===id) { report.value=fresh; stale.value=""; }
       try {
         const cards = await getRiskReadOnlyCards(a);
-        if (sequence===id) riskCards.value = cards;
-      } catch {
-        if (sequence===id) riskCards.value = undefined;
+        if (sequence===id) { riskCards.value = cards; riskCardsError.value = ""; }
+      } catch (e) {
+        if (sequence===id) {
+          riskCardsError.value = e instanceof Error ? e.message : "T+0 风险证据刷新失败";
+          riskCards.value = undefined;
+        }
       }
     }
   } catch { if (id===sequence) {
@@ -230,6 +234,7 @@ async function load(refresh: boolean) {
   error.value = "";
   report.value = undefined;
   riskCards.value = undefined;
+  riskCardsError.value = "";
   filter.value = "";
   try {
     if (refresh) {
@@ -247,9 +252,12 @@ async function load(refresh: boolean) {
     if (request === sequence) report.value = result;
     try {
       const cards = await getRiskReadOnlyCards(account.value);
-      if (request === sequence) riskCards.value = cards;
-    } catch {
-      if (request === sequence) riskCards.value = undefined;
+      if (request === sequence) { riskCards.value = cards; riskCardsError.value = ""; }
+    } catch (e) {
+      if (request === sequence) {
+        riskCardsError.value = e instanceof Error ? e.message : "T+0 风险证据读取失败";
+        riskCards.value = undefined;
+      }
     }
   } catch (e) {
     if (request === sequence) error.value = e instanceof Error ? e.message : "无法获取风险评估";
@@ -307,6 +315,8 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       title="只读风险诊断：本页不控制下单、不暂停策略，也不发放交易准入。诊断阻断不代表交易入口已拦截；实际执行权限须以各交易入口的校验结果为准。" />
     <CB5MGateSlot />
     <div class="risk-cards-grid">
+      <el-alert v-if="riskCardsError" type="warning" :closable="false"
+        :title="'T+0 风险证据接口失败，当前卡片按 UNKNOWN 展示：' + riskCardsError + '。不得把旧数据视为最新快照。'" />
       <T0SellRiskCard :card="riskCards?.t0_sell_risk" />
       <EntryGate15mCard :gate="riskCards?.entry_gate_15m" />
     </div>
