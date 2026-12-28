@@ -31,6 +31,7 @@ const assetTabs = [
 const researchTabs = [
   { path: "/backtest", label: "回测与交易复盘" },
   { path: "/strategy-research", label: "实验对比" },
+  { path: "/cb5m-shadow", label: "CB5M Shadow 影子观测" },
   { path: "/strategy-regression", label: "滚动回归验证" },
   { path: "/behavior", label: "市场行为研究" },
   { path: "/strength-scan", label: "盘中强势扫描" },
