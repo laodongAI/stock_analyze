@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { ApiError } from "@/api/http";
 import {
   fetchCB5MEvidence, fetchCB5MGate, scanCB5MSymbol,
@@ -18,6 +18,7 @@ const strategyVersion = ref(1);
 const gate = ref<CB5MGateResponse | null>(null);
 const evidence = ref<CB5MEvidenceResponse | null>(null);
 const scanResult = ref<CB5MScanResponse | null>(null);
+watch(activePool, () => { scanResult.value = null; scanError.value = ""; });
 const loading = ref(false);
 const scanning = ref(false);
 const gateError = ref("");
@@ -34,8 +35,9 @@ const scanCompleteness = computed(() => scanResult.value?.data_completeness || "
 const exchangeTimeState = computed(() => scanResult.value?.exchange_ts ? "EXCHANGE_EVENT" : "UNKNOWN");
 const probeTimeSemantics = computed(() => {
   const probe = scanResult.value?.market_data_probe;
-  return typeof probe?.time_semantics === "string" ? probe.time_semantics
-    : typeof probe?.timestamp_semantics === "string" ? probe.timestamp_semantics : "LEGACY_BAR_TIME_ONLY";
+  if (!probe) return "UNKNOWN";
+  return typeof probe.time_semantics === "string" ? probe.time_semantics
+    : typeof probe.timestamp_semantics === "string" ? probe.timestamp_semantics : "UNKNOWN";
 });
 
 function statusType(status?: string): "success" | "warning" | "danger" | "info" {
