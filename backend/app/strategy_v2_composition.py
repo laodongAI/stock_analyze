@@ -390,6 +390,7 @@ __all__ = [
     "native_review_calculation_service", "native_review_context_builder",
     "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
-    "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",\n    "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
+    "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
+    "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
     "review_parity_service", "strategy_evidence_query_service",
 ]
