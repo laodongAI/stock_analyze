@@ -275,7 +275,9 @@ onMounted(() => { void refreshOverview(); });
     <section class="evidence-panel">
       <div class="section-title"><div><h2>追加式影子证据</h2><p>当前池 {{ poolEvents.length }} 条 / 查询总数 {{ evidence?.count ?? "—" }}；原始事件只读。</p></div></div>
       <el-table :data="poolEvents.slice(0, 50)" size="small" stripe empty-text="当前池暂无影子事件">
-        <el-table-column prop="event_type" label="事件" width="150" />
+        <el-table-column label="事件" width="190"><template #default="{ row }">
+          <el-tag :type="row.event_type === 'PROVIDER_CANDIDATE' ? 'warning' : 'info'">{{ eventTypeLabel(row.event_type) }}</el-tag>
+        </template></el-table-column>
         <el-table-column prop="signal_id" label="Signal ID" min-width="220" show-overflow-tooltip />
         <el-table-column prop="source_batch_id" label="批次" min-width="150" show-overflow-tooltip />
         <el-table-column label="事件时间" min-width="180"><template #default="{ row }">{{ timeText(row.exchange_ts) }}</template></el-table-column>
