@@ -116,6 +116,17 @@ class TrustedCB5MRiskSnapshot:
     provider_evidence_id: str
     source_evidence_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        for field in ("assessment_id", "provider_contract_version", "provider_evidence_id"):
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"RISK_{field.upper()}_MISSING")
+        _utc_timestamp(self.as_of_exchange_ts, "risk_as_of_exchange_ts")
+        if not isinstance(self.source_evidence_ids, tuple) or not self.source_evidence_ids:
+            raise ValueError("RISK_SOURCE_EVIDENCE_MISSING")
+        if not all(isinstance(item, str) and item.strip() for item in self.source_evidence_ids):
+            raise ValueError("RISK_SOURCE_EVIDENCE_MISSING")
+
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TrustedCB5MRiskSnapshot":
         if value.get("provider_contract_status") != "VERIFIED":
