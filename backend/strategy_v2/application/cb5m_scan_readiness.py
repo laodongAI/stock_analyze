@@ -91,7 +91,7 @@ class CB5MScanReadinessService:
                     reasons.append(state["reason_code"])
 
         calendar_state = self._inspect_calendar(now_utc)
-        mapping_state = self._inspect_mapping(bond_code)
+        mapping_state = self._inspect_mapping(bond_code, now_utc)
         for state in (calendar_state, mapping_state):
             if state["status"] != "PASS":
                 reasons.append(state["reason_code"])
@@ -222,11 +222,11 @@ class CB5MScanReadinessService:
         except Exception as exc:
             return self._failure(exc)
 
-    def _inspect_mapping(self, bond_code: str) -> dict[str, Any]:
+    def _inspect_mapping(self, bond_code: str, as_of: datetime) -> dict[str, Any]:
         if self._instrument_mapper is None:
             return self._component("UNKNOWN", "BOND_UNDERLYING_MAPPING_NOT_CONFIGURED")
         try:
-            result = self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code))
+            result = self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code, as_of=as_of))
             required = ("bond_code", "underlying_code", "mapping_version", "evidence_id")
             underlying = result.get("underlying_code")
             if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
