@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from backend.strategy_v2.application.cb5m_provider_contract import TrustedCB5MBar
 from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
 from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
 from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MReplayTaskRepository
@@ -50,6 +51,38 @@ class CB5MReplayScheduler:
             bars = context.get("bars_after_trigger")
             if not isinstance(bars, (list, tuple)):
                 raise ValueError("replay_context_bars_after_trigger_required")
+            window_bars = int(task["window_bars"])
+            if len(bars) < window_bars:
+                status = self._repository.reschedule(
+                    task_id=task_id, worker_id=worker_id, fencing_token=token,
+                    reason="REPLAY_WINDOW_INCOMPLETE_OR_MISSING_BARS",
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts, now_utc=now,
+                )
+                return {"status": status, "processed": False, "reason": "WINDOW_INCOMPLETE"}
+            trigger_ts_check = datetime.fromisoformat(
+                task["trigger_exchange_ts"].replace("Z", "+00:00")
+            )
+            trusted_bars = [
+                TrustedCB5MBar.from_mapping(row) for row in bars[:window_bars]
+            ]
+            stamps = [bar.exchange_ts for bar in trusted_bars]
+            if any(stamp <= trigger_ts_check for stamp in stamps):
+                raise ValueError("REPLAY_BAR_NOT_AFTER_TRIGGER")
+            if any((right - left).total_seconds() != 300
+                   for left, right in zip(stamps, stamps[1:])):
+                raise ValueError("REPLAY_WINDOW_HAS_GAP_OR_SESSION_BREAK")
+            for row, stamp in zip(bars[:window_bars], stamps):
+                if row.get("underlying_provider_contract_status") != "VERIFIED":
+                    raise ValueError("REPLAY_UNDERLYING_PROVIDER_NOT_VERIFIED")
+                if row.get("underlying_exchange_ts") != row.get("exchange_ts"):
+                    raise ValueError("REPLAY_UNDERLYING_BAR_NOT_TIME_ALIGNED")
+                if not row.get("underlying_provider_contract_version") or not row.get("underlying_provider_evidence_id"):
+                    raise ValueError("REPLAY_UNDERLYING_PROVIDER_EVIDENCE_MISSING")
+                if isinstance(row.get("underlying_change_pct"), bool) or not isinstance(
+                    row.get("underlying_change_pct"), (int, float)
+                ):
+                    raise ValueError("REPLAY_UNDERLYING_CHANGE_MISSING")
             identity = CB5MState(
                 strategy_id=task["strategy_id"],
                 strategy_version=int(task["strategy_version"]),
@@ -63,7 +96,7 @@ class CB5MReplayScheduler:
                 pool_tier=task["pool_tier"], entry_price=float(task["entry_price"]),
                 breakout_bar_low=float(task["breakout_bar_low"]),
                 bars_after_trigger=bars, source_batch_id=task["source_batch_id"],
-                trigger_exchange_ts=trigger_ts, window_bars=int(task["window_bars"]),
+                trigger_exchange_ts=trigger_ts, window_bars=window_bars,
             )
             if not result["evaluation"]["completed"]:
                 status = self._repository.reschedule(
