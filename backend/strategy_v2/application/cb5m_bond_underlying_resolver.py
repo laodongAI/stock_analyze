@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Mapping
+from zoneinfo import ZoneInfo
 
 
 class CB5MBondUnderlyingResolver:
@@ -66,7 +67,7 @@ class CB5MBondUnderlyingResolver:
                 recorded = self._datetime(row["recorded_at"], "RECORDED_AT")
                 if recorded > as_of:
                     continue
-                local_day = as_of.date()
+                local_day = as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
                 if start <= local_day and (end is None or local_day < end):
                     candidates.append((recorded, row))
             if not candidates:
