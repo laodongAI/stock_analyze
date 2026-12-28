@@ -6,6 +6,7 @@ from typing import Any, Callable, Mapping
 
 from backend.strategy_v2.application.cb5m_provider_contract import TrustedCB5MBar
 from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+from backend.domains.market.volume_provenance import validate_minute_volume_metadata
 from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
 from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MReplayTaskRepository
 
@@ -75,10 +76,23 @@ class CB5MReplayScheduler:
                 raise ValueError("REPLAY_PROVIDER_CONTRACT_CHANGED_WITHIN_WINDOW")
             if any(stamp <= trigger_ts_check for stamp in stamps):
                 raise ValueError("REPLAY_BAR_NOT_AFTER_TRIGGER")
+            if (stamps[0] - trigger_ts_check).total_seconds() != 300:
+                raise ValueError("REPLAY_FIRST_BAR_NOT_NEXT_5M_BAR")
             if any((right - left).total_seconds() != 300
                    for left, right in zip(stamps, stamps[1:])):
                 raise ValueError("REPLAY_WINDOW_HAS_GAP_OR_SESSION_BREAK")
+            ingested_stamps = [bar.ingested_ts for bar in trusted_bars]
+            if any(right < left for left, right in zip(ingested_stamps, ingested_stamps[1:])):
+                raise ValueError("REPLAY_INGEST_TIME_OUT_OF_ORDER")
             for row, stamp in zip(bars[:window_bars], stamps):
+                volume_contract = validate_minute_volume_metadata({
+                    "volume_source": row.get("volume_source"),
+                    "volume_unit": row.get("volume_unit"),
+                    "volume_mode": row.get("volume_mode"),
+                    "volume_period": row.get("volume_period"),
+                }, "5")
+                if not volume_contract.get("trusted"):
+                    raise ValueError("REPLAY_VOLUME_PROVENANCE_UNVERIFIED")
                 if row.get("underlying_provider_contract_status") != "VERIFIED":
                     raise ValueError("REPLAY_UNDERLYING_PROVIDER_NOT_VERIFIED")
                 if row.get("underlying_exchange_ts") != row.get("exchange_ts"):
