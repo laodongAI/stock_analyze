@@ -14,6 +14,20 @@ interface Evidence {
   events?: { event_type: string; event_status: string; announced_date?: string; effective_date?: string;
     redemption_date?: string; last_trade_date?: string; observed_at: string; source: string }[];
 }
+export interface RiskExposureGroup {
+  value: number; weight_pct: number | null; bond_codes: string[];
+  stock_code?: string; industry?: string; stock_codes?: string[];
+  profile_as_of?: string | null; mapping_conflict?: boolean;
+}
+export interface RiskDimension {
+  status: "COMPLETE" | "PARTIAL" | "UNKNOWN";
+  coverage_pct: number | null; mapped_value: number; unmapped_value: number;
+  groups: RiskExposureGroup[];
+}
+export interface RiskDimensions {
+  basis: string; as_of: string;
+  stock: RiskDimension; industry: RiskDimension; unknown_value_positions: number;
+}
 export interface RiskReport {
   assessment_id: string; ledger_type: Ledger; account_id: string; as_of: string; assessed_at: string;
   decision: string; rule_results: Finding[]; market: Record<string, Evidence>;
@@ -21,6 +35,7 @@ export interface RiskReport {
   execution_authorized?: boolean;
   guard?: { state?: string; reason?: string } | null;
   market_data_health?: MarketHealthSnapshot | null;
+  risk_dimensions?: RiskDimensions;
   metrics: Record<string, number | null>;
   positions: { code: string; name?: string; quantity: number; available?: number; cost: number;
     mark: number | null; value: number | null; weight_pct: number | null; weight?: number | null;
