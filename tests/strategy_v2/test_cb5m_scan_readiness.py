@@ -164,7 +164,12 @@ def test_scan_readiness_never_authorizes_execution_even_when_context_is_ready():
     result = service.inspect(bond_code="123456")
 
     assert result["status"] == "CONTEXT_READY_FEATURE_EVALUATION_NOT_WIRED"
-    assert all(component["status"] == "PASS" for component in result["components"].values())
+    assert result["components"]["provider"]["status"] == "VERIFIED"
+    assert all(
+        component["status"] == "PASS"
+        for name, component in result["components"].items()
+        if name != "provider"
+    )
     assert result["feature_evaluation_wired"] is False
     assert result["live_signal_eligible"] is False
     assert result["execution_authorized"] is False
