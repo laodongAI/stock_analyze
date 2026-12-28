@@ -103,7 +103,7 @@ class CB5MShadowLedger:
 
     def list_events(self, *, signal_id: str | None = None,
                     source_batch_id: str | None = None,
-                    limit: int = 500) -> list[dict[str, Any]]:
+                    limit: int = 500, newest_first: bool = False) -> list[dict[str, Any]]:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5000:
             raise ValueError("limit_must_be_between_1_and_5000")
         clauses, params = [], []
@@ -114,10 +114,13 @@ class CB5MShadowLedger:
             clauses.append("source_batch_id=?")
             params.append(source_batch_id)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        if not isinstance(newest_first, bool):
+            raise ValueError("newest_first_must_be_boolean")
+        ordering = "DESC" if newest_first else "ASC"
         with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT * FROM cb5m_shadow_event_v1" + where +
-                " ORDER BY created_at_utc,event_id LIMIT ?", (*params, limit)
+                f" ORDER BY created_at_utc,event_id {ordering} LIMIT ?", (*params, limit)
             ).fetchall()
         return [{
             "event_id": row["event_id"], "event_type": row["event_type"],
