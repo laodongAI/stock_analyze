@@ -247,14 +247,16 @@ class RiskAdvisor:
             },
             "unknown_value_positions": unknown_value_count,
         }
-        if positions and (unmapped_stock_value > 0 or unmapped_industry_value > 0 or unknown_value_count):
-            issue("UNDERLYING_MAPPING", "部分持仓缺少可核验的正股或行业映射，组合关联分析不完整",
-                  "补齐转债正股代码和行业档案；未知部分不得视为分散风险",
+        if positions and (unmapped_stock_value > 0 or unmapped_industry_value > 0
+                           or unknown_value_count or stock_mapping_conflict):
+            issue("UNDERLYING_MAPPING", "部分持仓缺少可核验的正股/行业映射，或同一正股映射存在冲突",
+                  "补齐转债正股代码和行业档案；未知或冲突部分不得视为分散风险",
                   "bond_profile", {
                       "unmapped_stock_value": float(unmapped_stock_value),
                       "unmapped_industry_value": float(unmapped_industry_value),
                       "unknown_value_positions": unknown_value_count,
-                  }, "全部有效持仓均有正股及行业映射", decision="DATA_UNAVAILABLE")
+                      "stock_mapping_conflict": stock_mapping_conflict,
+                  }, "全部有效持仓映射完整且无冲突", decision="DATA_UNAVAILABLE")
 
         if not results:
             issue("SCOPE", "本次只核对账本余额和预留", "输入标的进行买入试算，交易资格仍需单独核验"
