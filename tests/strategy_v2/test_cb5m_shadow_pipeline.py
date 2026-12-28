@@ -1,0 +1,116 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from backend.strategy_v2.application.cb5m_shadow_execution import (
+    evaluate_trigger_window,
+    simulate_synthetic_execution,
+)
+from backend.strategy_v2.application.cb5m_feature_evaluator import evaluate_cb5m_features
+from backend.strategy_v2.domain.cb5m_state_machine import (
+    CB5MObservation, GateStatus, ObservationQuality,
+)
+from backend.strategy_v2.infrastructure.cb5m_shadow_ledger import CB5MShadowLedger
+
+
+def test_synthetic_execution_uses_side_quote_and_is_only_a_simulation():
+    buy = simulate_synthetic_execution(
+        side="BUY", best_bid=99.9, best_ask=100.0, reference_price=99.95,
+        extra_slippage_bps=8, fee_bps_per_side=2,
+        available_notional=100000,
+    )
+    sell = simulate_synthetic_execution(
+        side="SELL", best_bid=99.9, best_ask=100.0, reference_price=99.95,
+        extra_slippage_bps=8, fee_bps_per_side=2,
+        available_notional=100000,
+    )
+    assert buy.executable and sell.executable
+    assert buy.synthetic_price > 100.0
+    assert sell.synthetic_price < 99.9
+    assert buy.all_in_cost_bps > buy.slippage_bps
+
+
+def test_synthetic_execution_blocks_missing_quote_or_thin_liquidity():
+    result = simulate_synthetic_execution(
+        side="BUY", best_bid=None, best_ask=None, reference_price=100,
+        extra_slippage_bps=10, fee_bps_per_side=2,
+        available_notional=5000,
+    )
+    assert result.executable is False
+    assert result.reason_code == "QUOTE_MISSING"
+
+
+def test_fixed_window_evaluation_classifies_structural_failure():
+    bars = [
+        {"high": 101, "low": 99, "close": 100.5, "volume": 100, "completed": True},
+        {"high": 101, "low": 98, "close": 99.5, "volume": 90, "completed": True},
+        {"high": 100, "low": 97, "close": 98, "volume": 80, "completed": True},
+    ]
+    result = evaluate_trigger_window(
+        signal_id="sig-1", entry_price=100, breakout_bar_low=98.5,
+        bars_after_trigger=bars, required_bars=3,
+    )
+    assert result.completed is True
+    assert result.false_breakout_type == "STRUCT"
+    assert result.mae_30m_pct < 0
+
+
+def test_fixed_window_waits_for_full_observation_window():
+    result = evaluate_trigger_window(
+        signal_id="sig-2", entry_price=100, breakout_bar_low=98,
+        bars_after_trigger=[
+            {"high": 101, "low": 99, "close": 100.5, "volume": 100, "completed": True}
+        ],
+        required_bars=3,
+    )
+    assert result.completed is False
+    assert result.false_breakout_type == "PENDING"
+
+
+def test_shadow_ledger_is_append_only_and_idempotent(tmp_path):
+    ledger = CB5MShadowLedger(str(tmp_path / "strategy_v2.db"))
+    payload = {
+        "transition_reason": "SHADOW_TRIGGERED",
+        "execution_authorized_snapshot": False,
+        "ref_entry_price": 100.0,
+    }
+    assert ledger.append_event(
+        event_id="signal:1", event_type="SIGNAL", signal_id="sig-1",
+        pool_tier="LINKAGE_CORE", strategy_version="v1",
+        payload=payload, source_batch_id="batch-1",
+        exchange_ts=datetime.now(timezone.utc),
+    ) is True
+    assert ledger.append_event(
+        event_id="signal:1", event_type="SIGNAL", signal_id="sig-1",
+        pool_tier="LINKAGE_CORE", strategy_version="v1",
+        payload=payload, source_batch_id="batch-1",
+        exchange_ts=datetime.now(timezone.utc),
+    ) is False
+    events = ledger.list_events(signal_id="sig-1")
+    assert len(events) == 1
+    assert events[0]["execution_authorized_snapshot"] is False
+    assert events[0]["payload"]["order_submission"] is False
+
+
+def test_shadow_ledger_rejects_execution_authorized_true(tmp_path):
+    ledger = CB5MShadowLedger(str(tmp_path / "strategy_v2.db"))
+    with pytest.raises(ValueError, match="cannot_snapshot_execution_authorized_true"):
+        ledger.append_event(
+            event_id="signal:2", event_type="SIGNAL", signal_id="sig-2",
+            pool_tier="LINKAGE_CORE", strategy_version="v1",
+            payload={"execution_authorized_snapshot": True},
+        )
+
+
+def test_feature_evaluator_does_not_promote_legacy_timestamp_to_exchange_time():
+    now = datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc)
+    result = evaluate_cb5m_features(
+        bond_bars=[], stock_bars=[], underlying_code="600000",
+        session_state="MORNING_SESSION", calendar_verified=True,
+        risk_assessment={"status": "PASS"}, now_utc=now,
+        strategy_config=object(), pool_tier="LINKAGE_CORE",
+    )
+    assert result.observation.quality is ObservationQuality.UNKNOWN
+    assert result.observation.risk_gate is GateStatus.UNKNOWN
+    assert result.data_completeness == "UNKNOWN"
+    assert "BOND_5M_WINDOW_INCOMPLETE" in result.blocked_reasons
