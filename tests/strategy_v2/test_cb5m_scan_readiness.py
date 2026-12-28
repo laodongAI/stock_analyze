@@ -57,8 +57,8 @@ class _Provider:
             "assessment_id": "risk-001",
             "status": "PASS",
             "as_of_exchange_ts": self.bars[-1]["exchange_ts"] - timedelta(seconds=1),
-            "provider_contract_version": "risk-contract-v1",
-            "provider_evidence_id": "risk-evidence-001",
+            "provider_contract_version": "contract-v1",
+            "provider_evidence_id": "evidence-001",
             "source_evidence_ids": ["account-1", "quote-1", "holdings-1"],
         }
 
@@ -74,6 +74,7 @@ class _Calendar:
             "evidence_id": "calendar-evidence-1",
             "session_state": "MORNING_SESSION",
             "trading_day": "2026-12-28",
+            "valid_for_date": "2026-12-28",
         }
 
 
@@ -82,6 +83,7 @@ class _Mapper:
         assert bond_code == "123456"
         return {
             "status": "VERIFIED",
+            "bond_code": bond_code,
             "underlying_code": "600000",
             "mapping_version": "mapping-v1",
             "evidence_id": "mapping-evidence-1",
@@ -167,3 +169,21 @@ def test_scan_readiness_never_authorizes_execution_even_when_context_is_ready():
     assert result["live_signal_eligible"] is False
     assert result["execution_authorized"] is False
     assert result["order_submission"] is False
+
+
+
+def test_scan_readiness_rejects_bar_evidence_from_another_registered_provider():
+    provider = _Provider()
+    provider.bars[0]["provider_evidence_id"] = "unapproved-evidence"
+    service = CB5MScanReadinessService(
+        provider_registry=_registry(provider),
+        calendar_resolver=_Calendar(),
+        instrument_mapper=_Mapper(),
+        clock=lambda: NOW,
+    )
+
+    result = service.inspect(bond_code="123456")
+
+    assert result["components"]["bars"]["status"] == "UNKNOWN"
+    assert result["components"]["bars"]["reason_code"] == "BOND_BAR_PROVIDER_IDENTITY_MISMATCH"
+    assert result["execution_authorized"] is False
