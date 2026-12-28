@@ -71,6 +71,37 @@ export interface MarketHealthDiagnostic {
   exception_type?: string | null; sanitized_message?: string | null; source_revision?: string | null;
   correlation_id: string;
 }
+export interface T0SellPosition {
+  code: string; quantity: number; available_quantity: number | null; frozen_quantity: number | null;
+  cost_price: number | null; mark_price: number | null; weight_pct: number | null;
+  unrealized_pnl_amount: number | null; unrealized_pnl_pct: number | null;
+  stop_price: number | null; stop_distance_pct: number | null;
+  best_bid: number | null; best_ask: number | null; quote_ts: string | null;
+  trading_status: string | null; market_phase: string | null;
+  redemption_status: string | null; last_trade_date: string | null; redemption_date: string | null;
+  reason_codes: string[];
+}
+export interface T0SellRiskDTO {
+  assessment_id: string; account_id: string; ledger_type: Ledger; as_of: string;
+  data_status: "COMPLETE" | "PARTIAL" | "UNKNOWN";
+  reason_codes: string[]; positions: T0SellPosition[];
+}
+export interface EntryGate15mDTO {
+  assessment_id: string; as_of: string; rule_version: string | null;
+  data_status: "COMPLETE" | "PARTIAL" | "UNKNOWN";
+  decision: "ALLOW" | "BLOCK" | "UNKNOWN"; reason_codes: string[];
+  bar_timestamp: string | null; time_semantics: string | null; provider: string | null;
+  source_batch_id: string | null; freshness_status: string | null;
+  ohlcv: Record<string, number | null>; indicators: Record<string, number | string | null>;
+  market_context: Record<string, string | number | null>;
+  bond_risk: Record<string, string | number | null>;
+  account_risk: Record<string, string | number | null>;
+  evidence_ids: string[]; missing_fields: string[];
+}
+export interface RiskReadOnlyCards {
+  read_only: true; order_submission: false; automatic_sell: false;
+  t0_sell_risk: T0SellRiskDTO; entry_gate_15m: EntryGate15mDTO;
+}
 const root = "/api/v1/risk";
 export const getMarketDataHealth = () => apiGet<MarketHealthSnapshot>(root + "/market-data/health");
 export const getMarketDataDiagnostics = (component: string, limit = 50, offset = 0) =>
@@ -80,6 +111,8 @@ export const getMarketDataDiagnostics = (component: string, limit = 50, offset =
 export const listAccounts = () => apiGet<{ accounts: Account[]; unavailable: Ledger[] }>(root + "/accounts");
 export const assessAccount = (a: Account) => apiGet<RiskReport>(
   `${root}/accounts/${a.ledger_type}/${encodeURIComponent(a.account_id)}/assessment`);
+export const getRiskReadOnlyCards = (a: Account) => apiGet<RiskReadOnlyCards>(
+  `${root}/accounts/${a.ledger_type}/${encodeURIComponent(a.account_id)}/read-only-cards`);
 export const previewBuy = (account_id: string, { code, quantity, limit_price, stop_price }: Intent) =>
   apiPost<RiskReport>(root + "/assessments/orders", {
     ledger_type: "manual_paper", account_id, code, quantity, limit_price, stop_price,
