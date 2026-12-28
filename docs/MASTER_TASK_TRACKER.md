@@ -2503,3 +2503,39 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 当前结论：`CODE_REVIEW_COMPLETE / VENDOR_EVIDENCE_PENDING / LIVE_PROVIDER_NOT_APPROVED`。不将任一现有时间标签映射为 `EXCHANGE_EVENT`；Provider allowlist 保持空；CB5M live scan 仍为 `NOT_WIRED`。未改变旧行情行为、未迁移数据库。
 - 本轮只做代码审计与文档固化，未运行 pytest、npm build 或 GitHub Actions；本机验收仍由用户执行。
 - 提交：`96fd5ec6534d2bfde1b2363d373d7ffa1af3eb09`（Provider 时间语义审计文档）。
+
+
+### CB5M 服务端扫描上下文准入装配（2026-12-28，继续实现）
+
+**已实现：**
+
+1. 新增 `backend/strategy_v2/application/cb5m_scan_readiness.py`，将扫描前置证据独立为应用服务，逐项返回 Provider、已完成5分钟Bar、交易日历、债券—正股映射、独立风险快照的状态和 reason_code。
+2. Bar 准入强制：
+   - 仅接受 `TrustedCB5MBar` 或满足 `EXCHANGE_EVENT`、`VERIFIED` 的原始映射；
+   - 每根 Bar 的 provider_id / contract_version / evidence_id 必须与注册表批准身份一致；
+   - 24根 Bar 必须按交易所时间严格递增、无重复、连续300秒；ingested_ts 单调且不早于 exchange_ts；
+   - 拒绝未来Bar和超过420秒的陈旧Bar；陈旧状态单独显示 `STALE_ALERT`。
+3. 风险快照必须是可信类型/映射、契约版本和 evidence_id 与当前批准 Provider 一致、时间不晚于最后一根Bar且不陈旧，并且风险状态必须为 PASS；否则 UNKNOWN / STALE_ALERT / BLOCKED。
+4. 日历适配端口要求 VERIFIED、calendar_version、evidence_id、valid_for_date、trading_day 和有效交易时段；日期必须与上海本地当前交易日一致。非交易时段显示 CLOSED，不当作行情断流。
+5. 正股映射端口要求 VERIFIED、债券代码精确匹配、有效六位正股代码、mapping_version 和 evidence_id。
+6. Composition Root 已提供 `cb5m_scan_readiness_service()`。目前日历与映射端口仍显式为 None；Provider allowlist 默认空，所以生产环境仍然返回 UNKNOWN。这是预期状态，不用 V1 字段补齐可信上下文。
+7. `GET /cb5m/shadow/scan/{symbol}` 已返回 `scan_readiness.components` 和逐项阻断原因；旧 V1 probe 仍只做覆盖展示，传入 Pipeline 的仍是空 Bar、UNKNOWN session、未验证日历和 UNKNOWN 风险，不会产生有效触发。
+8. 前端 API 类型和 Shadow 页面已增加五项准入状态卡片，展示各自状态与原因码；即使上下文检查全部 PASS，页面也明确提示特征评估尚未接线。
+
+**新增测试（未运行）：**
+- `tests/strategy_v2/test_cb5m_scan_readiness.py` 覆盖默认 UNKNOWN、无日历/映射时拒绝就绪、拒绝 legacy 时间语义、上下文就绪也不授权执行、拒绝跨 Provider 证据。
+- 本轮未运行 pytest、npm build、GitHub Actions；请在 Windows 本机执行验收后回传日志。
+
+**边界和后续：**
+- 当前只是扫描上下文准入装配，不是实时特征评估接线；`feature_evaluation_wired=false`、`live_signal_eligible=false`、`execution_authorized=false`、`order_submission=false` 固定关闭。
+- 下一步应先审计并复用现有债券—正股映射数据的 PIT 有效期/来源证据，再建立有版本与证据的交易日历 Resolver；不得把当前 V1 静态映射直接标为 VERIFIED。随后才可将可信 Provider 的债券/正股 Bar 和风险快照传入 Feature Evaluator，并逐项验证池隔离、午休/节假日、数据迟到和回放连续性。
+- 未修改现有 EastMoney/Sina/Tencent 历史行情逻辑；未执行数据库写入、迁移或交易动作。
+
+**本批提交：**
+- `c644553a4f7548e8479289eb2cefa24975104d42`：新增 CB5M scan readiness application service。
+- `1fbcac2ba5353e90f254a309aa52865d6dcfe5b5`：Composition Root 装配。
+- `8f1f39ca64862c2aff8ff230a5afd8ec4b398b23`：Scan API 返回逐项 readiness。
+- `b21c45afac8d0b0a20f5f792b7939fff129eedc9`：新增准入服务测试。
+- `9c25850cebaf370210c2c1a6a1d40a1381a3f8d2`、`ce7a6cc300e46de0b8d561c19e7edb976f9d73be`、`b447b9adcdf922d5255dba628578e6040e2727ef`、`03bb9d7cb48bb5c5531f75e18c1d3923b3d2adc5`、`36003fe381c68461f893f2aca02ba94f613db7d8`、`e4e54f31885ccde4c8ce05deca0410a237ca6fad`、`8998dcad3420bd0efd2604d0c3d92f4190198df3`：Provider 身份绑定、可信对象验证、Bar 连续性、风险/休市状态硬化。
+- `6b6141999b11e728fe974a82ac70677d89d517d6`：前端 API 类型。
+- `5b20442a3fd651fdc1d6708f01356d941f7e272f`：前端准入状态展示。
