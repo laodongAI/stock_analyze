@@ -32,7 +32,14 @@ export interface CB5MPoolGate {
   slippage_adjusted_economics_status?: string;
   slippage_adjusted_win_rate_pct?: number | null;
   expectancy_after_costs_pct?: number | null;
+  expectancy_before_fees_after_spread_slippage_pct?: number | null;
+  average_round_trip_spread_bps?: number | null;
+  average_round_trip_slippage_bps?: number | null;
+  average_round_trip_fee_bps?: number | null;
+  round_trip_win_count?: number;
+  round_trip_loss_count?: number;
   round_trip_sample_count?: number;
+  paired_evaluation_event_ids?: string[];
   economics_missing_reason?: string | null;
   gate_checks?: Record<string, boolean>;
   missing_evidence?: string[];
