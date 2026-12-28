@@ -48,6 +48,10 @@ onMounted(() => { void refresh(); });
         <small>持仓可卖数量、盘口深度、报价新鲜度及卖出保护条件未由本槽位核验。</small>
       </article>
     </div>
+    <div class="pool-status-grid">
+      <div><span>正股联动核心池</span><el-tag :type="gate?.pools?.LINKAGE_CORE?.status === 'PASS' ? 'success' : 'warning'">{{ status(gate?.pools?.LINKAGE_CORE?.status) }}</el-tag></div>
+      <div><span>高弹性博弈池</span><el-tag :type="gate?.pools?.SPECULATIVE_GAMBLE?.status === 'PASS' ? 'success' : 'warning'">{{ status(gate?.pools?.SPECULATIVE_GAMBLE?.status) }}</el-tag></div>
+    </div>
     <div class="switch-grid">
       <div v-for="item in switches" :key="item.label">
         <span>{{ item.label }}</span><el-tag type="danger">{{ item.value ? "开启" : "关闭" }}</el-tag>
