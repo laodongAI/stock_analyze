@@ -193,7 +193,7 @@ onMounted(() => { void refreshOverview(); });
         <label>可转债代码<el-input v-model="symbol" maxlength="6" placeholder="例如 123xxx" /></label>
         <label>策略 ID<el-input v-model="strategyId" placeholder="已导入的 CB5M 策略 ID" /></label>
         <label>策略版本<el-input-number v-model="strategyVersion" :min="1" :max="9999" /></label>
-        <el-button type="primary" :loading="scanning" @click="runScan">执行只读探测</el-button>
+        <el-button type="primary" :loading="scanning" @click="runScan">执行候选 Bar 探测（追加证据）</el-button>
       </div>
       <el-alert v-if="scanError" type="error" :closable="false" show-icon>{{ scanError }}</el-alert>
       <div v-if="scanResult" class="scan-result">
