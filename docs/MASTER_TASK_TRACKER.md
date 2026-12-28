@@ -2241,3 +2241,31 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 因此 V2 Paper 当前可记录为：**源码层 fencing 传播已核实；Worker claim/finish 基础设施异常导致主循环退出的风险仍存在；运行时并发/崩溃恢复未验收。**
 
 下一步不再重复追踪 fencing 传递；改为核对 task ledger 与 account ledger 在“成交提交成功、task finish 失败、lease 过期重领”时的幂等恢复测试定义，并补齐 Worker claim/finish 异常隔离的实现级任务。
+
+
+## 2026-12-28 CB5M 开始代码实现（独立于 RISK-P0-03/P0-04）
+
+**CB5M-IMPL-01 状态机与影子状态持久化：代码已提交，等待本机定向测试。**
+
+已在 main 落地以下代码，不再停留在设计文档：
+- `backend/strategy_v2/domain/cb5m_state_machine.py`：跨 5m Bar 的蓄势、突破候选、回踩、风险门禁、触发、退出观察、失效、超时和重新入池状态流；重复/乱序/未完成 Bar 不推进；UNKNOWN/BLOCKED 不产生触发。
+- `backend/strategy_v2/infrastructure/cb5m_state_repository.py`：独立写入 Strategy V2 DB，CAS revision、防并发覆盖、状态与 append-only transition event 同事务提交、事件幂等。
+- `backend/strategy_v2/application/cb5m_shadow_service.py`：应用服务；只接受已导入的精确策略资产版本，从该版本 metadata 读取参数；无下单调用。
+- `backend/app/strategy_v2_composition.py`：注册 CB5M repository/service factory。
+- `backend/api/v1/routers/strategy_v2.py`：新增 `POST /api/v2/strategy/cb5m/shadow/advance` 和 `GET /api/v2/strategy/cb5m/shadow/{symbol}`；响应明确 `mode=SHADOW`、`order_submission=false`。
+- `strategy_data/v2/strategies.json`：增加 `cb5m_accumulation_breakout_v1` 研究版策略资产和版本化研究参数；必须经现有 data-file importer 导入 DB，禁止手工改 DB。
+- `tests/strategy_v2/test_cb5m_state_machine.py`：增加状态生命周期、UNKNOWN/BLOCKED、重复/乱序、超时、失效、重入池、CAS 和持久化幂等测试（本轮未执行）。
+
+**重要边界：**
+- 当前完成的是状态机、版本化配置入口、持久化和 Shadow API 的第一段垂直切片；还没有把 V1 `minute_bar` 读取、蓄势/放量/正股确认特征计算、交易日历和强赎/ST/退市风险数据接入该服务。
+- API 当前数据契约未完成时应返回 UNKNOWN；不可由客户端自行声明数据契约已验证来放行真实策略信号。下一个实现包必须由服务端只读数据适配器产生质量状态。
+- 策略参数是研究初值（24根窗口、6%区间、1.5%均线压缩、0.8量能收缩、1.5倍突破量等），未做回测校准，不是实盘阈值；自动交易仍禁止。
+- CB5M 实现不并入 RISK-P0-03/P0-04 交易执行/Worker 审计范围。
+
+**下一实现包 CB5M-IMPL-02（直接开发，不再新增设计文档）：**
+1. 用现有只读 `V1SQLiteMarketDataAdapter` 加载债券 5m、正股 5m 和指数 5m Bar，验证完成Bar、时间标签、source_revision、volume metadata 与跨资产对齐。
+2. 实现版本化 Feature Evaluator：蓄势区间/均线压缩/量能收缩、突破量价、正股确认、回踩、退出条件；只消费已完成 Bar。
+3. 将数据质量、session、交易日历、外部条款/风险未知映射为 UNKNOWN/BLOCKED；风险门禁从服务端 RiskAssessment 取证，不接受请求体直接伪造 PASS。
+4. 加入历史回放入口，生成可复现的 state transition / shadow signal 结果和 MFE/MAE 观察；不写 Paper/Live 账本。
+5. 用户本机先执行新增定向测试，修复通过后再接入真实本地 store.db 回放。
+
