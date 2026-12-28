@@ -52,6 +52,8 @@ class CB5MConfig:
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 10000:
                 raise ValueError(f"invalid_{name}")
+        if not isinstance(self.require_retest, bool) or not isinstance(self.stop_on_breakout_low, bool):
+            raise ValueError("config_flags_must_be_boolean")
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +84,8 @@ class CB5MState:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
                 raise ValueError(f"invalid_{name}")
+        if not isinstance(self.phase, CB5MPhase):
+            raise ValueError("phase_must_be_cb5m_phase")
         if self.last_bar_timestamp is not None and (
             self.last_bar_timestamp.tzinfo is None or self.last_bar_timestamp.utcoffset() is None
         ):
@@ -116,6 +120,10 @@ class CB5MObservation:
     def __post_init__(self) -> None:
         if self.bar_timestamp.tzinfo is None or self.bar_timestamp.utcoffset() is None:
             raise ValueError("bar_timestamp_must_be_timezone_aware")
+        if not isinstance(self.completed, bool):
+            raise ValueError("completed_must_be_boolean")
+        if not isinstance(self.quality, ObservationQuality) or not isinstance(self.risk_gate, GateStatus):
+            raise ValueError("quality_and_risk_gate_must_use_contract_enums")
         if not isinstance(self.bar_index, int) or isinstance(self.bar_index, bool) or self.bar_index < 0:
             raise ValueError("bar_index_must_be_non_negative")
         for name in ("close", "high", "low", "platform_high", "platform_low", "invalidation_price"):
@@ -297,7 +305,28 @@ def advance_cb5m_state(
         next_state = _cursor(state, observation, reason_code="EXIT_WATCHING")
         return CB5MTransition(next_state, next_state != state, "NOOP", "EXIT_WATCHING")
 
-    # Terminal phases require an explicit new evaluation cycle; never silently reset.
+    # A new, explicitly qualified accumulation observation starts a fresh cycle.
+    if phase in {CB5MPhase.CLOSED_BY_RULE, CB5MPhase.INVALIDATED, CB5MPhase.EXPIRED}:
+        if observation.accumulation is None:
+            next_state = _cursor(state, observation, reason_code="REENTRY_CONDITION_UNKNOWN")
+            return CB5MTransition(next_state, next_state != state, "UNKNOWN", "REENTRY_CONDITION_UNKNOWN")
+        if observation.accumulation is True:
+            if observation.platform_high is None or observation.platform_low is None or observation.invalidation_price is None:
+                next_state = _cursor(state, observation, reason_code="REENTRY_STRUCTURE_MISSING")
+                return CB5MTransition(next_state, next_state != state, "UNKNOWN", "REENTRY_STRUCTURE_MISSING")
+            if observation.platform_high <= observation.platform_low:
+                next_state = _cursor(state, observation, reason_code="INVALID_REENTRY_PLATFORM")
+                return CB5MTransition(next_state, next_state != state, "BLOCKED", "INVALID_REENTRY_PLATFORM")
+            next_state = _cursor(
+                state, observation, phase=CB5MPhase.WATCH_ACCUMULATION,
+                entered_bar_index=observation.bar_index, platform_high=observation.platform_high,
+                platform_low=observation.platform_low, invalidation_price=observation.invalidation_price,
+                breakout_high=None, breakout_low=None, trigger_bar_index=None,
+                reason_code="NEW_ACCUMULATION_CYCLE",
+            )
+            return CB5MTransition(next_state, True, "ADVANCED", "NEW_ACCUMULATION_CYCLE")
+        next_state = _cursor(state, observation, reason_code="TERMINAL_STATE_WAITING_REENTRY")
+        return CB5MTransition(next_state, next_state != state, "NOOP", "TERMINAL_STATE_WAITING_REENTRY")
     next_state = _cursor(state, observation, reason_code="TERMINAL_STATE")
     return CB5MTransition(next_state, next_state != state, "NOOP", "TERMINAL_STATE")
 
