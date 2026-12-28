@@ -149,7 +149,8 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             exit_ts = _parse_exchange_ts(exit_event.get("exchange_ts"))
             if entry_ts is None or exit_ts is None or exit_ts <= entry_ts:
                 continue
-            if entry_event.get("strategy_version") != exit_event.get("strategy_version"):
+            if (entry_event.get("strategy_version") != exit_event.get("strategy_version")
+                    or evaluation.get("strategy_version") != entry_event.get("strategy_version")):
                 continue
             entry = entry_event.get("payload") or {}
             exit_fill = exit_event.get("payload") or {}
