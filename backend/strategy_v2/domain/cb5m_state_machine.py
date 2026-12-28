@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from math import isfinite
-from typing import Literal
+from typing import Literal, Mapping
 
 
 class CB5MPhase(str, Enum):
@@ -39,22 +39,71 @@ class ObservationQuality(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class CB5MConfig:
-    accumulation_max_bars: int = 48
-    breakout_max_bars: int = 3
-    pullback_max_bars: int = 3
-    trigger_max_bars: int = 3
-    require_retest: bool = True
-    stop_on_breakout_low: bool = True
+    """Immutable research parameters loaded from a versioned strategy asset."""
+
+    accumulation_window_bars: int
+    accumulation_max_bars: int
+    accumulation_max_range_pct: float
+    ma_compression_max_pct: float
+    volume_contraction_max_ratio: float
+    breakout_volume_min_ratio: float
+    breakout_max_bars: int
+    pullback_max_bars: int
+    pullback_tolerance_pct: float
+    trigger_max_bars: int
+    require_retest: bool
+    require_stock_confirmation: bool
+    stop_on_breakout_low: bool
+    opening_noise_bars: int
+    new_trigger_cutoff_local: str
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, object]) -> "CB5MConfig":
+        if not isinstance(values, Mapping):
+            raise ValueError("cb5m_config_must_be_mapping")
+        required = {
+            "accumulation_window_bars", "accumulation_max_bars",
+            "accumulation_max_range_pct", "ma_compression_max_pct",
+            "volume_contraction_max_ratio", "breakout_volume_min_ratio",
+            "breakout_max_bars", "pullback_max_bars", "pullback_tolerance_pct",
+            "trigger_max_bars", "require_retest", "require_stock_confirmation",
+            "stop_on_breakout_low", "opening_noise_bars", "new_trigger_cutoff_local",
+        }
+        if set(values) != required:
+            raise ValueError(f"cb5m_config_fields_mismatch:missing={sorted(required-set(values))}:extra={sorted(set(values)-required)}")
+        return cls(**dict(values))
 
     def __post_init__(self) -> None:
-        for name in ("accumulation_max_bars", "breakout_max_bars",
-                     "pullback_max_bars", "trigger_max_bars"):
+        for name in ("accumulation_window_bars", "accumulation_max_bars",
+                     "breakout_max_bars", "pullback_max_bars", "trigger_max_bars"):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 10000:
                 raise ValueError(f"invalid_{name}")
-        if not isinstance(self.require_retest, bool) or not isinstance(self.stop_on_breakout_low, bool):
-            raise ValueError("config_flags_must_be_boolean")
-
+        if self.accumulation_max_bars < self.accumulation_window_bars:
+            raise ValueError("accumulation_max_bars_must_cover_window")
+        for name, minimum, maximum in (
+            ("accumulation_max_range_pct", 0.0001, 0.50),
+            ("ma_compression_max_pct", 0.0001, 0.20),
+            ("volume_contraction_max_ratio", 0.01, 2.0),
+            ("breakout_volume_min_ratio", 1.0, 20.0),
+            ("pullback_tolerance_pct", 0.0, 0.10),
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not isfinite(float(value)) or not minimum <= float(value) <= maximum:
+                raise ValueError(f"invalid_{name}")
+        for name in ("require_retest", "require_stock_confirmation", "stop_on_breakout_low"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name}_must_be_boolean")
+        if not isinstance(self.opening_noise_bars, int) or isinstance(self.opening_noise_bars, bool) or not 0 <= self.opening_noise_bars <= 10:
+            raise ValueError("invalid_opening_noise_bars")
+        if (not isinstance(self.new_trigger_cutoff_local, str)
+                or len(self.new_trigger_cutoff_local) != 5
+                or self.new_trigger_cutoff_local[2] != ":"
+                or not self.new_trigger_cutoff_local[:2].isdigit()
+                or not self.new_trigger_cutoff_local[3:].isdigit()
+                or not 0 <= int(self.new_trigger_cutoff_local[:2]) <= 23
+                or not 0 <= int(self.new_trigger_cutoff_local[3:]) <= 59):
+            raise ValueError("invalid_new_trigger_cutoff_local")
 
 @dataclass(frozen=True, slots=True)
 class CB5MState:
@@ -157,7 +206,7 @@ def _cursor(state: CB5MState, observation: CB5MObservation, **changes: object) -
 def advance_cb5m_state(
     state: CB5MState,
     observation: CB5MObservation,
-    config: CB5MConfig = CB5MConfig(),
+    config: CB5MConfig,
 ) -> CB5MTransition:
     """Apply one completed 5m observation; duplicate/out-of-order bars are no-ops.
 
