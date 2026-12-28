@@ -474,3 +474,100 @@ def test_window_evaluation_pairs_executable_entry_and_exit_and_deducts_both_fees
     assert exit_event["payload"]["execution_leg"] == "EXIT"
     evaluation = next(row for row in ledger.appended if row["event_type"] == "EVALUATION")
     assert evaluation["payload"]["round_trip_fee_bps"] == 4.0
+
+def test_shadow_gate_calculates_net_economics_from_linked_synthetic_fills():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_id": "signal-event-1", "event_type": "SIGNAL",
+            "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
+            "source_batch_id": "batch-1",
+            "payload": {
+                "triggered": True, "freshness_status": "FRESH",
+                "data_completeness": "FULL", "risk_gate_result": "PASS",
+                "hard_filter_coverage_pct": 100.0,
+            },
+        },
+        {
+            "event_id": "entry-1", "event_type": "SYNTHETIC_EXECUTION",
+            "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "payload": {
+                "side": "BUY", "execution_leg": "ENTRY",
+                "executable": True, "synthetic_price": 100.0,
+                "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 8.0,
+            },
+        },
+        {
+            "event_id": "exit-1", "event_type": "SYNTHETIC_EXECUTION",
+            "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "payload": {
+                "side": "SELL", "execution_leg": "EXIT",
+                "paired_entry_event_id": "entry-1",
+                "executable": True, "synthetic_price": 101.0,
+                "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 8.0,
+            },
+        },
+        {
+            "event_id": "evaluation-1", "event_type": "EVALUATION",
+            "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "payload": {
+                "completed": True, "round_trip_executable": True,
+                "paired_entry_event_id": "entry-1",
+                "paired_exit_event_id": "exit-1",
+                "net_return_after_costs_pct": 0.96,
+            },
+        },
+    ]
+
+    report = evaluate_cb5m_shadow_gate(events)
+    core = report["pools"]["LINKAGE_CORE"]
+    assert core["round_trip_sample_count"] == 1
+    assert core["round_trip_win_count"] == 1
+    assert core["slippage_adjusted_win_rate_pct"] == 100.0
+    assert core["expectancy_after_costs_pct"] == pytest.approx(0.96)
+    assert core["gross_expectancy_after_spread_slippage_pct"] == pytest.approx(1.0)
+    assert core["average_round_trip_fee_bps"] == pytest.approx(4.0)
+    assert core["average_round_trip_spread_bps"] == pytest.approx(20.0)
+    assert core["average_round_trip_slippage_bps"] == pytest.approx(16.0)
+    assert core["gate_checks"]["slippage_adjusted_economics"] is True
+
+
+def test_shadow_gate_ignores_unpaired_or_cross_pool_synthetic_exit():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_id": "entry-2", "event_type": "SYNTHETIC_EXECUTION",
+            "signal_id": "signal-2", "pool_tier": "LINKAGE_CORE",
+            "payload": {"side": "BUY", "executable": True, "synthetic_price": 100.0,
+                       "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 8.0},
+        },
+        {
+            "event_id": "exit-2", "event_type": "SYNTHETIC_EXECUTION",
+            "signal_id": "signal-2", "pool_tier": "SPECULATIVE_GAMBLE",
+            "payload": {"side": "SELL", "execution_leg": "EXIT",
+                       "paired_entry_event_id": "entry-2", "executable": True,
+                       "synthetic_price": 102.0, "fee_bps": 2.0,
+                       "spread_bps": 10.0, "slippage_bps": 8.0},
+        },
+        {
+            "event_id": "evaluation-2", "event_type": "EVALUATION",
+            "signal_id": "signal-2", "pool_tier": "LINKAGE_CORE",
+            "payload": {"completed": True, "round_trip_executable": True,
+                       "paired_entry_event_id": "entry-2", "paired_exit_event_id": "exit-2",
+                       "net_return_after_costs_pct": 1.92},
+        },
+    ]
+
+    report = evaluate_cb5m_shadow_gate(events)
+    core = report["pools"]["LINKAGE_CORE"]
+    assert core["round_trip_sample_count"] == 0
+    assert core["slippage_adjusted_win_rate_pct"] is None
+    assert core["expectancy_after_costs_pct"] is None
+    assert core["gate_checks"]["slippage_adjusted_economics"] is False
