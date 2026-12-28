@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/laodongAI/stock_analyze/blob/main/strategy_data/v2/cb5m/mapping_history.schema.json",
+  "title": "CB5M bitemporal bond-underlying mapping evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "mapping_set_id", "source_version", "content_sha256", "records"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "mapping_set_id": {"type": "string", "minLength": 1},
+    "source_version": {"type": "string", "minLength": 1},
+    "content_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bond_code", "underlying_code", "valid_from", "recorded_at", "source_id", "source_version", "source_url", "source_document_id", "evidence_sha256", "mapping_id", "change_id"],
+        "properties": {
+          "bond_code": {"type": "string", "pattern": "^[0-9]{6}$"},
+          "underlying_code": {"type": "string", "pattern": "^[0-9]{6}$"},
+          "valid_from": {"type": "string", "format": "date"},
+          "valid_to": {"type": ["string", "null"], "format": "date", "description": "Exclusive business-valid end date."},
+          "recorded_at": {"type": "string", "format": "date-time", "description": "Timezone-aware time this evidence entered the controlled record."},
+          "recorded_to": {"type": ["string", "null"], "format": "date-time", "description": "Exclusive system-time end when a later correction supersedes this record."},
+          "source_id": {"type": "string", "minLength": 1},
+          "source_version": {"type": "string", "minLength": 1},
+          "source_url": {"type": "string", "format": "uri"},
+          "source_document_id": {"type": "string", "minLength": 1},
+          "evidence_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "mapping_id": {"type": "string", "minLength": 1},
+          "change_id": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}
