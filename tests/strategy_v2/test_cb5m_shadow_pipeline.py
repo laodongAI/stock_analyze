@@ -235,14 +235,15 @@ def test_shadow_gate_keeps_pools_separate_and_never_passes_without_economics():
             "exchange_ts": "2026-12-01T02:00:00+00:00",
             "source_batch_id": "batch-core",
             "payload": {"triggered": True, "freshness_status": "FRESH",
-                        "hard_filter_coverage_pct": 100.0, "data_completeness": "FULL",\n                        "risk_gate_result": "PASS"},
+                        "hard_filter_coverage_pct": 100.0, "data_completeness": "FULL",
+                        "risk_gate_result": "PASS"},
         },
         {
             "event_type": "SIGNAL", "pool_tier": "SPECULATIVE_GAMBLE",
             "exchange_ts": "2026-12-01T06:00:00+00:00",
             "source_batch_id": "batch-spec",
             "payload": {"triggered": True, "freshness_status": "FRESH",
-                        "hard_filter_coverage_pct": 100.0},
+                        "hard_filter_coverage_pct": 100.0, "data_completeness": "FULL", "risk_gate_result": "PASS"},
         },
     ]
     report = evaluate_cb5m_shadow_gate(events)
