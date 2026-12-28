@@ -36,6 +36,14 @@ const statusType = computed(() => status.value === "COMPLETE" ? "success" :
             <span>盈亏率 {{ amount(position.unrealized_pnl_pct) }}%</span>
             <span>止损价 {{ amount(position.stop_price, 3) }}</span>
             <span>止损距离 {{ amount(position.stop_distance_pct) }}%</span>
+            <span>正股 {{ position.underlying_code || "未知" }}</span>
+            <span>行业 {{ position.industry || "未知" }}</span>
+            <span>映射 {{ position.mapping_status }}</span>
+            <span>ST {{ position.st_status }} / 退市 {{ position.delist_risk_status }}</span>
+            <span>流动性 {{ position.liquidity_status }}</span>
+            <span>买一量 {{ amount(position.best_bid_size, 0) }}</span>
+            <span>卖一量 {{ amount(position.best_ask_size, 0) }}</span>
+            <span>可成交额 {{ amount(position.available_notional) }}</span>
           </div>
           <small>盘口时间 {{ displayTime(position.quote_ts) }} · 交易状态 {{ position.trading_status || "未知" }} · 赎回状态 {{ position.redemption_status || "未知" }}</small>
           <small v-if="position.reason_codes.length" class="warning">{{ position.reason_codes.join("、") }}</small>
