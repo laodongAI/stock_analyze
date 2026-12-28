@@ -1,0 +1,200 @@
+"""Fail-closed assembly of CB5M scan prerequisites.
+
+This service deliberately does not infer calendar, instrument mapping, or risk
+validity from legacy V1 data. Missing adapters remain UNKNOWN. It is a readiness
+probe only; feature evaluation and signal advancement stay separately gated.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, is_dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Mapping, Sequence
+
+from backend.strategy_v2.application.cb5m_provider_contract import (
+    TrustedCB5MBar,
+    TrustedCB5MRiskSnapshot,
+)
+
+
+class CB5MScanReadinessService:
+    def __init__(
+        self,
+        *,
+        provider_registry: Any,
+        calendar_resolver: Any | None = None,
+        instrument_mapper: Any | None = None,
+        clock: Callable[[], datetime] | None = None,
+        max_bar_age_seconds: int = 420,
+        max_risk_age_seconds: int = 420,
+    ) -> None:
+        self._provider_registry = provider_registry
+        self._calendar_resolver = calendar_resolver
+        self._instrument_mapper = instrument_mapper
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._max_bar_age_seconds = max_bar_age_seconds
+        self._max_risk_age_seconds = max_risk_age_seconds
+
+    @staticmethod
+    def _component(status: str, reason_code: str, **fields: Any) -> dict[str, Any]:
+        return {"status": status, "reason_code": reason_code, **fields}
+
+    @staticmethod
+    def _mapping(value: Any) -> Mapping[str, Any]:
+        if isinstance(value, Mapping):
+            return value
+        if is_dataclass(value):
+            return asdict(value)
+        raise ValueError("EVIDENCE_SHAPE_INVALID")
+
+    def inspect(self, *, bond_code: str, as_of: datetime | None = None) -> dict[str, Any]:
+        now = as_of or self._clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("scan_as_of_must_be_timezone_aware")
+        now_utc = now.astimezone(timezone.utc)
+        reasons: list[str] = []
+
+        provider = self._provider_registry.get_provider()
+        provider_health = self._provider_registry.health()
+        if provider is None:
+            provider_state = self._component("UNKNOWN", "TRUSTED_PROVIDER_NOT_CONFIGURED")
+            bars_state = self._component("UNKNOWN", "TRUSTED_BARS_UNAVAILABLE")
+            risk_state = self._component("UNKNOWN", "TRUSTED_RISK_SNAPSHOT_UNAVAILABLE")
+            reasons.extend((provider_state["reason_code"], bars_state["reason_code"], risk_state["reason_code"]))
+        else:
+            provider_state = self._component(
+                "VERIFIED", "PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE",
+                provider_id=provider_health.get("provider_id"),
+                contract_version=provider_health.get("contract_version"),
+                evidence_id=provider_health.get("evidence_id"),
+            )
+            bars_state, trusted_bars = self._inspect_bars(provider, bond_code, now_utc)
+            risk_state = self._inspect_risk(provider, bond_code, now_utc, trusted_bars)
+            for state in (bars_state, risk_state):
+                if state["status"] != "PASS":
+                    reasons.append(state["reason_code"])
+
+        calendar_state = self._inspect_calendar(now_utc)
+        mapping_state = self._inspect_mapping(bond_code)
+        for state in (calendar_state, mapping_state):
+            if state["status"] != "PASS":
+                reasons.append(state["reason_code"])
+
+        components = {
+            "provider": provider_state,
+            "bars": bars_state,
+            "calendar": calendar_state,
+            "instrument_mapping": mapping_state,
+            "risk_snapshot": risk_state,
+        }
+        ready = all(item["status"] == "PASS" for item in components.values())
+        return {
+            "status": "CONTEXT_READY_FEATURE_EVALUATION_NOT_WIRED" if ready else "UNKNOWN",
+            "bond_code": bond_code,
+            "as_of_utc": now_utc.isoformat(),
+            "components": components,
+            "reason_codes": list(dict.fromkeys(reasons)),
+            "feature_evaluation_wired": False,
+            "live_signal_eligible": False,
+            "execution_authorized": False,
+            "order_submission": False,
+        }
+
+    def _inspect_bars(self, provider: Any, bond_code: str, now: datetime) -> tuple[dict[str, Any], list[TrustedCB5MBar]]:
+        try:
+            raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
+            if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
+                raise ValueError("PROVIDER_BARS_SHAPE_INVALID")
+            bars = [TrustedCB5MBar.from_mapping(self._mapping(row)) for row in raw_bars]
+            if len(bars) < 24:
+                raise ValueError("BOND_5M_WINDOW_INCOMPLETE")
+            if any(bar.symbol != bond_code for bar in bars):
+                raise ValueError("BOND_BAR_SYMBOL_MISMATCH")
+            times = [bar.exchange_ts for bar in bars]
+            if times != sorted(times) or len(set(times)) != len(times):
+                raise ValueError("BOND_BAR_TIME_ORDER_INVALID")
+            if any((now - bar.exchange_ts).total_seconds() < -2 for bar in bars):
+                raise ValueError("BOND_BAR_FROM_FUTURE")
+            age = (now - times[-1]).total_seconds()
+            if age < 0 or age > self._max_bar_age_seconds:
+                raise ValueError("BOND_5M_BAR_STALE")
+            return self._component(
+                "PASS", "TRUSTED_COMPLETED_BARS_READY",
+                bar_count=len(bars), latest_exchange_ts=times[-1].isoformat(),
+                source_batch_ids=sorted({bar.source_batch_id for bar in bars}),
+            ), bars
+        except Exception as exc:
+            reason = str(exc).strip() or exc.__class__.__name__
+            return self._component("UNKNOWN", reason), []
+
+    def _inspect_risk(
+        self, provider: Any, bond_code: str, now: datetime,
+        bars: list[TrustedCB5MBar],
+    ) -> dict[str, Any]:
+        if not bars:
+            return self._component("UNKNOWN", "RISK_CANNOT_BE_ASSESSED_WITHOUT_TRUSTED_BARS")
+        try:
+            raw = provider.load_risk_snapshot(symbol=bond_code, as_of=now)
+            snapshot = TrustedCB5MRiskSnapshot.from_mapping(self._mapping(raw))
+            age = (now - snapshot.as_of_exchange_ts).total_seconds()
+            if age < -2 or age > self._max_risk_age_seconds:
+                raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
+            if snapshot.as_of_exchange_ts > bars[-1].exchange_ts:
+                raise ValueError("RISK_SNAPSHOT_AFTER_BAR_AS_OF")
+            if snapshot.status != "PASS":
+                raise ValueError("SERVER_RISK_GATE_" + snapshot.status)
+            return self._component(
+                "PASS", "TRUSTED_RISK_SNAPSHOT_READY",
+                assessment_id=snapshot.assessment_id,
+                as_of_exchange_ts=snapshot.as_of_exchange_ts.isoformat(),
+                provider_contract_version=snapshot.provider_contract_version,
+                provider_evidence_id=snapshot.provider_evidence_id,
+                source_evidence_ids=list(snapshot.source_evidence_ids),
+            )
+        except Exception as exc:
+            reason = str(exc).strip() or exc.__class__.__name__
+            return self._component("UNKNOWN", reason)
+
+    def _inspect_calendar(self, now: datetime) -> dict[str, Any]:
+        if self._calendar_resolver is None:
+            return self._component("UNKNOWN", "TRADING_CALENDAR_NOT_CONFIGURED")
+        try:
+            result = self._mapping(self._calendar_resolver.resolve_session(as_of=now))
+            required = ("calendar_version", "evidence_id", "session_state", "trading_day")
+            if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
+                raise ValueError("TRADING_CALENDAR_EVIDENCE_INCOMPLETE")
+            if result["session_state"] not in {"MORNING_SESSION", "AFTERNOON_SESSION"}:
+                raise ValueError("OUTSIDE_TRADING_SESSION")
+            return self._component(
+                "PASS", "TRADING_CALENDAR_VERIFIED",
+                calendar_version=result["calendar_version"],
+                evidence_id=result["evidence_id"],
+                session_state=result["session_state"],
+                trading_day=str(result["trading_day"]),
+            )
+        except Exception as exc:
+            reason = str(exc).strip() or exc.__class__.__name__
+            return self._component("UNKNOWN", reason)
+
+    def _inspect_mapping(self, bond_code: str) -> dict[str, Any]:
+        if self._instrument_mapper is None:
+            return self._component("UNKNOWN", "BOND_UNDERLYING_MAPPING_NOT_CONFIGURED")
+        try:
+            result = self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code))
+            required = ("underlying_code", "mapping_version", "evidence_id")
+            underlying = result.get("underlying_code")
+            if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
+                raise ValueError("BOND_UNDERLYING_MAPPING_UNVERIFIED")
+            if not isinstance(underlying, str) or len(underlying) != 6 or not underlying.isdigit():
+                raise ValueError("BOND_UNDERLYING_CODE_INVALID")
+            return self._component(
+                "PASS", "BOND_UNDERLYING_MAPPING_VERIFIED",
+                underlying_code=underlying,
+                mapping_version=result["mapping_version"],
+                evidence_id=result["evidence_id"],
+            )
+        except Exception as exc:
+            reason = str(exc).strip() or exc.__class__.__name__
+            return self._component("UNKNOWN", reason)
+
+
+__all__ = ["CB5MScanReadinessService"]
