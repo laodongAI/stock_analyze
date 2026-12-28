@@ -117,7 +117,7 @@ class CB5MShadowPipeline:
         batch_id = evaluated.source_batch_id
         signal_id = self._id(
             identity.scope_id, identity.strategy_id, identity.strategy_version,
-            identity.symbol, batch_id or "NO_BATCH",
+            identity.symbol, pool_tier, batch_id or "NO_BATCH",
             event_ts.isoformat() if event_ts else observation.bar_timestamp.isoformat(),
         )
         persisted_transition = False
