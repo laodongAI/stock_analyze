@@ -37,7 +37,9 @@ const scanQuality = computed(() => scanResult.value?.freshness_status || "UNKNOW
 const scanRiskGateResult = computed(() => String(scanResult.value?.risk_gate_result || "UNKNOWN"));
 const activePoolLabel = computed(() => pools.find((pool: PoolTab) => pool.key === activePool.value)?.label || activePool.value);
 const scanCompleteness = computed(() => scanResult.value?.data_completeness || "UNKNOWN");
-const exchangeTimeState = computed(() => scanResult.value?.exchange_ts ? "EXCHANGE_EVENT" : "UNKNOWN");
+const exchangeTimeState = computed(() =>
+  scanResult.value?.market_data?.time_semantics || "UNKNOWN",
+);
 const scanReadinessItems = computed(() => Object.entries(
   scanResult.value?.scan_readiness?.components || {},
 ));
