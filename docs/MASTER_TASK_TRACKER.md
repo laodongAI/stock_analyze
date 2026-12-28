@@ -2589,3 +2589,5 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `2b035d0b1a6802bc0b661c445a0e5e13dd141d49`：更新 readiness mapper 测试端口。
 - `baa1c44ae7b00ad78a79113dbeeff3173056a4d5`：Composition Root 装配。
 - `c043b750fa7bb4b09af35cdf0713412a28eea68f`、`35d6e1fbfda1b8f90f61d16eb671bee0ccfb0988`：强化 session 语义和上海时区 PIT 日期。
+
+- 后续硬化：Scan Readiness 现在保留 Resolver 返回的 UNKNOWN reason_code；午休、集合竞价、收盘竞价、假日和盘后不会折叠成行情故障，非连续竞价时段显示 CLOSED 并携带 session_state。新增午休准入回归用例（未运行）。提交：`3ab9ec2351968a157c5b9436d9f8a29834f7b703`、`0a8a621c05a47da6fee7f02f4250c4def66125aa`。
