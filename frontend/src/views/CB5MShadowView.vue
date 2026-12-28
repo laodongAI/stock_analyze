@@ -53,12 +53,17 @@ function readinessLabel(key: string): string {
   };
   return labels[key] || key;
 }
-const probeTimeSemantics = computed(() => {
-  const probe = scanResult.value?.market_data_probe;
-  if (!probe) return "UNKNOWN";
-  return typeof probe.time_semantics === "string" ? probe.time_semantics
-    : typeof probe.timestamp_semantics === "string" ? probe.timestamp_semantics : "UNKNOWN";
-});
+const probeTimeSemantics = computed(() =>
+  scanResult.value?.market_data?.time_semantics || "UNKNOWN",
+);
+function eventTypeLabel(value?: string): string {
+  if (value === "PROVIDER_CANDIDATE") return "供应商候选 Bar（未认证）";
+  if (value === "SIGNAL") return "策略信号";
+  if (value === "EVALUATION") return "影子评估";
+  if (value === "SYNTHETIC_EXECUTION") return "模拟执行";
+  if (value === "STRATEGY_ROLLBACK") return "策略回滚";
+  return value || "未知事件";
+}
 
 function statusType(status?: string): "success" | "warning" | "danger" | "info" {
   if (status === "PASS" || status === "VERIFIED" || status === "FRESH" || status === "FULL") return "success";
