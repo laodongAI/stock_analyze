@@ -8,7 +8,7 @@ from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.application.cb5m_feature_evaluator import evaluate_cb5m_features
 from backend.strategy_v2.application.cb5m_shadow_execution import (
-    evaluate_trigger_window, simulate_synthetic_execution,
+    SyntheticExecution, evaluate_trigger_window, simulate_synthetic_execution,
 )
 from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
 from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
@@ -113,6 +113,8 @@ class CB5MShadowPipeline:
             entry = entry_event.get("payload") or {}
             if not entry.get("executable"):
                 round_trip_reason = "ENTRY_NOT_EXECUTABLE:" + str(entry.get("reason_code") or "UNKNOWN")
+            elif entry.get("minimum_notional") is None:
+                round_trip_reason = "ENTRY_COST_CONFIG_INCOMPLETE"
             else:
                 final_bar = list(bars_after_trigger[:required_bars])[-1]
                 exit_execution = simulate_synthetic_execution(
@@ -120,9 +122,10 @@ class CB5MShadowPipeline:
                     best_bid=final_bar.get("best_bid"),
                     best_ask=final_bar.get("best_ask"),
                     reference_price=float(final_bar.get("close")),
-                    extra_slippage_bps=float(entry.get("slippage_bps", 0.0)),
-                    fee_bps_per_side=float(entry.get("fee_bps", 0.0)),
+                    extra_slippage_bps=float(entry["slippage_bps"]),
+                    fee_bps_per_side=float(entry["fee_bps"]),
                     available_notional=final_bar.get("available_notional"),
+                    minimum_notional=float(entry["minimum_notional"]),
                 )
                 exit_ts = None
                 raw_exit_ts = final_bar.get("exchange_ts")
@@ -144,6 +147,12 @@ class CB5MShadowPipeline:
                         **asdict(exit_execution),
                         "execution_leg": "EXIT",
                         "paired_entry_event_id": entry_event["event_id"],
+                        "quote_snapshot": {
+                            "best_bid": final_bar.get("best_bid"),
+                            "best_ask": final_bar.get("best_ask"),
+                            "available_notional": final_bar.get("available_notional"),
+                            "reference_close": final_bar.get("close"),
+                        },
                         "execution_authorized_snapshot": False,
                         "real_order_sent": False,
                     },
@@ -214,8 +223,6 @@ class CB5MShadowPipeline:
         best_bid: float | None = None,
         best_ask: float | None = None,
         available_quote_notional: float | None = None,
-        extra_slippage_bps: float = 15.0,
-        fee_bps_per_side: float = 5.0,
     ) -> dict[str, Any]:
         config, content_hash = self._state_service.get_strategy_config(identity)
         evaluated = evaluate_cb5m_features(
@@ -287,13 +294,45 @@ class CB5MShadowPipeline:
         synthetic_execution = None
         execution_event_written = False
         if transition_payload.get("triggered"):
-            synthetic_execution = simulate_synthetic_execution(
-                side="BUY", best_bid=best_bid, best_ask=best_ask,
-                reference_price=float(observation.close),
-                extra_slippage_bps=extra_slippage_bps,
-                fee_bps_per_side=fee_bps_per_side,
-                available_notional=available_quote_notional,
-            )
+            cost_configured = all(value is not None for value in (
+                config.shadow_extra_slippage_bps,
+                config.shadow_fee_bps_per_side,
+                config.shadow_minimum_notional,
+            ))
+            if cost_configured:
+                synthetic_execution = simulate_synthetic_execution(
+                    side="BUY", best_bid=best_bid, best_ask=best_ask,
+                    reference_price=float(observation.close),
+                    extra_slippage_bps=float(config.shadow_extra_slippage_bps),
+                    fee_bps_per_side=float(config.shadow_fee_bps_per_side),
+                    available_notional=available_quote_notional,
+                    minimum_notional=float(config.shadow_minimum_notional),
+                )
+                execution_payload = {
+                    **asdict(synthetic_execution),
+                    "minimum_notional": float(config.shadow_minimum_notional),
+                    "quote_snapshot": {
+                        "best_bid": best_bid, "best_ask": best_ask,
+                        "available_notional": available_quote_notional,
+                        "reference_close": observation.close,
+                    },
+                }
+            else:
+                synthetic_execution = SyntheticExecution(
+                    side="BUY", reference_price=float(observation.close),
+                    synthetic_price=float(observation.close), spread_bps=0.0,
+                    slippage_bps=0.0, fee_bps=0.0, all_in_cost_bps=0.0,
+                    executable=False, reason_code="VERSIONED_EXECUTION_COST_CONFIG_MISSING",
+                )
+                execution_payload = {
+                    **asdict(synthetic_execution),
+                    "minimum_notional": None,
+                    "quote_snapshot": {
+                        "best_bid": best_bid, "best_ask": best_ask,
+                        "available_notional": available_quote_notional,
+                        "reference_close": observation.close,
+                    },
+                }
             execution_event_written = self._ledger.append_event(
                 event_id="synthetic-execution:" + signal_id,
                 event_type="SYNTHETIC_EXECUTION", signal_id=signal_id,
@@ -301,7 +340,7 @@ class CB5MShadowPipeline:
                 strategy_version=f"{identity.strategy_version}:{content_hash}",
                 source_batch_id=batch_id, exchange_ts=event_ts,
                 payload={
-                    **asdict(synthetic_execution),
+                    **execution_payload,
                     "execution_authorized_snapshot": False,
                     "real_order_sent": False,
                 },
