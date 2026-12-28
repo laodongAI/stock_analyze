@@ -84,7 +84,14 @@ class CB5MShadowLedger:
                     and existing["pool_tier"] == pool_tier
                     and existing["strategy_version"] == strategy_version
                     and existing["source_batch_id"] == source_batch_id
-                    and existing["exchange_ts"] == (exchange_ts.isoformat() if exchange_ts else None)
+                    and (
+                        (
+                            datetime.fromisoformat(existing["exchange_ts"]).replace(microsecond=0)
+                            == exchange_ts.replace(microsecond=0)
+                        )
+                        if existing["exchange_ts"] and exchange_ts
+                        else existing["exchange_ts"] == (exchange_ts.isoformat() if exchange_ts else None)
+                    )
                 )
                 db.execute("ROLLBACK")
                 if not same:
