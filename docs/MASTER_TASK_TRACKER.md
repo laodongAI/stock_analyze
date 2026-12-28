@@ -2626,3 +2626,13 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 修复：总状态要求 Provider=VERIFIED，其余四项均为 PASS；不把 VERIFIED 改写成 PASS，不放宽 Provider 认证。
 - 回归测试同步断言 Provider=VERIFIED、其余组件 PASS，并继续确认 feature evaluation 未接线、live signal、execution 和 order submission 均关闭。
 - 本次未运行 pytest、npm build 或 GitHub Actions；等待用户本机验证。
+
+
+### CB5M Shadow 前端只读落地（2026-12-28）
+
+- 新增 `frontend/src/components/CB5MGateSlot.vue`：在风控师页面展示 15m 买入准入与 T+0 卖出风险两个独立只读槽位；只读取现有 CB5M Gate / Provider 状态，不提交扫描、不调用订单接口。
+- `frontend/src/views/RiskAdvisorView.vue` 引入门禁槽位；买卖侧尚无可信专属风险数据时明确显示未授权/未知，不以静态占位推断 PASS。
+- `frontend/src/router/index.ts` 将 Shadow 页面规范路径设为 `/strategy/cb5m-shadow`，旧 `/cb5m-shadow` 保留重定向。
+- 既有 `CB5MShadowView.vue` 和 `cb5mShadow.ts` 继续复用；未新增后端 API。
+- 四个安全开关保持关闭：feature evaluation、live signal、execution authorization、order submission。
+- 本轮未运行 pytest、npm build 或 GitHub Actions；需用户本机拉取后执行定向测试和前端 build。
