@@ -1076,7 +1076,7 @@ def get_cb5m_shadow_gate_report() -> dict[str, Any]:
     from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import evaluate_cb5m_shadow_gate
     from app.strategy_v2_composition import cb5m_shadow_ledger
 
-    events = cb5m_shadow_ledger().list_events(limit=5000)
+    events = cb5m_shadow_ledger().list_events(limit=5000, newest_first=True)
     report = evaluate_cb5m_shadow_gate(events)
     report["events_scanned"] = len(events)
     report["event_scan_limit"] = 5000
