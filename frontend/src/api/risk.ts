@@ -77,8 +77,9 @@ export interface T0SellPosition {
   unrealized_pnl_amount: number | null; unrealized_pnl_pct: number | null;
   stop_price: number | null; stop_distance_pct: number | null;
   best_bid: number | null; best_ask: number | null; quote_ts: string | null;
-  trading_status: string | null; market_phase: string | null;
+  quote_time_semantics: string; trading_status: string | null; market_phase: string | null;
   redemption_status: string | null; last_trade_date: string | null; redemption_date: string | null;
+  redemption_source: string | null; redemption_observed_at: string | null;
   underlying_code: string | null; industry: string | null; mapping_status: string;
   st_status: string; delist_risk_status: string; liquidity_status: string;
   best_bid_size: number | null; best_ask_size: number | null; available_notional: number | null;
