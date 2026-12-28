@@ -21,7 +21,7 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _ALLOWED_SESSIONS = {"MORNING_SESSION", "AFTERNOON_SESSION"}
 _REQUIRED_BAR_FIELDS = {
     "exchange_ts", "ingested_ts", "source_provider", "source_batch_id",
-    "open", "high", "low", "close", "volume", "completed",
+    "open", "high", "low", "close", "volume", "completed",\n    "volume_source", "volume_unit", "volume_mode", "volume_period",
 }
 
 
