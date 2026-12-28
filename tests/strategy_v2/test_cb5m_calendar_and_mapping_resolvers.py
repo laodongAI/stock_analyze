@@ -104,3 +104,25 @@ def test_mapping_rejects_static_cache_shape_and_expired_mapping():
     )
     assert expired["status"] == "UNKNOWN"
     assert expired["reason_code"] == "BOND_MAPPING_NOT_VALID_AT_AS_OF"
+
+
+def test_mapping_reuses_v1_observed_history_as_partial_not_verified():
+    class ObservedHistory:
+        def get_history(self, *, bond_code):
+            return [{
+                "bond_code": bond_code,
+                "underlying_code": "600000",
+                "observed_at": "2026-12-27T10:00:00+08:00",
+                "source_id": "eastmoney_profile_sync",
+                "mapping_fingerprint": "sha256:profile-snapshot",
+                "change_fields": ["stock_code"],
+                "temporal_quality": "OBSERVED_AT_ONLY",
+            }]
+
+    result = CB5MBondUnderlyingResolver(ObservedHistory()).resolve_underlying(
+        bond_code="123456", as_of=AS_OF,
+    )
+    assert result["status"] == "PARTIAL"
+    assert result["reason_code"] == "BOND_MAPPING_VALID_TIME_NOT_ESTABLISHED"
+    assert result["observed_underlying_code"] == "600000"
+    assert result["temporal_quality"] == "OBSERVED_AT_ONLY"
