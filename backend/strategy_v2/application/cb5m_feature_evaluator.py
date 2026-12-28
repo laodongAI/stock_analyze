@@ -160,6 +160,8 @@ def evaluate_cb5m_features(
         if ingest_ts.astimezone(ZoneInfo("UTC")) > now_utc.astimezone(ZoneInfo("UTC")):
             raise ValueError("FUTURE_INGEST_TIMESTAMP")
         features["ingest_lag_seconds"] = ingest_lag
+        features["bond_provider_contract_version"] = str(last_bar["provider_contract_version"])
+        features["bond_provider_evidence_id"] = str(last_bar["provider_evidence_id"])
         if event_ts.astimezone(_SHANGHAI).date() != now_utc.astimezone(_SHANGHAI).date():
             raise ValueError("BAR_NOT_CURRENT_SESSION_DATE")
 
@@ -208,6 +210,8 @@ def evaluate_cb5m_features(
         stock_change = (_number(stock_bar, "close") /
                         _number(stock_bar, "open") - 1.0) * 100.0
         features["underlying_5m_change_pct"] = stock_change
+        features["stock_provider_contract_version"] = str(stock_bar["provider_contract_version"])
+        features["stock_provider_evidence_id"] = str(stock_bar["provider_evidence_id"])
         stock_confirm = stock_change > 0
 
         local_bar_time = event_ts.astimezone(_SHANGHAI).time()
@@ -243,6 +247,10 @@ def evaluate_cb5m_features(
             raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
         if risk_snapshot.as_of_exchange_ts > event_ts:
             raise ValueError("RISK_SNAPSHOT_AFTER_BAR_AS_OF")
+        features["risk_assessment_id"] = risk_snapshot.assessment_id
+        features["risk_provider_contract_version"] = risk_snapshot.provider_contract_version
+        features["risk_provider_evidence_id"] = risk_snapshot.provider_evidence_id
+        features["risk_source_evidence_ids"] = "|".join(risk_snapshot.source_evidence_ids)
         gate_status = risk_snapshot.status
         if gate_status != "PASS":
             reasons.append("SERVER_RISK_GATE_" + str(gate_status or "UNKNOWN"))
