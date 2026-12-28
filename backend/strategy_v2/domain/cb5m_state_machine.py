@@ -7,12 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum
 from math import isfinite
 from typing import Literal
 
 
-class CB5MPhase(StrEnum):
+class CB5MPhase(str, Enum):
     NONE = "NONE"
     WATCH_ACCUMULATION = "WATCH_ACCUMULATION"
     BREAKOUT_CANDIDATE = "BREAKOUT_CANDIDATE"
@@ -25,13 +25,13 @@ class CB5MPhase(StrEnum):
     EXPIRED = "EXPIRED"
 
 
-class GateStatus(StrEnum):
+class GateStatus(str, Enum):
     PASS = "PASS"
     BLOCKED = "BLOCKED"
     UNKNOWN = "UNKNOWN"
 
 
-class ObservationQuality(StrEnum):
+class ObservationQuality(str, Enum):
     VALID = "VALID"
     BLOCKED = "BLOCKED"
     UNKNOWN = "UNKNOWN"
