@@ -74,7 +74,10 @@ def test_cookie_scope_no_writes_and_empty_book(env):
     assert assess(env, "unknown").status_code == 422
     result = assess(env)
     assert result.headers["cache-control"] == "no-store"
-    assert result.json()["positions"] == [] and result.json()["decision"] == "WARN"
+    assert result.json()["positions"] == []
+    assert result.json()["decision"] == "DATA_UNAVAILABLE"
+    assert result.json()["entry_permission"] == "BLOCKED_DATA"
+    assert "MARKET_DATA_HEALTH" in codes(result.json())
     report = preview(env).json()
     assert report["decision"] == "DATA_UNAVAILABLE" and not report["execution_authorized"]
     assert report["guard"] is None
