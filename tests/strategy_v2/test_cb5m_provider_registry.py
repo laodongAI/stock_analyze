@@ -58,7 +58,7 @@ def test_registry_requires_matching_contract_and_evidence():
             provider=_Provider(), provider_id="reviewed-vendor",
             contract_version="vendor-contract-v2", evidence_id="reviewed-evidence-1",
         )
-    with pytest.raises(ValueError, match="approval_evidence_mismatch"):
+    with pytest.raises(ValueError, match="not_in_approved_contract_catalog"):
         registry.register_verified(
             provider=_Provider(), provider_id="vendor",
             contract_version="vendor-contract-v1", evidence_id="unreviewed",
