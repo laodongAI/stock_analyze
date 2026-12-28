@@ -1937,3 +1937,47 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 这些字段足以构造当前转股平价/溢价快照，但不足以直接推断正股冲击下的转债价格响应：缺少经校准的 delta/gamma、债底/利率/信用利差、溢价压缩和流动性冲击参数及验证样本。
 - 因此模型应至少分为两类：A) 可直接解释的转债价格平行冲击（如转债自身价格 -5%/-10%，不声称是正股冲击）；B) 正股冲击场景（必须引用版本化、可校准的转债响应模型，否则输出 UNKNOWN，不给账户回撤数字）。
 - 当前没有发现可复用的压力测试持久化 run/replay 服务；实现前须审计现有审计/事件表与 DB 唯一写源，确认 scenario/model/input hash 的保存位置。不能仅把一次性计算结果放进前端或只读响应后宣称已满足可追溯要求。
+
+
+## 2026-12-28 风控 P0 收口与双时间戳/组合数据质量任务增补
+
+本节承接 `docs/RISK_P0_MARKET_FRESHNESS_AND_EXPOSURE_TASKS.md`。本轮吸收外部 AI 建议，但对时间差、Provider 语义、跨市场聚合和风险阈值作了必要校正。
+
+### 开发节奏调整
+
+- P0 数据可信度门禁优先；P0-02/03/04/11/12 未经真实本地数据验收前，冻结新的 P1 风险分析功能扩展。已提交的 P1 代码保留，不回退。
+- 每个工作包只处理一个可独立审查/验收的闭环；不在用户回传本地验收前叠加依赖该结果的代码包。
+- 每包必须给出文件/方法范围、契约对照、精确 PowerShell 命令、SQL 只读核验语句、预期结果和失败处理。
+- 测试/build/CI 未执行时明确标记待本地验证；不以源码存在或接口返回代替验收。
+- MySQL 服务管理与 MySQL 数据迁移分开跟踪。数据库迁移、DDL、安装、切换不在本轮授权范围。
+
+### 新增风控任务（优先级高于 P1 分析功能）
+
+| ID | 任务 | 状态 | 验收标准 | 当前限制 / 下一步 |
+|---|---|---|---|---|
+| RISK-P0-02 | Provider 双时间戳来源审计 | 进行中 | 逐行情入口列出原始事件时间字段、source timezone、ingested time、精度、feed、replay/backfill、写入/覆盖策略及调用方 | 当前已知 v1 market_tick 的 ts 由本地时间写入；下一步全仓枚举 Provider→Repository→缓存→风险读取链 |
+| RISK-P0-03 | 正式交易日历与市场 session 审计 | 未开始 | 交易日/调休/节假日/临时休市/集合竞价/午休/连续竞价按 market 版本化；后端统一判定 | 核实已有 Calendar 服务及 A 股交易所差异；禁止用工作日或固定 TTL 推断 |
+| RISK-P0-04 | 双时间戳 Freshness 契约 | 设计完成，待评审 | event_age=now-exchange_ts；ingest_age=now-ingested_ts；ingest_lag=ingested_ts-exchange_ts；负值/未来时间显式 INVALID | 不得把 ingest_lag 误算为 now-ingested_ts；源时间未知不得伪造 |
+| RISK-P0-05 | 单标的 freshness evaluator | 未开始 | 纯函数、可注入日历/阈值版本；输出 FRESH/DEGRADED/STALE/EXPECTED_CLOSED/MISSING/UNKNOWN/INVALID/REPLAY 状态 | 先完成 Provider 和 Calendar 审计，不接 Guard、不改 DDL |
+| RISK-P0-06 | Freshness 边界与 replay 回归 | 未开始 | 覆盖休市、午休、盘中断流、重复重采、源时间冻结/倒退、未来时间、缺失时间、乱序和 replay 隔离 | 同一 exchange_ts 不足以单独证明卡死；须依据 feed 心跳/序列语义 |
+| RISK-P0-07 | 组合最弱时点传播 | 设计待完善 | 分别计算 NAV/CB mark/正股联动/行业映射新鲜度；返回最弱输入、weakest symbol、阻断清单、coverage 和原因 | 正股行情缺失不自动使 CB 自身估值失效；跨市场时间需保留 market/session 上下文 |
+| RISK-P0-08 | 后端/前端契约一致性 | 未开始 | Pydantic/OpenAPI 与 TypeScript DTO 的字段、枚举、nullable、UTC、百分数单位逐项对齐 | 前端只展示，不计算 session/freshness、不二次缩放 |
+| RISK-P0-09 | 真实账户验收 | 未开始 | 真实本地账户/行情/委托/持仓证据覆盖所有 P0 门禁；缺失必须 UNKNOWN | 未验收不得宣称风险门禁或风控界面完成 |
+| RISK-P1-02 | PIT 正股映射与行业分类 | 暂缓 | underlying 与 taxonomy 有 effective_date/observed_at/source_batch/version；历史报告只读当时可见快照 | P0 完成前冻结新增实现 |
+| RISK-P1-03 | 映射回退与独立分桶 | 暂缓 | MAPPED/FALLBACK_CACHE/UNMAPPED；ACTIVE/PENDING_RECLASS/UNCLASSIFIED；UNMAPPED_CB/UNCLASSIFIED 独立列示 | 禁止静默丢仓位或归入“其他” |
+| RISK-P1-04 | 映射/分类追加式审计 | 暂缓 | 缺失、回退、变更、人工覆盖/到期均追加事件；报告绑定 batch/audit IDs | 不建表，先审计现有审计表和唯一写源 |
+| RISK-P1-05 | 直接冲击压力测试 | 暂缓 | 转债自身价格 -5/-10/-20% 确定性情景，绑定持仓/价格快照、公式/场景版本和输入 hash | 正股联动未校准前必须 UNKNOWN |
+| RISK-P1-06 | 正股联动模型 | 暂缓 | 有模型版本、校准/验证样本、参数来源和误差报告 | 不得用固定系数伪造损失 |
+| RISK-P1-07 | 风险解除与止损证据 | 暂缓 | 风险解除 append-only；止损状态必须有真实券商委托/成交证据 | 先审计现有 alert history、broker order 读取和审计表 |
+| RISK-P1-08 | 风控界面最终优化 | 暂缓 | 后端生成状态徽标；展示 session、事件时间、入库时间、最弱标的、阻断标的、映射覆盖率和原因 | P0 数据门禁及真实账户验收通过后恢复 |
+
+### 外部建议采纳时的必要修正
+
+1. `ingest_lag_sec` 定义为 `ingested_ts - exchange_ts`；`ingest_age_sec` 才是 `now - ingested_ts`。
+2. 同一 `exchange_ts` 重复入库可能是合法轮询快照；只有结合 feed 心跳、序列号、事件 ID 和报价语义才能判定 REPLAY_STUCK。
+3. 5% 单券/15% 累计 stale 权重是候选参数，未回测和审批前不得启用。
+4. 组合最弱时间必须按具体计算依赖分层；正股行情缺失可阻断正股联动分析，但不能未经证明直接使转债 mark 无效。
+5. 多市场时间比较需保留市场时区、session、日历版本和输入类型；未知时间作为最弱/未知输入显式呈现。
+6. 用户已纠正持仓比例不存在重复乘 100 问题；仅核对单位契约，不重开该错误诊断。
+
+**本轮文档提交：** f5b01b5dc3deeb54a7252f04126d280eb80ee1c4（新增规格文件；本任务跟踪增补随本次提交后的下一次文档提交记录）。未运行 pytest、前端 build、GitHub Actions；未执行 DDL、迁移或数据库切换。
