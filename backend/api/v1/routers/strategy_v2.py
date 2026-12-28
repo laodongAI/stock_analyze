@@ -1070,6 +1070,25 @@ def scan_cb5m_shadow_from_server(
         raise HTTPException(503, "V1 market database unavailable") from exc
 
 
+@bp.get("/cb5m/shadow/provider")
+def get_cb5m_shadow_provider_status() -> dict[str, Any]:
+    """Expose provider trust/readiness and replay-worker lifecycle as read-only diagnostics."""
+    from app.strategy_v2_composition import cb5m_provider_registry
+    from app.worker_supervisor import cb5m_replay_worker_status
+
+    provider = cb5m_provider_registry().health()
+    worker = cb5m_replay_worker_status()
+    return {
+        "ok": True,
+        "mode": "SHADOW",
+        "provider": provider,
+        "replay_worker": worker,
+        "live_signal_eligible": provider.get("live_signal_eligible") is True,
+        "execution_authorized": False,
+        "order_submission": False,
+    }
+
+
 @bp.get("/cb5m/shadow/gate")
 def get_cb5m_shadow_gate_report() -> dict[str, Any]:
     """Return separate LINKAGE_CORE and SPECULATIVE_GAMBLE acceptance reports."""
