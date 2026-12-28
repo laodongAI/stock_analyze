@@ -28,6 +28,8 @@ class OfficialCB5MCalendarFileAdapter:
         document = json.loads(self._path.read_text(encoding="utf-8"))
         if document.get("schema_version") != 1:
             raise ValueError("CALENDAR_FILE_SCHEMA_UNSUPPORTED")
+        if document.get("interim_closure_audit_status") != "COMPLETE":
+            raise ValueError("CALENDAR_INTERIM_NOTICE_AUDIT_INCOMPLETE")
         start = date.fromisoformat(document["supported_from"])
         end = date.fromisoformat(document["supported_to"])
         if target < start or target > end:
