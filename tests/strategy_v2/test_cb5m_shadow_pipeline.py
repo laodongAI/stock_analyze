@@ -289,3 +289,67 @@ def test_shadow_window_evaluation_requires_versioned_thresholds():
             bars_after_trigger=[], source_batch_id="batch-1",
             trigger_exchange_ts=datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc),
         )
+
+
+def test_shadow_window_evaluation_uses_imported_thresholds_and_appends_event():
+    from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MConfig, CB5MState
+
+    config = CB5MConfig.from_mapping({
+        "accumulation_window_bars": 24, "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06, "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80, "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3, "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01, "trigger_max_bars": 3,
+        "require_retest": True, "require_stock_confirmation": True,
+        "stop_on_breakout_low": True, "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+        "false_breakout_window_bars": 6, "false_breakout_min_mfe_pct": 1.0,
+        "false_breakout_volume_contraction_ratio": 0.65,
+        "false_breakout_price_stall_max_pct": 0.15,
+        "false_breakout_underlying_weak_max_pct": 0.0,
+    })
+
+    class FakeService:
+        def get_strategy_config(self, identity):
+            return config, "version-hash"
+
+    class FakeLedger:
+        def __init__(self):
+            self.appended = None
+
+        def list_events(self, **kwargs):
+            return [{"event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE"}]
+
+        def append_event(self, **kwargs):
+            self.appended = kwargs
+            return True
+
+    ledger = FakeLedger()
+    pipeline = CB5MShadowPipeline(FakeService(), ledger)
+    bars = [
+        {"high": 101, "low": 99, "close": 100, "volume": 100, "completed": True,
+         "underlying_change_pct": 0.5},
+        {"high": 101, "low": 97, "close": 99, "volume": 90, "completed": True,
+         "underlying_change_pct": 0.5},
+        {"high": 100, "low": 96, "close": 98, "volume": 80, "completed": True,
+         "underlying_change_pct": -0.1},
+        {"high": 100, "low": 97, "close": 98, "volume": 70, "completed": True,
+         "underlying_change_pct": -0.1},
+        {"high": 99, "low": 97, "close": 98, "volume": 60, "completed": True,
+         "underlying_change_pct": -0.1},
+        {"high": 99, "low": 97, "close": 98, "volume": 50, "completed": True,
+         "underlying_change_pct": -0.1},
+    ]
+    result = pipeline.append_window_evaluation(
+        identity=CB5MState("strategy", 2, "123456"),
+        signal_id="signal-1", pool_tier="LINKAGE_CORE",
+        entry_price=100, breakout_bar_low=98,
+        bars_after_trigger=bars, source_batch_id="batch-1",
+        trigger_exchange_ts=datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc),
+    )
+    assert result["event_written"] is True
+    assert ledger.appended["event_type"] == "EVALUATION"
+    assert ledger.appended["strategy_version"] == "2:version-hash"
+    assert ledger.appended["payload"]["window_minutes"] == 30
+    assert ledger.appended["payload"]["false_breakout_type"] == "STRUCT"
