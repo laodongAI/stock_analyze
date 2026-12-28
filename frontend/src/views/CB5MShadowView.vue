@@ -198,7 +198,9 @@ onMounted(() => { void refreshOverview(); });
       <div v-if="scanResult" class="scan-result">
         <div class="result-line"><span>Signal ID</span><code>{{ scanResult.signal_id || "—" }}</code></div>
         <div class="result-line"><span>来源批次</span><code>{{ scanResult.source_batch_id || "无可信批次" }}</code></div>
-        <div class="result-line"><span>交易所事件时间</span><code>{{ scanResult.exchange_ts || "UNKNOWN" }}</code></div>
+        <div class="result-line"><span>Bar 时间语义</span><el-tag type="warning">{{ statusLabel(scanResult.market_data?.time_semantics || "UNKNOWN") }}</el-tag></div>
+        <div class="result-line"><span>Provider 契约</span><el-tag type="warning">{{ statusLabel(scanResult.market_data?.provider_contract_status || "UNKNOWN") }}</el-tag></div>
+        <div class="result-line"><span>候选 Bar 配对</span><code>{{ scanResult.market_data?.bond_bar_count ?? 0 }} / {{ scanResult.market_data?.stock_bar_count ?? 0 }}</code></div>
         <div class="result-line"><span>风险门禁</span><el-tag :type="statusType(scanRiskGateResult)">{{ statusLabel(scanRiskGateResult) }}</el-tag></div>
         <div class="result-line"><span>状态机持久化</span><strong>{{ scanResult.transition_persisted ? "已持久化" : "未推进（安全降级）" }}</strong></div>
         <div class="result-line"><span>影子订单提交</span><strong>关闭（{{ scanResult.order_submission === false ? "服务端确认" : "未取得授权" }}）</strong></div>
