@@ -94,7 +94,7 @@ function riskTag(code:string) {
 function quote(p:Holding) { return report.value?.market[p.code]?.tick; }
 function rank(p:Holding) {
   if(sortBy.value==="涨跌") return Math.abs(quote(p)?.chg_pct??0);
-  if(sortBy.value==="占比") return p.weight??0;
+  if(sortBy.value==="占比") return p.weight_pct??0;
   const priority:Record<string,number> = {
     "保护待核": 6, "日期冲突": 5, "赎回线索": 4,
     "回售窗口": 3, "破位记录": 2, "待复核": 1,
@@ -157,7 +157,7 @@ const times=computed(()=>freshnessSummary([
   ] as [string,string|undefined,number][]),
   ...(selectedRisk.value?.times??[])
 ],time.value.getTime()));
-const largest=computed(()=>report.value?.positions.filter(p=>p.weight!=null).sort((a,b)=>b.weight!-a.weight!)[0]);
+const largest=computed(()=>report.value?.positions.filter(p=>p.weight_pct!=null).sort((a,b)=>b.weight_pct!-a.weight_pct!)[0]);
 const fundsStale=computed(()=>freshness(report.value?.as_of,time.value.getTime(),180).stale);
 const stale = ref("");
 let updating=false;
@@ -303,8 +303,8 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
         <div v-for="[label,value] in tiles" :key="String(label)" class="metric" :class="{old:fundsStale}">
           <template v-if="value!=null">{{ label }} <b>{{ amount(value) }}</b></template>
         </div>
-        <div v-if="largest" class="metric" :class="{red:selectedRisk?.limit && largest.weight!>selectedRisk.limit}">
-          最大持仓 {{ largest.code }} <b>{{ amount(largest.weight) }}%</b>
+        <div v-if="largest" class="metric" :class="{red:selectedRisk?.limit && largest.weight_pct!>selectedRisk.limit}">
+          最大持仓 {{ largest.code }} <b>{{ amount(largest.weight_pct) }}%</b>
         </div>
         <button class="lag" :class="{yellow:times.stale}" @click="timesOpen=true">{{ times.text }} ›</button>
       </template>
@@ -404,8 +404,8 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
               <div class="bar"><i :style="{width:Math.max(3,Math.min(100,(stopDistance(p)??0)*10))+'%',background:(stopDistance(p)??0)<2?'var(--el-color-danger)':'var(--el-color-primary)'}"/></div>
             </template><template v-else>未核实</template></td>
             <td>{{ amount(p.value) }}</td>
-            <td><template v-if="p.weight != null">{{ amount(p.weight) }}%
-              <div class="bar"><i :style="{ width: Math.min(p.weight,100) + '%' }" /></div></template><template v-else>—</template></td>
+            <td><template v-if="p.weight_pct != null">{{ amount(p.weight_pct) }}%
+              <div class="bar"><i :style="{ width: Math.min(p.weight_pct,100) + '%' }" /></div></template><template v-else>—</template></td>
             <td>{{ p.stops?.length ? p.stops.join(" / ") : "未核实" }}
               <small v-if="p.protected_risk != null">风险占用 {{ amount(p.protected_risk) }}</small></td>
             <td :title="displayTime(p.as_of)">{{ freshness(p.as_of,time.getTime(),180).text }}</td>
