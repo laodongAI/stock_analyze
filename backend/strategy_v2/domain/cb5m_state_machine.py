@@ -253,10 +253,11 @@ def advance_cb5m_state(
         next_state = _cursor(state, observation, reason_code="NO_ACCUMULATION")
         return CB5MTransition(next_state, next_state != state, "NOOP", "NO_ACCUMULATION")
 
-    if observation.invalidated is True or (
+    terminal_phase = phase in {CB5MPhase.CLOSED_BY_RULE, CB5MPhase.INVALIDATED, CB5MPhase.EXPIRED}
+    if not terminal_phase and (observation.invalidated is True or (
         state.invalidation_price is not None and observation.close is not None
         and observation.close < state.invalidation_price
-    ):
+    )):
         next_state = _cursor(state, observation, phase=CB5MPhase.INVALIDATED, reason_code="STRUCTURE_INVALIDATED")
         return CB5MTransition(next_state, True, "ADVANCED", "STRUCTURE_INVALIDATED")
     
