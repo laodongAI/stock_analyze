@@ -146,6 +146,26 @@ class RiskAdvisor:
                                if equity and p["value"] is not None else None)
             # Backward-compatible alias; both fields are percentage points (77.62 means 77.62%).
             p["weight"] = p["weight_pct"]
+            # Canonical position P/L and protective distance are calculated server-side.
+            try:
+                mark = as_decimal(p.get("mark"), "估值")
+                cost = as_decimal(p.get("cost"), "成本")
+                quantity = Decimal(p["quantity"])
+                if mark <= 0 or cost <= 0:
+                    raise ValueError("无有效估值或成本")
+                p["unrealized_pnl_amount"] = float((mark - cost) * quantity)
+                p["unrealized_pnl_pct"] = float((mark / cost - Decimal(1)) * 100)
+            except (ValueError, TypeError):
+                p["unrealized_pnl_amount"] = None
+                p["unrealized_pnl_pct"] = None
+            try:
+                stops = [as_decimal(value, "保护价") for value in (p.get("stops") or [])]
+                p["stop_distance_pct"] = (
+                    float((mark - max(stops)) * 100 / mark)
+                    if stops and mark > 0 else None
+                )
+            except (ValueError, TypeError, UnboundLocalError):
+                p["stop_distance_pct"] = None
         positions.sort(key=lambda p: p["value"] or 0, reverse=True)
         if not results:
             issue("SCOPE", "本次只核对账本余额和预留", "输入标的进行买入试算，交易资格仍需单独核验"
