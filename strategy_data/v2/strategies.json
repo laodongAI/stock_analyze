@@ -1401,10 +1401,13 @@
           "opening_noise_bars": 1,
           "new_trigger_cutoff_local": "14:45",
           "false_breakout_window_bars": 6,
-          "false_breakout_min_mfe_pct": 1.0,
+          "false_breakout_min_mfe_pct": 1,
           "false_breakout_volume_contraction_ratio": 0.65,
           "false_breakout_price_stall_max_pct": 0.15,
-          "false_breakout_underlying_weak_max_pct": 0.0
+          "false_breakout_underlying_weak_max_pct": 0,
+          "shadow_extra_slippage_bps": 15,
+          "shadow_fee_bps_per_side": 5,
+          "shadow_minimum_notional": 10000
         },
         "native_contract": {
           "schema_version": 1,
