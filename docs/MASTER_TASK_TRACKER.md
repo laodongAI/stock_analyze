@@ -2489,3 +2489,6 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - Worker 生命周期并发收口：增加独立 `_cb5m_replay_lock` 串行化 start/stop/status；停止超时保留 thread 句柄，避免 shutdown/start race 产生重复 Worker。提交：`f65e38439bdb7102f4398e91b781bc0587547128`、`3a42f86a541bb2684de7ec512fcdf700021472fb`。
 
 - 最终收口：Replay Worker start/stop/status 由独立锁保护，前端刷新会清除旧 Provider 错误提示。提交：`f65e38439bdb7102f4398e91b781bc0587547128`、`3a42f86a541bb2684de7ec512fcdf700021472fb`、`10b8d5560f126a17e74dcf6d39d9816244125c27`。当前 main 最新 SHA：`10b8d5560f126a17e74dcf6d39d9816244125c27`。
+
+- Provider 注册安全加固：Registry 现在必须同时命中代码内显式批准的 provider_id / contract_version / evidence_id allowlist；默认 Composition Root 的批准清单为空，因此目前任何供应商都不能仅凭自报 VERIFIED 注册。即使后续登记，盘中 scan 仍为 NOT_WIRED，只有 replay context 可作为 Worker 启动条件。测试补充覆盖未列入批准清单及证据不匹配。
+- 追加提交：`d3910d373267276f60d719d63aa5c044835960de`（批准证据 allowlist）、`6c38b45e5768ce241b4582997e8cf88c12fc1a4c`（allowlist 测试）、`d233923f1d91d85f47af37a8be22ff87825a247b`（测试 provider_id 修正）。
