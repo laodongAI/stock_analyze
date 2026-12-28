@@ -52,7 +52,8 @@ def test_fixed_window_evaluation_classifies_structural_failure():
     )
     assert result.completed is True
     assert result.false_breakout_type == "STRUCT"
-    assert result.mae_15m_pct < 0\n    assert result.mae_30m_pct is None
+    assert result.mae_15m_pct < 0
+    assert result.mae_30m_pct is None
 
 
 def test_fixed_window_waits_for_full_observation_window():
