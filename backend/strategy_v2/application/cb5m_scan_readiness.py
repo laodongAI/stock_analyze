@@ -74,11 +74,15 @@ class CB5MScanReadinessService:
             risk_state = self._component("UNKNOWN", "TRUSTED_RISK_SNAPSHOT_UNAVAILABLE")
             reasons.extend((provider_state["reason_code"], bars_state["reason_code"], risk_state["reason_code"]))
         else:
+            provider_status = str(provider_health.get("status") or "UNKNOWN")
             provider_state = self._component(
-                "VERIFIED", "PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE",
+                provider_status,
+                "VENDOR_BAR_END_CANDIDATE_UNVERIFIED"
+                if provider_status != "VERIFIED" else "PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE",
                 provider_id=provider_health.get("provider_id"),
                 contract_version=provider_health.get("contract_version"),
                 evidence_id=provider_health.get("evidence_id"),
+                time_semantics="VENDOR_BAR_END_CANDIDATE" if provider_status != "VERIFIED" else "EXCHANGE_EVENT",
             )
             bars_state, trusted_bars = self._inspect_bars(
                 provider, bond_code, now_utc, provider_health,
@@ -108,6 +112,7 @@ class CB5MScanReadinessService:
         # PASS because the distinction is part of the provider trust contract.
         ready = (
             components["provider"]["status"] == "VERIFIED"
+            and components["provider"]["status"] == "VERIFIED"
             and all(
                 component["status"] == "PASS"
                 for name, component in components.items()
@@ -134,6 +139,50 @@ class CB5MScanReadinessService:
             raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
             if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
                 raise ValueError("PROVIDER_BARS_SHAPE_INVALID")
+            candidate = str(provider_health.get("status") or "UNKNOWN") != "VERIFIED"
+            if candidate:
+                bars = [self._mapping(row) for row in raw_bars]
+                if len(bars) < 24:
+                    raise ValueError("BOND_5M_WINDOW_INCOMPLETE")
+                if any(row.get("symbol") != bond_code for row in bars):
+                    raise ValueError("BOND_BAR_SYMBOL_MISMATCH")
+                if any(row.get("time_semantics") != "VENDOR_BAR_END_CANDIDATE"
+                       or row.get("provider_contract_status") != "UNVERIFIED"
+                       or row.get("source_provider") != provider_health.get("provider_id")
+                       or row.get("provider_contract_version") != provider_health.get("contract_version")
+                       for row in bars):
+                    raise ValueError("VENDOR_BAR_CANDIDATE_CONTRACT_INVALID")
+                times = [self._candidate_ts(row.get("exchange_ts")) for row in bars]
+                ingested = [self._candidate_ts(row.get("ingested_ts")) for row in bars]
+                if times != sorted(times) or len(set(times)) != len(times):
+                    raise ValueError("BOND_BAR_TIME_ORDER_INVALID")
+                if any((now - stamp).total_seconds() < -2 for stamp in times):
+                    raise ValueError("BOND_BAR_FROM_FUTURE")
+                if (now - times[-1]).total_seconds() < 0 or (now - times[-1]).total_seconds() > self._max_bar_age_seconds:
+                    raise ValueError("BOND_5M_BAR_STALE")
+                if ingested != sorted(ingested) or any(i < t for i, t in zip(ingested, times)):
+                    raise ValueError("BOND_BAR_INGEST_TIME_ORDER_INVALID")
+                if not self._valid_session_segmented_window(times):
+                    raise ValueError("BOND_5M_BAR_GAP_OR_SESSION_BREAK")
+                paired = provider.load_bond_stock_bars(
+                    bond_code=bond_code, underlying_code=None, limit=24,
+                )
+                stock_bars = list(paired.get("stock_bars") or [])
+                by_time = {self._candidate_ts(row.get("exchange_ts")): row for row in stock_bars}
+                if any(stamp not in by_time for stamp in times):
+                    raise ValueError("UNDERLYING_5M_BAR_NOT_TIME_ALIGNED")
+                if any(
+                    (now - self._candidate_ts(by_time[stamp].get("exchange_ts"))).total_seconds()
+                    > self._max_bar_age_seconds for stamp in times[-1:]
+                ):
+                    raise ValueError("UNDERLYING_5M_BAR_STALE")
+                return self._component(
+                    "UNKNOWN", "VENDOR_BAR_END_CANDIDATE_UNVERIFIED",
+                    bar_count=len(bars), latest_exchange_ts=times[-1].isoformat(),
+                    source_batch_ids=sorted({str(row.get("source_batch_id")) for row in bars}),
+                    stock_bar_count=len(stock_bars),
+                    time_semantics="VENDOR_BAR_END_CANDIDATE",
+                ), []
             bars = [
                 row if isinstance(row, TrustedCB5MBar)
                 else TrustedCB5MBar.from_mapping(self._mapping(row))
@@ -153,10 +202,7 @@ class CB5MScanReadinessService:
             times = [bar.exchange_ts for bar in bars]
             if times != sorted(times) or len(set(times)) != len(times):
                 raise ValueError("BOND_BAR_TIME_ORDER_INVALID")
-            if any(
-                (right - left).total_seconds() != 300
-                for left, right in zip(times, times[1:])
-            ):
+            if not self._valid_session_segmented_window(times):
                 raise ValueError("BOND_5M_BAR_GAP_OR_SESSION_BREAK")
             ingested = [bar.ingested_ts for bar in bars]
             if ingested != sorted(ingested):
@@ -173,6 +219,29 @@ class CB5MScanReadinessService:
             ), bars
         except Exception as exc:
             return self._failure(exc), []
+
+    @staticmethod
+    def _candidate_ts(value: Any) -> datetime:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("BAR_TIMESTAMP_TIMEZONE_MISSING")
+        return parsed.astimezone(timezone.utc)
+
+    @classmethod
+    def _valid_session_segmented_window(cls, times: Sequence[datetime]) -> bool:
+        shanghai = timezone(timedelta(hours=8))
+        for left, right in zip(times, times[1:]):
+            delta = (right - left).total_seconds()
+            left_local, right_local = left.astimezone(shanghai), right.astimezone(shanghai)
+            left_morning = left_local.hour < 12
+            right_afternoon = right_local.hour >= 13
+            if left_morning and right_afternoon:
+                if not (left_local.hour == 11 and left_local.minute == 30
+                        and right_local.hour == 13 and right_local.minute in {0, 5}):
+                    return False
+            elif delta != 300:
+                return False
+        return True
 
     def _inspect_risk(
         self, provider: Any, bond_code: str, now: datetime,

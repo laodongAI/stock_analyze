@@ -1029,12 +1029,12 @@ def scan_cb5m_shadow_from_server(
     pool_tier: str = Query(...),
     scope_id: Annotated[str, Query(min_length=1, max_length=128)] = "shadow",
 ) -> dict[str, Any]:
-    """Read V1 5m coverage server-side and record UNKNOWN until event-time contract exists."""
+    """Load EastMoney paired 5m candidate bars; preserve UNVERIFIED status in Shadow."""
     from datetime import datetime, timezone
     from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
     from app.strategy_v2_composition import (
-        cb5m_shadow_market_data_probe, cb5m_shadow_pipeline,
-        cb5m_scan_readiness_service,
+        cb5m_market_data_provider, cb5m_provider_registry,
+        cb5m_shadow_pipeline, cb5m_scan_readiness_service,
     )
 
     if len(symbol) != 6 or not symbol.isdigit():
@@ -1051,14 +1051,22 @@ def scan_cb5m_shadow_from_server(
         scan_readiness = cb5m_scan_readiness_service().inspect(
             bond_code=symbol, as_of=now,
         )
-        probe = cb5m_shadow_market_data_probe().inspect_bond(
-            code=symbol, as_of=now, limit=24,
+        mapping = cb5m_scan_readiness_service()._mapping(
+            cb5m_scan_readiness_service()._instrument_mapper.resolve_underlying(
+                bond_code=symbol, as_of=now,
+            )
         )
-        # V1 minute_bar.dt is a legacy bar label, not an authenticated exchange event.
-        # Do not pass those rows to the feature evaluator as trigger-capable input.
+        underlying_code = (
+            mapping.get("underlying_code") or mapping.get("observed_underlying_code")
+        )
+        paired = cb5m_market_data_provider().load_bond_stock_bars(
+            bond_code=symbol, underlying_code=underlying_code, limit=24,
+        ) if underlying_code else {"bond_bars": [], "stock_bars": [], "source_batch_id": None}
+        scan_readiness = cb5m_scan_readiness_service().inspect(bond_code=symbol, as_of=now)
         result = cb5m_shadow_pipeline().advance(
-            identity=identity, bond_bars=(), stock_bars=(),
-            underlying_code=None, session_state="UNKNOWN",
+            identity=identity, bond_bars=paired.get("bond_bars") or (),
+            stock_bars=paired.get("stock_bars") or (),
+            underlying_code=underlying_code, session_state="UNKNOWN",
             calendar_verified=False,
             server_risk_assessment={"status": "UNKNOWN"},
             now_utc=now, pool_tier=pool_tier,
@@ -1067,7 +1075,16 @@ def scan_cb5m_shadow_from_server(
         )
         return {
             "ok": True, **result,
-            "market_data_probe": probe,
+            "market_data": {
+                "source_provider": "eastmoney",
+                "contract_version": "eastmoney-5m-vendor-bar-end-candidate-v1",
+                "time_semantics": "VENDOR_BAR_END_CANDIDATE",
+                "provider_contract_status": "UNVERIFIED",
+                "source_batch_id": paired.get("source_batch_id"),
+                "bond_bar_count": len(paired.get("bond_bars") or []),
+                "stock_bar_count": len(paired.get("stock_bars") or []),
+                "underlying_code": underlying_code,
+            },
             "scan_readiness": scan_readiness,
             "next_gate": (
                 "CALENDAR_MAPPING_AND_FEATURE_EVALUATION_WIRING_REQUIRED"
@@ -1081,7 +1098,7 @@ def scan_cb5m_shadow_from_server(
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
     except FileNotFoundError as exc:
-        raise HTTPException(503, "V1 market database unavailable") from exc
+        raise HTTPException(503, "market data source unavailable") from exc
 
 
 @bp.get("/cb5m/shadow/provider")

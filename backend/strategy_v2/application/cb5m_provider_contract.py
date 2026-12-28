@@ -167,6 +167,11 @@ class ProviderUnavailable:
     execution_authorized: bool = False
 
 
+def vendor_candidate_time_semantics() -> str:
+    """EastMoney bar-end label is a vendor candidate, never reviewed EXCHANGE_EVENT."""
+    return "VENDOR_BAR_END_CANDIDATE"
+
+
 def legacy_time_semantics() -> str:
     """Explicit marker for V1 SQLite ts/bar labels; never an exchange timestamp."""
     return "LEGACY_INGEST_ONLY"
@@ -174,5 +179,5 @@ def legacy_time_semantics() -> str:
 
 __all__ = [
     "TrustedCB5MBar", "TrustedCB5MRiskSnapshot", "CB5MDataProvider",
-    "ProviderUnavailable", "legacy_time_semantics",
+    "ProviderUnavailable", "legacy_time_semantics", "vendor_candidate_time_semantics",
 ]

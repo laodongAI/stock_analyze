@@ -354,12 +354,24 @@ def cb5m_shadow_market_data_probe() -> Any:
 _cb5m_provider_registry_instance: Any | None = None
 
 
+def cb5m_market_data_provider() -> Any:
+    """EastMoney 5m bars are candidates only; no review evidence is manufactured."""
+    from backend.strategy_v2.infrastructure.cb5m_market_data_provider import CB5MMarketDataProvider
+    from infrastructure.market_data.providers import eastmoney
+    return CB5MMarketDataProvider(eastmoney.provider)
+
+
 def cb5m_provider_registry() -> Any:
-    """Return the process-local registry; no provider is trusted by default."""
+    """Return the process-local registry with the vendor candidate explicitly unverified."""
     global _cb5m_provider_registry_instance
     if _cb5m_provider_registry_instance is None:
         from backend.strategy_v2.application.cb5m_provider_registry import CB5MProviderRegistry
         _cb5m_provider_registry_instance = CB5MProviderRegistry()
+        _cb5m_provider_registry_instance.register_candidate(
+            provider=cb5m_market_data_provider(),
+            provider_id="eastmoney",
+            contract_version="eastmoney-5m-vendor-bar-end-candidate-v1",
+        )
     return _cb5m_provider_registry_instance
 
 
@@ -436,6 +448,7 @@ __all__ = [
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
     "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
     "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
+    "cb5m_market_data_provider",
     "cb5m_replay_task_repository", "cb5m_replay_scheduler", "cb5m_provider_registry", "cb5m_scan_readiness_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]

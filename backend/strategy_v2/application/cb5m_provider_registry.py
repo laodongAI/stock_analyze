@@ -44,6 +44,7 @@ class CB5MProviderRegistry:
         self._provider_id: str | None = None
         self._contract_version: str | None = None
         self._evidence_id: str | None = None
+        self._contract_status = "UNKNOWN"
 
     def register_verified(
         self, *, provider: Any, provider_id: str,
@@ -77,12 +78,36 @@ class CB5MProviderRegistry:
             self._contract_version = contract_version
             self._evidence_id = evidence_id
 
+    def register_candidate(
+        self, *, provider: Any, provider_id: str, contract_version: str,
+    ) -> None:
+        """Register a vendor-time candidate for Shadow diagnostics only.
+
+        This does not create approval evidence and cannot enable replay or live signals.
+        """
+        for name, value in (("provider_id", provider_id), ("contract_version", contract_version)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"cb5m_provider_{name}_required")
+        required = ("load_completed_bars", "load_bond_stock_bars", "load_risk_snapshot", "load_replay_context")
+        missing = [name for name in required if not callable(getattr(provider, name, None))]
+        if missing:
+            raise ValueError("cb5m_provider_methods_missing:" + ",".join(missing))
+        if getattr(provider, "provider_contract_status", None) != "UNVERIFIED":
+            raise ValueError("cb5m_candidate_provider_must_remain_unverified")
+        with self._lock:
+            self._provider = provider
+            self._provider_id = provider_id
+            self._contract_version = contract_version
+            self._evidence_id = None
+            self._contract_status = "UNVERIFIED"
+
     def unregister(self) -> None:
         with self._lock:
             self._provider = None
             self._provider_id = None
             self._contract_version = None
             self._evidence_id = None
+            self._contract_status = "UNKNOWN"
 
     def get_provider(self) -> Any | None:
         with self._lock:
@@ -92,19 +117,23 @@ class CB5MProviderRegistry:
         with self._lock:
             configured = self._provider is not None
             result = CB5MProviderHealth(
-                status="VERIFIED" if configured else "UNKNOWN",
+                status=self._contract_status if configured else "UNKNOWN",
                 provider_id=self._provider_id,
                 contract_version=self._contract_version,
                 evidence_id=self._evidence_id,
                 checked_at_utc=datetime.now(timezone.utc).isoformat(),
-                reason_code="PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE"
-                if configured else "TRUSTED_PROVIDER_NOT_CONFIGURED",
+                reason_code=(
+                    "VENDOR_BAR_END_CANDIDATE_UNVERIFIED"
+                    if configured and self._contract_status != "VERIFIED"
+                    else "PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE"
+                    if configured else "TRUSTED_PROVIDER_NOT_CONFIGURED"
+                ),
                 # The current HTTP scan route still deliberately probes legacy V1 bars.
                 # A verified adapter alone does not authorize live scan until the
                 # route is composed through that adapter and its risk/calendar context.
                 live_signal_eligible=False,
                 live_scan_status="NOT_WIRED" if configured else "UNKNOWN",
-                replay_worker_eligible=configured,
+                replay_worker_eligible=configured and self._contract_status == "VERIFIED",
             )
         return asdict(result)
 

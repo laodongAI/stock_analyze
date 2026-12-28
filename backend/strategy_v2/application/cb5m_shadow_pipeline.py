@@ -239,11 +239,35 @@ class CB5MShadowPipeline:
         observation = evaluated.observation
         event_ts = evaluated.exchange_ts
         batch_id = evaluated.source_batch_id
+        candidate_bar = bond_bars[-1] if bond_bars else {}
+        if event_ts is None and isinstance(candidate_bar, Mapping) and candidate_bar.get("exchange_ts"):
+            raw_event_ts = candidate_bar.get("exchange_ts")
+            try:
+                event_ts = raw_event_ts if isinstance(raw_event_ts, datetime) else datetime.fromisoformat(str(raw_event_ts).replace("Z", "+00:00"))
+                if event_ts.tzinfo is None or event_ts.utcoffset() is None:
+                    event_ts = None
+                else:
+                    event_ts = event_ts.astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                event_ts = None
+        if batch_id is None and isinstance(candidate_bar, Mapping):
+            batch_id = candidate_bar.get("source_batch_id")
         signal_id = self._id(
             identity.scope_id, identity.strategy_id, identity.strategy_version,
-            identity.symbol, pool_tier, batch_id or "NO_BATCH",
+            identity.symbol, pool_tier,
             event_ts.isoformat() if event_ts else observation.bar_timestamp.isoformat(),
         )
+        bar_fingerprint = self._id(
+            candidate_bar.get("exchange_ts"), candidate_bar.get("open"),
+            candidate_bar.get("high"), candidate_bar.get("low"),
+            candidate_bar.get("close"), candidate_bar.get("volume"),
+            candidate_bar.get("source_provider"), candidate_bar.get("time_semantics"),
+        ) if candidate_bar else None
+        prior_events = self._ledger.list_events(signal_id=signal_id, limit=20)
+        prior_signal = next((row for row in prior_events if row.get("event_type") == "SIGNAL"), None)
+        prior_fingerprint = (prior_signal.get("payload") or {}).get("bar_fingerprint") if prior_signal else None
+        if prior_fingerprint and bar_fingerprint and prior_fingerprint != bar_fingerprint:
+            raise ValueError("CB5M_BAR_IDENTITY_CONTENT_CONFLICT")
         persisted_transition = False
         transition_payload: dict[str, Any] = {
             "decision": "UNKNOWN" if observation.quality.value == "UNKNOWN" else "BLOCKED",
@@ -289,6 +313,9 @@ class CB5MShadowPipeline:
                 "features": dict(evaluated.features),
                 "ref_entry_price": observation.close,
                 "breakout_bar_low_5m": transition_payload.get("breakout_bar_low_5m"),
+                "bar_fingerprint": bar_fingerprint,
+                "time_semantics": candidate_bar.get("time_semantics") if candidate_bar else None,
+                "provider_contract_status": candidate_bar.get("provider_contract_status") if candidate_bar else None,
                 "execution_authorized_snapshot": False,
             },
         )
