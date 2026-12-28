@@ -109,7 +109,16 @@ export interface CB5MScanResponse {
   exchange_ts?: string | null;
   replay_tasks_scheduled?: number;
   replay_schedule_errors?: string[];
-  market_data_probe?: Record<string, unknown>;
+  market_data?: {
+    source_provider?: string;
+    contract_version?: string;
+    time_semantics?: string;
+    provider_contract_status?: string;
+    source_batch_id?: string | null;
+    bond_bar_count?: number;
+    stock_bar_count?: number;
+    underlying_code?: string | null;
+  };
   scan_readiness?: CB5MScanReadiness;
   next_gate?: string;
   [key: string]: unknown;
