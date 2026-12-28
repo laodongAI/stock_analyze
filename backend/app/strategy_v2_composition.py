@@ -368,14 +368,18 @@ def cb5m_scan_readiness_service() -> Any:
     from backend.strategy_v2.application.cb5m_scan_readiness import CB5MScanReadinessService
     from backend.strategy_v2.application.cb5m_trading_calendar_resolver import CB5MTradingCalendarResolver
     from backend.strategy_v2.application.cb5m_bond_underlying_resolver import CB5MBondUnderlyingResolver
+    from backend.strategy_v2.infrastructure.v1_bond_profile_mapping_history import (
+        V1BondProfileMappingHistoryAdapter,
+    )
 
-    # Existing AkShare date-only calendar and bond_stock_map.json are deliberately
-    # not wired as trusted evidence sources: neither carries the required published
-    # session schedule / bitemporal mapping history.
+    # AkShare date-only calendar remains untrusted. V1 profile history is reused
+    # read-only for observed-at diagnostics, but the resolver returns PARTIAL until
+    # business-valid-from/to and approved provenance are available.
+    history = V1BondProfileMappingHistoryAdapter(market_database_path())
     return CB5MScanReadinessService(
         provider_registry=cb5m_provider_registry(),
         calendar_resolver=CB5MTradingCalendarResolver(source=None),
-        instrument_mapper=CB5MBondUnderlyingResolver(history_repository=None),
+        instrument_mapper=CB5MBondUnderlyingResolver(history_repository=history),
     )
 
 
