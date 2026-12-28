@@ -189,7 +189,10 @@ def _trusted_feature_inputs():
         "provider_evidence_id": "provider-evidence-stock-1",
         "source_batch_id": "stock-batch-1",
         "time_semantics": "EXCHANGE_EVENT",
-        "open": 100.0, "close": 100.5, "completed": True,
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5,
+        "volume": 800.0, "completed": True,
+        "volume_source": "eastmoney_push2his", "volume_unit": "手",
+        "volume_mode": "per_bar", "volume_period": "5",
     }]
     config = CB5MConfig.from_mapping({
         "accumulation_window_bars": 24, "accumulation_max_bars": 48,
@@ -366,3 +369,108 @@ def test_shadow_window_evaluation_uses_imported_thresholds_and_appends_event():
     assert ledger.appended["strategy_version"] == "2:version-hash"
     assert ledger.appended["payload"]["window_minutes"] == 30
     assert ledger.appended["payload"]["false_breakout_type"] == "STRUCT"
+
+
+def test_provider_contract_rejects_legacy_ingest_timestamp_and_unverified_provider():
+    from backend.strategy_v2.application.cb5m_provider_contract import TrustedCB5MBar
+
+    row = {
+        "symbol": "123456", "exchange_ts": "2026-12-28T02:00:00+00:00",
+        "ingested_ts": "2026-12-28T02:00:02+00:00",
+        "source_provider": "v1_sqlite", "source_batch_id": "legacy-1",
+        "provider_contract_status": "UNKNOWN", "provider_contract_version": "legacy",
+        "provider_evidence_id": "legacy-ts-only", "time_semantics": "LEGACY_INGEST_ONLY",
+        "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1000,
+        "volume_source": "v1_sqlite", "volume_unit": "手",
+        "volume_mode": "per_bar", "volume_period": "5", "completed": True,
+    }
+    with pytest.raises(ValueError, match="BAR_TIME_SEMANTICS_UNVERIFIED"):
+        TrustedCB5MBar.from_mapping(row)
+
+
+def test_feature_evaluator_blocks_unverified_provider_contract():
+    now, bars, stock, config = _trusted_feature_inputs()
+    bars[-1]["provider_contract_status"] = "UNKNOWN"
+    result = evaluate_cb5m_features(
+        bond_bars=bars, stock_bars=stock, underlying_code="600000",
+        session_state="MORNING_SESSION", calendar_verified=True,
+        risk_assessment={"status": "PASS", "assessment_id": "risk-1",
+                         "provider_contract_status": "VERIFIED",
+                         "provider_contract_version": "risk-v1",
+                         "provider_evidence_id": "risk-evidence-1",
+                         "source_evidence_ids": ["call-1", "st-1", "liquidity-1"],
+                         "as_of_exchange_ts": bars[-1]["exchange_ts"]},
+        now_utc=now, strategy_config=config, pool_tier="LINKAGE_CORE",
+        premium_pct=10.0, st_or_delist_risk=False,
+        call_status="CLEAR", liquidity_gate="PASS",
+    )
+    assert result.observation.risk_gate is GateStatus.UNKNOWN
+    assert "PROVIDER_CONTRACT_NOT_VERIFIED" in result.blocked_reasons
+
+
+def test_window_evaluation_pairs_executable_entry_and_exit_and_deducts_both_fees():
+    from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MConfig, CB5MState
+
+    config = CB5MConfig.from_mapping({
+        "accumulation_window_bars": 24, "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06, "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80, "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3, "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01, "trigger_max_bars": 3,
+        "require_retest": True, "require_stock_confirmation": True,
+        "stop_on_breakout_low": True, "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+        "false_breakout_window_bars": 6, "false_breakout_min_mfe_pct": 1.0,
+        "false_breakout_volume_contraction_ratio": 0.65,
+        "false_breakout_price_stall_max_pct": 0.15,
+        "false_breakout_underlying_weak_max_pct": 0.0,
+    })
+
+    class FakeService:
+        def get_strategy_config(self, identity):
+            return config, "version-hash"
+
+    class FakeLedger:
+        def __init__(self):
+            self.events = [
+                {"event_id": "signal-evt", "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE", "payload": {}},
+                {"event_id": "entry-evt", "event_type": "SYNTHETIC_EXECUTION", "pool_tier": "LINKAGE_CORE",
+                 "payload": {"side": "BUY", "synthetic_price": 100.2, "fee_bps": 2.0,
+                             "slippage_bps": 8.0, "executable": True}},
+            ]
+            self.appended = []
+
+        def list_events(self, **kwargs):
+            return self.events
+
+        def append_event(self, **kwargs):
+            self.appended.append(kwargs)
+            return True
+
+    ledger = FakeLedger()
+    pipeline = CB5MShadowPipeline(FakeService(), ledger)
+    bars = []
+    for index in range(6):
+        bars.append({
+            "high": 101.0, "low": 100.0, "close": 100.8, "volume": 100.0,
+            "completed": True, "underlying_change_pct": 0.2,
+            "best_bid": 100.7, "best_ask": 100.8, "available_notional": 50000.0,
+            "exchange_ts": (datetime(2026, 12, 28, 2, 5, tzinfo=timezone.utc)
+                            + timedelta(minutes=5 * index)).isoformat(),
+            "source_batch_id": "exit-batch",
+        })
+    result = pipeline.append_window_evaluation(
+        identity=CB5MState("strategy", 2, "123456"),
+        signal_id="signal-1", pool_tier="LINKAGE_CORE",
+        entry_price=100.0, breakout_bar_low=99.0,
+        bars_after_trigger=bars, source_batch_id="entry-batch",
+        trigger_exchange_ts=datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc),
+    )
+    assert result["round_trip_executable"] is True
+    assert result["round_trip_reason"] == "PAIRED_SYNTHETIC_ENTRY_EXIT"
+    assert result["net_return_after_costs_pct"] is not None
+    exit_event = next(row for row in ledger.appended if row["event_type"] == "SYNTHETIC_EXECUTION")
+    assert exit_event["payload"]["execution_leg"] == "EXIT"
+    evaluation = next(row for row in ledger.appended if row["event_type"] == "EVALUATION")
+    assert evaluation["payload"]["round_trip_fee_bps"] == 4.0
