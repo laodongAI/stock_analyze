@@ -188,8 +188,7 @@ async function heartbeat() {
 }
 type Holding=RiskReport["positions"][number];
 function stopDistance(p:Holding) {
-  if (!p.mark || !p.stops?.length) return null;
-  return (p.mark-Math.max(...p.stops))/p.mark*100;
+  return p.stop_distance_pct;
 }
 const decisionNames: Record<string, string> = {
   ALLOW: "正常", WARN: "需关注", CONFIRM: "需要确认",
@@ -399,7 +398,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
             <td><el-button link type="primary" @click="structure?.select(p.code)">{{ p.name || p.code }}</el-button><small><span class="yellow">{{ riskTag(p.code) }}</span> · {{ p.code }}</small></td>
             <td>{{ p.quantity }}<small v-if="p.available != null">可用 {{ p.available }}</small></td>
             <td>{{ amount(p.cost,3) }} / {{ amount(p.mark,3) }}</td>
-            <td><template v-if="p.cost>0 && p.mark!=null">{{ amount((p.mark-p.cost)*p.quantity) }} / {{ amount((p.mark/p.cost-1)*100) }}%</template><template v-else>—</template></td>
+            <td><template v-if="p.unrealized_pnl_amount!=null && p.unrealized_pnl_pct!=null">{{ amount(p.unrealized_pnl_amount) }} / {{ amount(p.unrealized_pnl_pct) }}%</template><template v-else>—</template></td>
             <td><template v-if="stopDistance(p)!=null">{{ amount(stopDistance(p)) }}%
               <div class="bar"><i :style="{width:Math.max(3,Math.min(100,(stopDistance(p)??0)*10))+'%',background:(stopDistance(p)??0)<2?'var(--el-color-danger)':'var(--el-color-primary)'}"/></div>
             </template><template v-else>未核实</template></td>
