@@ -54,6 +54,16 @@ class CB5MBondUnderlyingResolver:
             # V1 bond_profile_history is a real observed-at history, but it
             # does not record business-valid-from/to. Reuse it as historical
             # knowledge evidence without upgrading it to a fully PIT-valid map.
+            timezone_unknown_rows = [row for row in rows if isinstance(row, Mapping)
+                                      and row.get("temporal_quality") == "OBSERVED_AT_ONLY_TIMEZONE_UNKNOWN"]
+            if timezone_unknown_rows:
+                return {
+                    "status": "PARTIAL",
+                    "reason_code": "BOND_MAPPING_OBSERVED_AT_TIMEZONE_UNKNOWN",
+                    "bond_code": bond_code,
+                    "history_row_count": len(timezone_unknown_rows),
+                    "temporal_quality": "OBSERVED_AT_ONLY_TIMEZONE_UNKNOWN",
+                }
             observed_rows = [row for row in rows if isinstance(row, Mapping)
                              and row.get("temporal_quality") == "OBSERVED_AT_ONLY"]
             if observed_rows:
