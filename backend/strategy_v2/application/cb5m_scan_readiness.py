@@ -67,8 +67,12 @@ class CB5MScanReadinessService:
                 contract_version=provider_health.get("contract_version"),
                 evidence_id=provider_health.get("evidence_id"),
             )
-            bars_state, trusted_bars = self._inspect_bars(provider, bond_code, now_utc)
-            risk_state = self._inspect_risk(provider, bond_code, now_utc, trusted_bars)
+            bars_state, trusted_bars = self._inspect_bars(
+                provider, bond_code, now_utc, provider_health,
+            )
+            risk_state = self._inspect_risk(
+                provider, bond_code, now_utc, trusted_bars, provider_health,
+            )
             for state in (bars_state, risk_state):
                 if state["status"] != "PASS":
                     reasons.append(state["reason_code"])
@@ -99,7 +103,10 @@ class CB5MScanReadinessService:
             "order_submission": False,
         }
 
-    def _inspect_bars(self, provider: Any, bond_code: str, now: datetime) -> tuple[dict[str, Any], list[TrustedCB5MBar]]:
+    def _inspect_bars(
+        self, provider: Any, bond_code: str, now: datetime,
+        provider_health: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], list[TrustedCB5MBar]]:
         try:
             raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
             if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
@@ -109,6 +116,13 @@ class CB5MScanReadinessService:
                 raise ValueError("BOND_5M_WINDOW_INCOMPLETE")
             if any(bar.symbol != bond_code for bar in bars):
                 raise ValueError("BOND_BAR_SYMBOL_MISMATCH")
+            if any(
+                bar.source_provider != provider_health.get("provider_id")
+                or bar.provider_contract_version != provider_health.get("contract_version")
+                or bar.provider_evidence_id != provider_health.get("evidence_id")
+                for bar in bars
+            ):
+                raise ValueError("BOND_BAR_PROVIDER_IDENTITY_MISMATCH")
             times = [bar.exchange_ts for bar in bars]
             if times != sorted(times) or len(set(times)) != len(times):
                 raise ValueError("BOND_BAR_TIME_ORDER_INVALID")
@@ -128,13 +142,18 @@ class CB5MScanReadinessService:
 
     def _inspect_risk(
         self, provider: Any, bond_code: str, now: datetime,
-        bars: list[TrustedCB5MBar],
+        bars: list[TrustedCB5MBar], provider_health: Mapping[str, Any],
     ) -> dict[str, Any]:
         if not bars:
             return self._component("UNKNOWN", "RISK_CANNOT_BE_ASSESSED_WITHOUT_TRUSTED_BARS")
         try:
             raw = provider.load_risk_snapshot(symbol=bond_code, as_of=now)
             snapshot = TrustedCB5MRiskSnapshot.from_mapping(self._mapping(raw))
+            if (
+                snapshot.provider_contract_version != provider_health.get("contract_version")
+                or snapshot.provider_evidence_id != provider_health.get("evidence_id")
+            ):
+                raise ValueError("RISK_PROVIDER_IDENTITY_MISMATCH")
             age = (now - snapshot.as_of_exchange_ts).total_seconds()
             if age < -2 or age > self._max_risk_age_seconds:
                 raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
@@ -159,9 +178,13 @@ class CB5MScanReadinessService:
             return self._component("UNKNOWN", "TRADING_CALENDAR_NOT_CONFIGURED")
         try:
             result = self._mapping(self._calendar_resolver.resolve_session(as_of=now))
-            required = ("calendar_version", "evidence_id", "session_state", "trading_day")
+            required = ("calendar_version", "evidence_id", "session_state", "trading_day", "valid_for_date")
             if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
                 raise ValueError("TRADING_CALENDAR_EVIDENCE_INCOMPLETE")
+            if str(result["valid_for_date"]) != now.astimezone(
+                timezone(timedelta(hours=8))
+            ).date().isoformat():
+                raise ValueError("TRADING_CALENDAR_DATE_MISMATCH")
             if result["session_state"] not in {"MORNING_SESSION", "AFTERNOON_SESSION"}:
                 raise ValueError("OUTSIDE_TRADING_SESSION")
             return self._component(
@@ -180,10 +203,12 @@ class CB5MScanReadinessService:
             return self._component("UNKNOWN", "BOND_UNDERLYING_MAPPING_NOT_CONFIGURED")
         try:
             result = self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code))
-            required = ("underlying_code", "mapping_version", "evidence_id")
+            required = ("bond_code", "underlying_code", "mapping_version", "evidence_id")
             underlying = result.get("underlying_code")
             if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
                 raise ValueError("BOND_UNDERLYING_MAPPING_UNVERIFIED")
+            if result["bond_code"] != bond_code:
+                raise ValueError("BOND_UNDERLYING_MAPPING_SYMBOL_MISMATCH")
             if not isinstance(underlying, str) or len(underlying) != 6 or not underlying.isdigit():
                 raise ValueError("BOND_UNDERLYING_CODE_INVALID")
             return self._component(
