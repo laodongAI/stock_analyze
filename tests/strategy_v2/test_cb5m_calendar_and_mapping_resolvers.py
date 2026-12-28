@@ -126,3 +126,37 @@ def test_mapping_reuses_v1_observed_history_as_partial_not_verified():
     assert result["reason_code"] == "BOND_MAPPING_VALID_TIME_NOT_ESTABLISHED"
     assert result["observed_underlying_code"] == "600000"
     assert result["temporal_quality"] == "OBSERVED_AT_ONLY"
+
+
+def test_v1_profile_mapping_history_adapter_reads_observed_rows_read_only(tmp_path):
+    import json
+    import sqlite3
+
+    from backend.strategy_v2.infrastructure.v1_bond_profile_mapping_history import (
+        V1BondProfileMappingHistoryAdapter,
+    )
+
+    db_path = tmp_path / "market.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """CREATE TABLE bond_profile_history(
+                id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, source TEXT,
+                profile_json TEXT, change_fields_json TEXT, fingerprint TEXT
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO bond_profile_history
+               (code, observed_at, source, profile_json, change_fields_json, fingerprint)
+               VALUES(?,?,?,?,?,?)""",
+            ("123456", "2026-12-27 10:00:00", "eastmoney_profile_sync",
+             json.dumps({"stock_code": "600000"}), json.dumps(["stock_code"]), "fp-1"),
+        )
+
+    adapter = V1BondProfileMappingHistoryAdapter(str(db_path))
+    rows = adapter.get_history(bond_code="123456")
+    assert rows[0]["underlying_code"] == "600000"
+    assert rows[0]["temporal_quality"] == "OBSERVED_AT_ONLY"
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM bond_profile_history"
+        ).fetchone()[0] == 1
