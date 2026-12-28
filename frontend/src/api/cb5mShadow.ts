@@ -25,6 +25,7 @@ export interface CB5MPoolGate {
   hard_filter_coverage_pct?: number | null;
   false_breakout_rate_pct?: number | null;
   false_breakout_counts?: Record<string, number>;
+  false_breakout_unclassified_count?: number;
   mfe_30m_p50_pct?: number | null;
   mfe_30m_p25_pct?: number | null;
   mae_30m_p50_pct?: number | null;
