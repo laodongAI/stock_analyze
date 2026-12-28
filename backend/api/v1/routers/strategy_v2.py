@@ -1064,7 +1064,6 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
                 "mode": "SHADOW", "source": payload.get("source", "external_replay"),
                 "data_contract": payload.get("data_contract", "UNVERIFIED"),
                 "data_contract_status": contract_status,
-            "strategy_content_hash": result.strategy_content_hash,
                 "requested_quality": requested_quality.value,
                 "effective_quality": effective_quality.value,
             },
@@ -1072,6 +1071,7 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
         return {
             "ok": True, "mode": "SHADOW", "order_submission": False,
             "data_contract_status": contract_status,
+            "strategy_content_hash": result.strategy_content_hash,
             "persisted": result.persisted, "revision": result.revision,
             "state": _cb5m_state_payload(result.state),
             "transition": {
