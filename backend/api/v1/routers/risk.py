@@ -110,6 +110,15 @@ class T0SellPositionDTO(BaseModel):
     redemption_status: str | None = None
     last_trade_date: str | None = None
     redemption_date: str | None = None
+    underlying_code: str | None = None
+    industry: str | None = None
+    mapping_status: str = "UNKNOWN"
+    st_status: str = "UNKNOWN"
+    delist_risk_status: str = "UNKNOWN"
+    liquidity_status: str = "UNKNOWN"
+    best_bid_size: float | None = None
+    best_ask_size: float | None = None
+    available_notional: float | None = None
     reason_codes: list[str] = Field(default_factory=list)
 
 
@@ -120,6 +129,7 @@ class T0SellRiskDTO(BaseModel):
     as_of: str
     data_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"]
     reason_codes: list[str] = Field(default_factory=list)
+    account_risk: dict[str, float | str | None] = Field(default_factory=dict)
     positions: list[T0SellPositionDTO] = Field(default_factory=list)
 
 
@@ -239,6 +249,11 @@ def read_only_risk_cards(ledger_type: Ledger, account_id: str,
         events = market.get("events") or []
         redemption = next((event for event in events
                            if event.get("event_type") == "redeem"), None)
+        profile = market.get("profile") or {}
+        rule_ids = {
+            row.get("rule_id") for row in assessed.get("rule_results") or []
+            if row.get("code") == code
+        }
         available = position.get("available")
         quantity = int(position["quantity"])
         row_missing = []
@@ -266,6 +281,14 @@ def read_only_risk_cards(ledger_type: Ledger, account_id: str,
             redemption_status=redemption.get("event_status") if redemption else None,
             last_trade_date=redemption.get("last_trade_date") if redemption else None,
             redemption_date=redemption.get("redemption_date") if redemption else None,
+            underlying_code=profile.get("stock_code"), industry=profile.get("industry"),
+            mapping_status=("OBSERVED_UNVERIFIED" if profile.get("stock_code") else "UNKNOWN"),
+            st_status=("RISK_FLAG" if "ST_DELIST_RISK" in rule_ids else "UNKNOWN"),
+            delist_risk_status=("RISK_FLAG" if "DELIST_RISK" in rule_ids else "UNKNOWN"),
+            liquidity_status=("QUOTE_ONLY_UNVERIFIED"
+                              if tick.get("best_bid") and tick.get("best_ask") else "UNKNOWN"),
+            best_bid_size=tick.get("best_bid_size"), best_ask_size=tick.get("best_ask_size"),
+            available_notional=tick.get("available_notional"),
             reason_codes=row_missing,
         ))
 
@@ -275,10 +298,19 @@ def read_only_risk_cards(ledger_type: Ledger, account_id: str,
         assessment_id=assessed["assessment_id"], account_id=account_id,
         ledger_type=ledger_type, as_of=assessed["as_of"],
         data_status="PARTIAL" if missing_sell else "COMPLETE",
-        reason_codes=sorted(missing_sell), positions=position_rows,
+        reason_codes=sorted(missing_sell),
+        account_risk={
+            key: value for key, value in (assessed.get("metrics") or {}).items()
+            if isinstance(value, (int, float)) or value is None
+        },
+        positions=position_rows,
     )
     entry = EntryGate15mDTO(
         assessment_id=assessed["assessment_id"], as_of=assessed["as_of"],
+        account_risk={
+            key: value for key, value in (assessed.get("metrics") or {}).items()
+            if isinstance(value, (int, float)) or value is None
+        },
         reason_codes=["15M_FEATURE_GATE_NOT_CONNECTED"],
     )
     return RiskReadOnlyCardsDTO(t0_sell_risk=sell, entry_gate_15m=entry).model_dump()
