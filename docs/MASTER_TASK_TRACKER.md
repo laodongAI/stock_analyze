@@ -2337,3 +2337,49 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `f2925ffac965e90a6a33ed25c2830db132119200` 让假突破函数接收价格停滞/正股弱势阈值；`3b8b7c61b08bc2a255a626bbf022d634c0f9cff9` 将自动评估改为读取精确导入策略版本中的全部阈值，旧版本缺少参数时明确拒绝评估，不使用代码默认值；`0bc199c2ebbbbdceba6ece007552a64a696d919a` 增加旧版本拒绝未版本化评估参数的测试。
 
 - 增加版本化评估正向测试：`35d7e7e8c9cb932d717c8e6e01a024a7f6521a7e` 验证 Shadow Pipeline 从精确导入版本读取假突破参数，并把评估作为独立EVALUATION事件追加。新 `strategies.json` 内容尚未导入DB，故需要先通过现有 `strategy_file_import` dry-run/正式导入流程产生新版本；旧版本继续保留，不能手改数据库。
+
+
+## CB5M Shadow 后续实现记录（2026-12-28，测试基线之后的新增代码）
+
+**本轮基线说明：** 用户已反馈上一轮测试全部通过；该反馈仅覆盖本轮修改前的代码。本轮新增代码未运行 pytest、build 或 Actions，状态为“待本地验收”，不得沿用上一轮通过结论。
+
+### 已实现
+
+1. **可信 Provider / 风险快照契约**
+   - 新增 `backend/strategy_v2/application/cb5m_provider_contract.py`：定义 `TrustedCB5MBar`、`TrustedCB5MRiskSnapshot` 和 `CB5MDataProvider` Protocol。
+   - Bar 必须提供 UTC aware exchange_ts/ingested_ts、完成状态、来源批次、Provider 契约版本、Provider 证据 ID、成交量来源/单位/模式/周期；仅 `time_semantics=EXCHANGE_EVENT` 且 `provider_contract_status=VERIFIED` 才可进入特征计算。
+   - 风险快照必须有版本化 Provider 证据、assessment_id、来源证据列表和 UTC as-of；缺失/未认证/过期/未来快照 fail closed。
+   - 显式提供 `legacy_time_semantics() = LEGACY_INGEST_ONLY`；没有把 V1 SQLite ts 或 bar label 转成 exchange_ts，也没有声称已认证 EastMoney/Sina/Tencent 时间字段。
+   - 特征追踪保留债券、正股、风险快照的 Provider 版本及 evidence IDs。
+   - 当前没有经过认证的在线 Provider 实现，故真实盘中入口仍不可用；这属于预期安全状态，不可用测试样例冒充真实 Provider。
+
+2. **配对合成退出成交**
+   - `CB5MShadowPipeline.append_window_evaluation` 在6根窗口完成后，从同 signal_id 的 BUY `SYNTHETIC_EXECUTION` 读取真实影子入场证据。
+   - 仅在入场可执行时，使用窗口末 Bar 的 best_bid/best_ask/available_notional 模拟 SELL；报价/深度缺失或退出不可成交时，明确记录失败原因，不使用 close 价替代盘口。
+   - 退出成交独立追加 `SYNTHETIC_EXECUTION` 事件，记录配对入场 event ID；EVALUATION 追加 round_trip_executable、round_trip_reason、双边手续费合计和 net_return_after_costs_pct，不回写原信号/入场事件。
+   - 费用后净收益基于买卖两端合成执行价，并分别扣除入场与退出手续费；不把 spread/slippage 重复扣费。
+   - Gate 现可统计已配对样本的费用后胜率、期望值和样本数；由于收益门槛尚未作为策略版本参数导入，经济 Gate 仍保持 false，并明确显示 `VERSIONED_ECONOMIC_THRESHOLDS_REQUIRED`，不会擅自定义盈利门槛。
+
+3. **新增回归用例（尚未运行）**
+   - Provider 未认证/legacy 时间语义拒绝。
+   - 特征评估器对 Provider contract 未认证 fail closed。
+   - 入场/退出配对、SELL 盘口报价、双边费用和独立退出事件。
+   - 现有策略版本阈值读取及池隔离用例保留。
+
+### 本轮提交
+
+- `171faacc8a951bc7052e6339f8a160b599a72c00`：可信 Provider 与风险快照契约。
+- `a62102780f32c0b2d905dd5ed02cac3a2385b7cd`：特征评估强制校验 Provider / 风险证据。
+- `8923be16b2142893fee9a76608e0c27a6be8ab2f`：配对合成退出成交。
+- `26439219a11dcd40d019fc4830a70e986eea3505`：Gate 统计配对费用后经济指标但不臆造门槛。
+- `1f805896efb2c602e89fc412f8977be309854e48`：更新可信输入测试样例。
+- `dc4af567ddd18af449981eef19b36ef3f3cc0da9`：新增 Provider 与 round-trip 定向测试。
+- `3eaff175d79d61d38d43cd0cd861f480f7d52a37`：保留 Provider/risk evidence identity 到特征追踪。
+
+### 尚未完成 / 下一步
+
+- **P1 Provider 真实适配器**：审计 EastMoney/Sina/Tencent 原始响应、字段语义、时区、批次、完成Bar和成交量单位；没有权威契约证据前继续 UNKNOWN，不得启用盘中触发。
+- **配对经济 Gate**：把允许使用的 round-trip win-rate / expectancy / 样本量等门槛加入版本化策略资产，经 dry-run/正式导入生成不可变版本后才可参与 Gate 判定。
+- **回放评估调度器**：新增持久化 3/6 Bar 任务队列、租约/fencing、迟到Bar/缺Bar/午休/节假日处理、重启恢复和幂等评估；调度与实时扫描解耦，异常不得阻塞主循环。
+- **VWAP 反抽假突破条件**：需先接入可信 VWAP 和版本化阈值，不得从不完整Bar推导。
+- 本轮所有新增测试由用户在 Windows 本机执行；回传结果后再修复。盘中实时 Provider 验收在有认证适配器后进行。
