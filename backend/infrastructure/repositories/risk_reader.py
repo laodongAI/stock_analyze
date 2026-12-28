@@ -81,7 +81,9 @@ class RiskReader:
         # A missing reservation value is not silently interpreted as zero.
         sell_reserved = {}
         for order in orders:
-            if order.get("side") == "SELL" and order.get("reserved_quantity") is not None:
+            if (order.get("side") == "SELL"
+                    and order.get("status") in {"pending", "partial"}
+                    and order.get("reserved_quantity") is not None):
                 sell_reserved[order["code"]] = sell_reserved.get(order["code"], 0) + int(
                     order["reserved_quantity"] or 0
                 )
