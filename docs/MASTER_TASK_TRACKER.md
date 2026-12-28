@@ -2211,7 +2211,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `heartbeat()` 与 `finish()` 均在写事务内验证 task status、lease owner、fencing token 和 lease expiry；旧 worker 不能用过期 token 完成新 worker 已接管的任务。
 - `StrategyV2PaperTaskProcessor` 要求任务 Bar 时间带时区且必须 completed；策略组合快照必须 approved，并核对 selection/buy/sell/risk 四类版本的 content_hash；在执行前调用 lease_guard，并把 task_id/worker_id/fencing_token 传给下游决策服务。
 - `PaperWorker.process_one()` 为单任务启动 heartbeat 子线程；租约丢失后设置 lost 标记，旧 worker 不确认/覆盖已被新 token 接管的任务。任务状态与 lease 事件具有持久化记录。
-- 这套 lease/fencing 明显比 V1/Fusion/Strategy Set Live 的进程内线程状态更完整；但不能据此推断所有下游账户账本写入都已在同一事务内校验 fencing token。
+- 这套 lease/fencing 明显比 V1/Fusion/Strategy Set Live 的进程内线程状态更完整。随后已沿 `PaperDecisionService` → `RealtimePaperAdapter` → `UnifiedExecutionEngine` → `SQLitePaperAccountRepository` 核验：worker_fence 被继续传递到 pending order advance、submit_order、record_fill、cancel_order、expire_order 和 mark_order_bar_processed；上述写方法均在各自 `BEGIN IMMEDIATE` 事务内调用 `_assert_worker_fence()`，后者检查 task status、lease_owner、fencing_token 和 lease expiry。当前静态调用链已证明 V2 worker 的订单/成交/撤单/过期/Bar推进写入具备事务内 fencing；仍需定向故障测试验证运行时竞态。
 
 **新增故障边界：**
 - `PaperWorker.process_one()` 的 `repository.claim_next()` 在 try/except 之外；数据库暂时不可用、锁错误或 claim 查询异常会直接从 `process_one()` 抛出。
@@ -2226,3 +2226,18 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 3. 将 Worker 线程存活、最近 claim/heartbeat/finish、连续异常和退避状态暴露为可查询健康证据；不能只依赖 task row 或线程句柄。
 
 本增量仍属静态审计；未运行 Worker、pytest 或数据库故障测试。
+
+
+### 2026-12-28 P0-04 V2 Paper fencing 传播链闭合（静态源码）
+
+继续核对文件：`backend/strategy_v2/application/paper_decision_service.py`、`backend/strategy_v2/application/unified_engine.py`、`backend/strategy_v2/infrastructure/paper_account_repository.py`。
+
+- `StrategyV2PaperTaskProcessor` 生成 worker_fence 后传入 `PaperDecisionService.process_completed_bar()`。
+- DecisionService 在进入 adapter 前再次执行 lease_guard，并把 worker_fence 传给 `RealtimePaperAdapter`。
+- RealtimePaperAdapter 将 worker_fence 同时传入 `advance_pending_orders()` 和 `process_bar()`。
+- UnifiedExecutionEngine 将其继续传入订单提交、成交记录、撤单、过期和 Bar 进度推进。
+- `SQLitePaperAccountRepository._assert_worker_fence()` 在每个相应写事务中读取 worker task 行并核对 running 状态、lease_owner、fencing_token 和未过期 lease；`submit_order`、`record_fill`、`cancel_order`、`expire_order`、`mark_order_bar_processed` 都在 `BEGIN IMMEDIATE` 后、修改账本前调用该检查。
+- 这闭合了“只做事务外 lease_guard、未将 fencing 下沉账本写事务”的静态风险；但 worker task 的 `finish()` 是后续独立事务，若账本写入成功而 finish 失败，依赖订单/Fill 幂等键及任务租约到期重领实现恢复，仍需故障注入证明。
+- 因此 V2 Paper 当前可记录为：**源码层 fencing 传播已核实；Worker claim/finish 基础设施异常导致主循环退出的风险仍存在；运行时并发/崩溃恢复未验收。**
+
+下一步不再重复追踪 fencing 传递；改为核对 task ledger 与 account ledger 在“成交提交成功、task finish 失败、lease 过期重领”时的幂等恢复测试定义，并补齐 Worker claim/finish 异常隔离的实现级任务。
