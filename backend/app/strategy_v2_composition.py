@@ -364,12 +364,18 @@ def cb5m_provider_registry() -> Any:
 
 
 def cb5m_scan_readiness_service() -> Any:
-    """Compose CB5M prerequisites; calendar and mapping remain UNKNOWN until certified ports exist."""
+    """Compose CB5M prerequisites with fail-closed, evidence-backed resolvers."""
     from backend.strategy_v2.application.cb5m_scan_readiness import CB5MScanReadinessService
+    from backend.strategy_v2.application.cb5m_trading_calendar_resolver import CB5MTradingCalendarResolver
+    from backend.strategy_v2.application.cb5m_bond_underlying_resolver import CB5MBondUnderlyingResolver
+
+    # Existing AkShare date-only calendar and bond_stock_map.json are deliberately
+    # not wired as trusted evidence sources: neither carries the required published
+    # session schedule / bitemporal mapping history.
     return CB5MScanReadinessService(
         provider_registry=cb5m_provider_registry(),
-        calendar_resolver=None,
-        instrument_mapper=None,
+        calendar_resolver=CB5MTradingCalendarResolver(source=None),
+        instrument_mapper=CB5MBondUnderlyingResolver(history_repository=None),
     )
 
 
