@@ -35,6 +35,19 @@ const gateChecks = computed(() => Object.entries(activeGate.value.gate_checks ||
 const scanQuality = computed(() => scanResult.value?.freshness_status || "UNKNOWN");
 const scanCompleteness = computed(() => scanResult.value?.data_completeness || "UNKNOWN");
 const exchangeTimeState = computed(() => scanResult.value?.exchange_ts ? "EXCHANGE_EVENT" : "UNKNOWN");
+const scanReadinessItems = computed(() => Object.entries(
+  scanResult.value?.scan_readiness?.components || {},
+));
+function readinessLabel(key: string): string {
+  const labels: Record<string, string> = {
+    provider: "可信 Provider",
+    bars: "已完成 5 分钟 Bar",
+    calendar: "交易日历",
+    instrument_mapping: "债券—正股映射",
+    risk_snapshot: "独立风险快照",
+  };
+  return labels[key] || key;
+}
 const probeTimeSemantics = computed(() => {
   const probe = scanResult.value?.market_data_probe;
   if (!probe) return "UNKNOWN";
@@ -177,6 +190,17 @@ onMounted(() => { void refreshOverview(); });
         <div class="result-line"><span>风险门禁</span><el-tag :type="statusType(String(scanResult.risk_gate_result || "UNKNOWN"))">{{ statusLabel(String(scanResult.risk_gate_result || "UNKNOWN")) }}</el-tag></div>
         <div class="result-line"><span>状态机持久化</span><strong>{{ scanResult.transition_persisted ? "已持久化" : "未推进（安全降级）" }}</strong></div>
         <div class="result-line"><span>影子订单提交</span><strong>关闭（{{ scanResult.order_submission === false ? "服务端确认" : "未取得授权" }}）</strong></div>
+        <div v-if="scanReadinessItems.length" class="readiness-grid">
+          <div v-for="[key, component] in scanReadinessItems" :key="key" class="readiness-item">
+            <span>{{ readinessLabel(key) }}</span>
+            <el-tag :type="statusType(component?.status)">{{ statusLabel(component?.status || "UNKNOWN") }}</el-tag>
+            <small>{{ component?.reason_code || "无状态证据" }}</small>
+          </div>
+          <el-alert
+            v-if="scanResult.scan_readiness?.status === 'CONTEXT_READY_FEATURE_EVALUATION_NOT_WIRED'"
+            type="warning" :closable="false" class="next-gate"
+          >数据上下文已满足准入检查，但特征评估尚未接线；不产生触发信号。</el-alert>
+        </div>
         <div v-if="(scanResult.blocked_reasons || []).length" class="reason-list">
           <span>阻断原因</span><el-tag v-for="reason in scanResult.blocked_reasons" :key="reason" type="danger">{{ reason }}</el-tag>
         </div>
@@ -285,6 +309,9 @@ onMounted(() => { void refreshOverview(); });
 .scan-form { display:grid; grid-template-columns:minmax(120px,1fr) minmax(220px,2fr) 130px auto; gap:10px; align-items:end; margin:12px 0; }
 .scan-form label { display:flex; flex-direction:column; gap:5px; color:var(--el-text-color-secondary); font-size:11px; }
 .scan-result { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 18px; padding-top:10px; border-top:1px solid var(--el-border-color-lighter); }
+.readiness-grid { grid-column:1/-1; display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px; margin-top:8px; }
+.readiness-item { display:flex; flex-direction:column; align-items:flex-start; gap:5px; padding:9px; border:1px solid var(--el-border-color-lighter); border-radius:6px; min-width:0; }
+.readiness-item small { color:var(--el-text-color-secondary); overflow-wrap:anywhere; }
 .result-line { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
 .result-line>span { color:var(--el-text-color-secondary); flex-shrink:0; }
 .result-line code { overflow-wrap:anywhere; }
