@@ -2383,3 +2383,42 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - **回放评估调度器**：新增持久化 3/6 Bar 任务队列、租约/fencing、迟到Bar/缺Bar/午休/节假日处理、重启恢复和幂等评估；调度与实时扫描解耦，异常不得阻塞主循环。
 - **VWAP 反抽假突破条件**：需先接入可信 VWAP 和版本化阈值，不得从不完整Bar推导。
 - 本轮所有新增测试由用户在 Windows 本机执行；回传结果后再修复。盘中实时 Provider 验收在有认证适配器后进行。
+
+
+### 回放调度与执行成本版本化（2026-12-28，继续实现）
+
+1. **持久化 3/6 Bar 回放任务队列**
+   - 新增 `backend/strategy_v2/infrastructure/cb5m_replay_task_repository.py`，在 Strategy V2 DB 创建独立任务表；以 `signal_id + window_bars` 唯一约束实现幂等入队。
+   - 任务记录池、策略 ID/版本、标的、scope、触发 exchange_ts、批次、参考入场价和突破失效价。
+   - 使用 `BEGIN IMMEDIATE` 原子领取、lease owner/expiry/fencing_token、attempt_count；过期租约可重领，旧 Worker token 无法完成或覆盖新 Worker 的任务。
+   - 任务状态 PENDING/CLAIMED/COMPLETED/FAILED，失败按有限次数退避，任务和评估结果事件分离。
+
+2. **独立回放 Worker**
+   - 新增 `backend/strategy_v2/application/cb5m_replay_scheduler.py`，提供 `run_once` 和独立 `run_forever`，不进入实时扫描主循环。
+   - 仅接收可信、已完成的债券Bar及同时间戳正股证据；校验 Provider 版本一致、exchange_ts严格递增、触发后第一根必须为下一根5m Bar、窗口Bar间隔连续5分钟、ingested_ts单调、成交量来源可信、正股时间对齐。
+   - 午休/隔夜/缺Bar导致窗口断裂时不拼接为连续15/30分钟窗口；任务进入退避重试，达到最大尝试次数后FAILED。
+   - Worker 只有在追加完成的EVALUATION事件后才将任务置为COMPLETED；异常隔离、有限退避；完成/重试时重新核验租约，避免耗时任务越过lease仍写成功。
+   - Composition Root 新增 replay repository/scheduler factory；Pipeline 在触发后幂等排入3根和6根窗口任务。没有可信 Provider 时不会产生真实触发任务，context_loader仍需由认证 Provider 适配器提供。
+
+3. **回放进度事件与版本化执行成本**
+   - 窗口未完成时，EVALUATION事件使用基于已观察Bar时间戳的进度 event_id；后续窗口完成时追加独立 complete 事件，不覆盖/冲突覆盖旧事件。
+   - `CB5MConfig` 新增版本化 `shadow_extra_slippage_bps`、`shadow_fee_bps_per_side`、`shadow_minimum_notional`，要求三项完整提供；历史策略版本缺少参数时合成入场明确不可执行。
+   - `strategy_data/v2/strategies.json` 暂加研究假设：额外滑点15bps、单边手续费5bps、最小盘口名义金额10000；这些是待校准参数，不代表真实券商费率/冲击模型，且文件尚未导入DB。必须通过既有策略文件导入流程生成不可变版本。
+   - 入场/退出事件均保留盘口价、可用名义金额、参考价、最小名义金额及配对事件ID，供复核；费用后收益只在双腿均可执行时计算。
+
+4. **新增回归测试（未运行）**
+   - `tests/strategy_v2/test_cb5m_shadow_replay_scheduler.py`：幂等入队、租约过期重领、旧 fencing token 拒绝、窗口未就绪退避、可信连续窗口完成。
+   - `tests/strategy_v2/test_cb5m_shadow_pipeline.py`：补充 Provider 认证和配对退出/双边费用用例。
+
+**当前真实边界：** 调度队列、Worker 核心和Composition factory 已实现；还没有认证的在线 Provider/context_loader 实现，也没有把 run_forever 自动启动到现有 WorkerSupervisor。因此当前属于“调度核心已实现、运行时 Provider/生命周期接线待完成”，不能宣称自动盘中回放已上线。新成本参数文件未导入DB。本轮新增代码未运行 pytest/build/Actions，等待用户本机定向验收。
+
+**本批提交：**
+- `98c439b2b57e351179c11edcedb9a2c9507a9b3f`：持久化、租约与 fencing 回放任务仓储。
+- `7c58011af0733ca762eddea767ce5ff43d9514cc`：回放任务处理 Worker。
+- `a9d328c92bd98eb7f0b401fdaa27d8c0c3c9a53e`：Pipeline 触发时排入3/6 Bar任务。
+- `074370c2801151bcd8e197e34a8433d19a2e417b`：Composition Root注册。
+- `0e674a2c639b5bcd91a7dbf9daa388e673b0b1b2` / `bca201e3d602349c530571fcc748ee6e5c66ac0c`：调度队列测试。
+- `f47159761816f665e119b251f3722d0475dbd0ac` / `88954f68e706c9810f8b68a527c20e5e2544a9f1`：回放窗口可信度与连续性校验。
+- `996646b8d15de950980fda8b4c2133791f4ab6d3`：修正Worker异常隔离和完成时租约复核。
+- `e200775b3f697d73aa522e2f00d3b260ed75b71d` / `17888cc0d1b2e9bb4603345ba8e09c93442dacc6` / `097fbd5e10a732ad61ab1c7352b7cc83161f632c`：执行成本参数版本化及盘口证据。
+- `ad4ebf4f9be94886155cec5615a178336f603de6` / `a039cee7efe09e2ecb31ada7c1e40c7232721330`：配对成交测试和事件追溯修正。
