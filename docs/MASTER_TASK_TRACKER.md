@@ -2142,3 +2142,27 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - HTTP 请求成功、接收时间递增、源字段不变是不同事实；本轮不据此判定盘中行情断流，也不将重复时间字段直接判为 REPLAY_STUCK。
 - RISK-P0-02A 继续保持部分完成/待盘中验收。下一步必须在正常交易日盘中按同一证券、同一采样窗口完成三路对照，并补充本机 SQLite `market_tick` 的只读 schema/样本及运行时交易日历状态。若无法获得可证明的交易所事件时间，应将 Provider 时间能力明确标记 UNKNOWN 或 provider snapshot/update time，不得伪造 `exchange_ts`。
 - 未修改业务代码、生产映射、风险阈值或数据库；未执行 DDL/迁移；未运行 pytest、前端 build 或 GitHub Actions。
+
+### RISK-P0-02A / P0-05 本机 SQLite market_tick 只读核验（用户回传，2026-12-28）
+
+用户在 Windows 本机以 SQLite read-only URI 检查 `data_cache/store.db` 与 `data_cache/stock_analysis.db`，未执行写操作。
+
+**本机结果：**
+- `data_cache/store.db` 存在 `market_tick`；`data_cache/stock_analysis.db` 不存在该表。
+- 表共 4,558,750 行；`MAX(ts)=2026-12-28 15:01:00`。
+- 字段共 20 个：`ts TEXT NOT NULL`、`code TEXT NOT NULL`、`name`、`price`、`chg_pct`、`open/high/low`、`volume/amount`、`premium`、`convert_value`、`convert_price`、`stock_code`、`stock_price`、`stock_chg`、`trading_status`、`market_phase`、`best_bid`、`best_ask`。
+- 复合主键为 `(ts, code)`；索引包括 `idx_tick_stock_ts`、`idx_tick_code_ts`、`idx_tick_ts` 及主键自动索引。
+- 用户提供的最新样本为 `2026-12-28 15:01:00`，证券代码 `113712`，价格 `196.528`；其余最新样本代码为 `111027`、`128138`。
+- 该表没有 `provider/source_feed/exchange_ts/ingested_ts/source_tz/sequence` 等字段，历史行无法按记录追溯行情源或源端事件时间。
+
+**与当前 main 源码交叉核对：**
+- `backend/infrastructure/persistence/repositories/v1_market_ticks.py` 的 `append_market_tick()` 使用本机 `datetime.now().strftime("%Y-%m-%d %H:%M:%S")` 生成 `ts`，没有时区偏移；精度为秒。
+- 写入语句为 `INSERT OR REPLACE`，主键为 `(ts, code)`。因此同一证券同一秒重复写入会替换该秒已有行；不能将其理解为严格 append-only 的逐事件审计流。
+- `market_tick_health()` 以本机墙上时钟和 `MAX(ts)` 计算 latest_age，并按本地时间统计最近一小时；这只能反映本地快照落库活动，不能证明 Provider 事件新鲜度。
+- 当前 Repository 写入列不包含 Provider ID 或源时间；表结构和写入路径共同证明历史 `ts` 应按本地快照采集/写入时间解释，不可回填或重新解释成 `exchange_ts`。
+
+**任务状态与边界：**
+- RISK-P0-02A：SQLite schema/写入语义核验已补齐；Provider 时间字段的盘中更新行为和交易所事件时间语义仍待正常交易日采样/独立证据，故整体仍为部分完成。
+- P0-05：`store.db` 中 `market_tick` 的本机结构和样本已核验；这不等于双库全量 schema、全部写入方、备份/锁/账本及恢复审计完成，P0-05 不得标记已完成。
+- 不新增/修改数据库字段，不做 DDL，不回填历史时间，不改变 180 秒风险阈值。后续若设计双时间戳，应先冻结 Provider/DataQuality 契约和兼容/迁移策略，再另行评审。
+- 本次未运行 pytest、前端 build 或 GitHub Actions。
