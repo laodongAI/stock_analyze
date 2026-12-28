@@ -219,7 +219,9 @@ def report(service, ledger, key, intent=None):
 @bp.get("/accounts/{ledger_type}/{account_id}/assessment")
 def assessment(ledger_type: Ledger, account_id: str, service=Depends(get_risk_advisor)):
     return report(service, ledger_type, account_id)
-\n@bp.get("/accounts/{ledger_type}/{account_id}/read-only-cards",
+
+
+@bp.get("/accounts/{ledger_type}/{account_id}/read-only-cards",
         response_model=RiskReadOnlyCardsDTO)
 def read_only_risk_cards(ledger_type: Ledger, account_id: str,
                          service=Depends(get_risk_advisor)):
