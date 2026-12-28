@@ -31,6 +31,30 @@ class CB5MShadowPipeline:
         raw = "|".join(str(part) for part in parts)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def record_rollback(
+        self, *, signal_id: str, pool_tier: str, strategy_version: str,
+        source_batch_id: str | None, exchange_ts: datetime | None,
+        trigger_metrics: Mapping[str, Any], operator_id: str,
+        previous_strategy_version: str,
+    ) -> bool:
+        """Append a rollback decision; the caller owns the release switch."""
+        if not operator_id.strip() or not previous_strategy_version.strip():
+            raise ValueError("rollback_operator_and_previous_version_required")
+        return self._ledger.append_event(
+            event_id=f"rollback:{signal_id}:{strategy_version}",
+            event_type="STRATEGY_ROLLBACK", signal_id=signal_id,
+            pool_tier=pool_tier, strategy_version=strategy_version,
+            source_batch_id=source_batch_id, exchange_ts=exchange_ts,
+            payload={
+                "trigger_metrics": dict(trigger_metrics),
+                "operator_id": operator_id,
+                "previous_strategy_version": previous_strategy_version,
+                "signal_publication_disabled": True,
+                "read_only_collection_retained": True,
+                "execution_authorized_snapshot": False,
+            },
+        )
+
     def append_window_evaluation(
         self, *, signal_id: str, pool_tier: str, strategy_version: str,
         entry_price: float, breakout_bar_low: float,
