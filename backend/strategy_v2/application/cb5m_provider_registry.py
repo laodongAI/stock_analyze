@@ -1,0 +1,92 @@
+"""Fail-closed registry for authenticated CB5M market-data providers.
+
+No vendor adapter is registered by default. Registration is an explicit
+composition-time action backed by a reviewed provider contract/evidence record;
+HTTP clients cannot register or upgrade providers.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from threading import RLock
+from typing import Any, Mapping
+
+
+@dataclass(frozen=True, slots=True)
+class CB5MProviderHealth:
+    status: str
+    provider_id: str | None
+    contract_version: str | None
+    evidence_id: str | None
+    checked_at_utc: str
+    reason_code: str
+    live_signal_eligible: bool
+    replay_worker_eligible: bool
+
+
+class CB5MProviderRegistry:
+    """Process-local provider registry; absent/unverified providers stay UNKNOWN."""
+
+    def __init__(self) -> None:
+        self._lock = RLock()
+        self._provider: Any | None = None
+        self._provider_id: str | None = None
+        self._contract_version: str | None = None
+        self._evidence_id: str | None = None
+
+    def register_verified(
+        self, *, provider: Any, provider_id: str,
+        contract_version: str, evidence_id: str,
+    ) -> None:
+        for name, value in (
+            ("provider_id", provider_id),
+            ("contract_version", contract_version),
+            ("evidence_id", evidence_id),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"cb5m_provider_{name}_required")
+        if getattr(provider, "provider_contract_status", None) != "VERIFIED":
+            raise ValueError("cb5m_provider_contract_not_verified")
+        if getattr(provider, "provider_contract_version", None) != contract_version:
+            raise ValueError("cb5m_provider_contract_version_mismatch")
+        if getattr(provider, "provider_evidence_id", None) != evidence_id:
+            raise ValueError("cb5m_provider_evidence_id_mismatch")
+        required = ("load_completed_bars", "load_risk_snapshot", "load_replay_context")
+        missing = [name for name in required if not callable(getattr(provider, name, None))]
+        if missing:
+            raise ValueError("cb5m_provider_methods_missing:" + ",".join(missing))
+        with self._lock:
+            self._provider = provider
+            self._provider_id = provider_id
+            self._contract_version = contract_version
+            self._evidence_id = evidence_id
+
+    def unregister(self) -> None:
+        with self._lock:
+            self._provider = None
+            self._provider_id = None
+            self._contract_version = None
+            self._evidence_id = None
+
+    def get_provider(self) -> Any | None:
+        with self._lock:
+            return self._provider
+
+    def health(self) -> dict[str, Any]:
+        with self._lock:
+            configured = self._provider is not None
+            result = CB5MProviderHealth(
+                status="VERIFIED" if configured else "UNKNOWN",
+                provider_id=self._provider_id,
+                contract_version=self._contract_version,
+                evidence_id=self._evidence_id,
+                checked_at_utc=datetime.now(timezone.utc).isoformat(),
+                reason_code="PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE"
+                if configured else "TRUSTED_PROVIDER_NOT_CONFIGURED",
+                live_signal_eligible=configured,
+                replay_worker_eligible=configured,
+            )
+        return asdict(result)
+
+
+__all__ = ["CB5MProviderHealth", "CB5MProviderRegistry"]
