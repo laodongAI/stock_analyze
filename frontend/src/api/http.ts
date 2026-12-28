@@ -108,6 +108,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       await ensureAuthCookie(true);
       response = await fetch(path, { ...init, credentials: "same-origin" });
     }
+    if (response.status === 410 && path.includes("/api/v2/strategy/cb5m/shadow/advance")) {
+      throw new ApiError(
+        "旧 CB5M observation 接口已停用（HTTP 410）。请改用服务端只读 Shadow scan；禁止自动重试客户端 observation。",
+        410,
+      );
+    }
     return (await handle(response)) as T;
   } catch (error) {
     failed = true;
