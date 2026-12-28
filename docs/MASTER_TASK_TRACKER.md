@@ -2666,3 +2666,7 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - Shadow：`de70c733c547bf26ccf564cc7d979993e8922e67`、`27c4528b0807fd424b36d68055b0eb2f9e5a85d7`（统计口径硬化）、`72694158be70e8e66676a305422da844f20566a8`、`f3e4510956f98589b45c3917ba6451f9ba173ead`、`e35ab811465c5df09e25e306fb620d9f138c9130`（回归覆盖）、`36f61f40a1d89e0b68855c46a43da2c39801a21c`、`effeddc072af13c922a80686594afb0f2c552bbc`、`0862e929571cb9391275e19766bfb2ad7eaed03f`、`4af239fbc0fbb8d891d3ffce8eadca101d4c3c0a`（前端统计字段与展示）。
 - 第一批补充硬化：`eeadea80c4d2637685a73a2b4b72af452b803e8e`、`ac203d671bc8931f8d856b2dc264a104317d8957`、`41e66fee580bdff3857c6912997f4a0801899c16`（仅统计有效卖单冻结、按实际表结构检查可选列/表）、`f96d0f27e4664f9f8b5b6606f699b4b9427b0f8c`（旧表结构回归测试）。
 - 任务跟踪：`e7ee7f24a971514030def61d6c86e5f47c319b2a`。
+
+
+- 后续安全性修正：手动模拟可卖数量只扣除 `pending/partial` 卖单冻结；对 `fusion_manual_order.reserved_quantity` 使用 PRAGMA 检查，旧库缺字段但存在活动卖单、或缺少委托表时均保持可卖数量 UNKNOWN，不按零冻结处理。提交：`eeadea80c4d2637685a73a2b4b72af452b803e8e`、`ac203d671bc8931f8d856b2dc264a104317d8957`、`41e66fee580bdff3857c6912997f4a0801899c16`、`f96d0f27e4664f9f8b5b6606f699b4b9427b0f8c`。
+- Shadow 成本字段 UI 标签明确为“点差/滑点后、费用前期望”。提交：`933257b14d622dabef71ab52cc561781ac2d533b`。
