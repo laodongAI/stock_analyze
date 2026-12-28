@@ -72,27 +72,35 @@ class RiskReader:
             raise RiskAccountNotFound
         positions = rows(db, """SELECT code,quantity,average_cost cost,last_price mark,updated_at as_of
             FROM fusion_manual_position WHERE account_id=? AND quantity<>0 ORDER BY code""", key)
-        orders = rows(db, """SELECT code,side,limit_price,stop_price,requested_quantity,filled_quantity,
-            requested_quantity-filled_quantity remaining,reserved_cash,reserved_quantity,status,updated_at
+        order_columns = {row[1] for row in db.execute("PRAGMA table_info(fusion_manual_order)")}
+        reserved_quantity_expr = (
+            "reserved_quantity" if "reserved_quantity" in order_columns
+            else "NULL AS reserved_quantity"
+        )
+        orders = rows(db, f"""SELECT code,side,limit_price,stop_price,requested_quantity,filled_quantity,
+            requested_quantity-filled_quantity remaining,reserved_cash,{reserved_quantity_expr},status,updated_at
             FROM fusion_manual_order WHERE account_id=? AND
             (status IS NULL OR status NOT IN ('filled','cancelled','expired','rejected')
              OR reserved_cash IS NULL OR ABS(reserved_cash)>0.000001) ORDER BY created_at""", key)
-        # Manual-paper sell reservations are the source for derived available quantity.
-        # A missing reservation value is not silently interpreted as zero.
-        sell_reserved = {}
+        # Only active SELL orders freeze shares. If the schema lacks reservation
+        # evidence, do not silently treat a missing reservation as zero.
+        active_sell_orders = {}
         for order in orders:
             if (order.get("side") == "SELL"
-                    and order.get("status") in {"pending", "partial"}
-                    and order.get("reserved_quantity") is not None):
-                sell_reserved[order["code"]] = sell_reserved.get(order["code"], 0) + int(
-                    order["reserved_quantity"] or 0
-                )
+                    and order.get("status") in {"pending", "partial"}):
+                active_sell_orders.setdefault(order["code"], []).append(order.get("reserved_quantity"))
         for position in positions:
-            reserved = sell_reserved.get(position["code"], 0)
-            position["available"] = max(0, int(position["quantity"]) - reserved)
+            reservations = active_sell_orders.get(position["code"], [])
+            if not reservations:
+                available = int(position["quantity"])
+            elif all(value is not None for value in reservations):
+                reserved = sum(int(value or 0) for value in reservations)
+                available = max(0, int(position["quantity"]) - reserved)
+            else:
+                available = None
+            position["available"] = available
             position["frozen_quantity"] = (
-                int(position["quantity"]) - position["available"]
-                if position["available"] is not None else None
+                int(position["quantity"]) - available if available is not None else None
             )
         stops = {}
         for row in db.execute("""SELECT s.code,s.status,s.requested_quantity,s.filled_quantity,
