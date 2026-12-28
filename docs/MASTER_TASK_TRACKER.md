@@ -1996,3 +1996,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 **本轮结论：** RISK-P0-02/03 仍为进行中；已确认语义缺口，尚未取得本机 Provider 原始响应/数据库 schema/运行时日历证据。不能直接加 exchange_ts 列、执行 DDL 或用固定 TTL 修补。下一工作包为 RISK-P0-02A：用户本机只读采样 EastMoney/Sina/Tencent 原始时间字段和 market_tick schema；确认 Provider 能力后再冻结字段映射。交易日历实现改造排在 Provider 能力契约之后。
 
 **本轮审计提交：** ab738f79fb84073aa66d9917afdf3d10648e3221。未运行 pytest/build/Actions，未执行 DDL、迁移或在线数据库写入。
+
+
+**2026-12-28 RISK-P0-02A 补充静态核查（本机原始样本仍待回传）：**
+
+- 进一步检查 EastMoney/Sina/Tencent 快照解析器后，修正此前过于笼统的描述：当前标准化 DTO 均未保留可验证的源事件时间；但 Tencent 原始快照源码注释明确 [30] 是时间字段，Sina 原始响应解析器保留了尾部时间槽位但未输出；EastMoney 当前请求字段列表没有明确时间字段。
+- 上述仅是源码线索，不代表时间语义、时区、精度和逐标的粒度已经验证。不能据此将任何字段直接写入 exchange_ts。
+- docs/RISK_P0_PROVIDER_CALENDAR_AUDIT.md 已增加候选字段矩阵和证据限制。下一步仍需用户本机只读采样真实原始响应，验证日期/时间格式、时区、更新语义、逐标的粒度及 Provider 版本。
+- 当前没有用户回传的本机 market_tick schema/样本和 Provider 原始响应；因此 RISK-P0-02A 状态保持“待本机只读采样”，未修改业务代码、未执行 DDL/迁移，未运行 pytest/build/Actions。
