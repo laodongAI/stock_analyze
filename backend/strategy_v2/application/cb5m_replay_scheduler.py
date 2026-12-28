@@ -45,7 +45,7 @@ class CB5MReplayScheduler:
                     task_id=task_id, worker_id=worker_id, fencing_token=token,
                     reason="REPLAY_WINDOW_NOT_READY_OR_BAR_GAP",
                     retry_after_seconds=retry_after_seconds,
-                    max_attempts=max_attempts, now_utc=now,
+                    max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
                 return {"status": status, "processed": False, "reason": "WINDOW_NOT_READY"}
             bars = context.get("bars_after_trigger")
@@ -57,7 +57,7 @@ class CB5MReplayScheduler:
                     task_id=task_id, worker_id=worker_id, fencing_token=token,
                     reason="REPLAY_WINDOW_INCOMPLETE_OR_MISSING_BARS",
                     retry_after_seconds=retry_after_seconds,
-                    max_attempts=max_attempts, now_utc=now,
+                    max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
                 return {"status": status, "processed": False, "reason": "WINDOW_INCOMPLETE"}
             trigger_ts_check = datetime.fromisoformat(
@@ -67,6 +67,12 @@ class CB5MReplayScheduler:
                 TrustedCB5MBar.from_mapping(row) for row in bars[:window_bars]
             ]
             stamps = [bar.exchange_ts for bar in trusted_bars]
+            if any(bar.symbol != task["symbol"] for bar in trusted_bars):
+                raise ValueError("REPLAY_BAR_SYMBOL_MISMATCH")
+            if len({bar.source_provider for bar in trusted_bars}) != 1:
+                raise ValueError("REPLAY_PROVIDER_CHANGED_WITHIN_WINDOW")
+            if len({bar.provider_contract_version for bar in trusted_bars}) != 1:
+                raise ValueError("REPLAY_PROVIDER_CONTRACT_CHANGED_WITHIN_WINDOW")
             if any(stamp <= trigger_ts_check for stamp in stamps):
                 raise ValueError("REPLAY_BAR_NOT_AFTER_TRIGGER")
             if any((right - left).total_seconds() != 300
@@ -124,7 +130,7 @@ class CB5MReplayScheduler:
                     task_id=task_id, worker_id=worker_id, fencing_token=token,
                     reason=f"{type(exc).__name__}:{exc}",
                     retry_after_seconds=retry_after_seconds,
-                    max_attempts=max_attempts, now_utc=now,
+                    max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
             except ValueError:
                 status = "LEASE_LOST"
