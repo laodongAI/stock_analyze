@@ -111,7 +111,11 @@ class CB5MScanReadinessService:
             raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
             if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
                 raise ValueError("PROVIDER_BARS_SHAPE_INVALID")
-            bars = [TrustedCB5MBar.from_mapping(self._mapping(row)) for row in raw_bars]
+            bars = [
+                row if isinstance(row, TrustedCB5MBar)
+                else TrustedCB5MBar.from_mapping(self._mapping(row))
+                for row in raw_bars
+            ]
             if len(bars) < 24:
                 raise ValueError("BOND_5M_WINDOW_INCOMPLETE")
             if any(bar.symbol != bond_code for bar in bars):
