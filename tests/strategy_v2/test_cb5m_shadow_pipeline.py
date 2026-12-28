@@ -141,3 +141,17 @@ def test_legacy_market_data_probe_never_promotes_bar_label_to_exchange_time():
     assert probe["exchange_ts_available"] is False
     assert probe["source_batch_id_available"] is False
     assert probe["live_signal_eligible"] is False
+
+def test_shadow_ledger_idempotency_includes_pool_and_batch_identity(tmp_path):
+    ledger = CB5MShadowLedger(str(tmp_path / "strategy_v2.db"))
+    ledger.append_event(
+        event_id="same-event", event_type="SIGNAL", signal_id="sig-1",
+        pool_tier="LINKAGE_CORE", strategy_version="v1",
+        source_batch_id="batch-1", payload={"reason": "same"},
+    )
+    with pytest.raises(ValueError, match="shadow_event_idempotency_conflict"):
+        ledger.append_event(
+            event_id="same-event", event_type="SIGNAL", signal_id="sig-1",
+            pool_tier="SPECULATIVE_GAMBLE", strategy_version="v1",
+            source_batch_id="batch-1", payload={"reason": "same"},
+        )
