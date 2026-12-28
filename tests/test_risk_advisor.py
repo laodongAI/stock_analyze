@@ -264,6 +264,25 @@ def test_freshness_assumes_china_time_and_rejects_future():
     assert not fresh("2026-01-01 10:01:00", now)
     assert not fresh(None, now)
 
+def test_read_only_risk_cards_api_fails_closed_without_order_side_effects(env):
+    client, key, _, _, path = env
+    before = path.read_bytes()
+
+    response = client.get(f"{ROOT}/accounts/manual_paper/{key}/read-only-cards")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["read_only"] is True
+    assert body["order_submission"] is False
+    assert body["automatic_sell"] is False
+    assert body["t0_sell_risk"]["data_status"] == "PARTIAL"
+    assert "position_snapshot_empty" in body["t0_sell_risk"]["reason_codes"]
+    assert body["entry_gate_15m"]["data_status"] == "UNKNOWN"
+    assert body["entry_gate_15m"]["decision"] == "UNKNOWN"
+    assert "15m_completed_bar" in body["entry_gate_15m"]["missing_fields"]
+    assert path.read_bytes() == before
+
+
 def test_market_data_health_api_is_read_only_and_diagnostics_are_paginated(env):
     client, *_ = env
     registry = MarketDataHealthRegistry()
