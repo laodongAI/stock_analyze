@@ -12,10 +12,9 @@ _POOLS = ("LINKAGE_CORE", "SPECULATIVE_GAMBLE")
 
 
 def _finite_metric(value: Any) -> float | None:
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    number = float(value)
     return number if isfinite(number) else None
 
 
@@ -109,13 +108,18 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             else None
         )
         eval_payloads = [row.get("payload") or {} for row in evaluations]
-        false_types = [
-            row.get("false_breakout_type") for row in eval_payloads
-            if row.get("completed") and row.get("false_breakout_type") not in {None, "PENDING"}
+        completed_eval_payloads = [
+            row for row in eval_payloads if row.get("completed") is True
         ]
+        allowed_false_types = {"NONE", "STRUCT", "FADE", "NO_FOLLOW"}
+        false_types = [
+            row.get("false_breakout_type") for row in completed_eval_payloads
+            if row.get("false_breakout_type") in allowed_false_types
+        ]
+        false_breakout_unclassified = len(completed_eval_payloads) - len(false_types)
         false_breakout_rate = (
-            sum(value != "NONE" for value in false_types) * 100.0 / len(false_types)
-            if false_types else None
+            sum(value != "NONE" for value in false_types) * 100.0 / len(completed_eval_payloads)
+            if completed_eval_payloads and false_breakout_unclassified == 0 else None
         )
         false_breakout_counts = {
             kind: sum(value == kind for value in false_types)
@@ -230,6 +234,9 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "stale_leak_zero": stale_ok,
             "audit_traceability_100pct": audit_ok,
             "hard_filter_coverage_ge_99pct": hard_filter_ok,
+            "false_breakout_classification_complete": (
+                bool(completed_eval_payloads) and false_breakout_unclassified == 0
+            ),
             # A paired sample enables reporting, but acceptance must remain
             # blocked until profitability thresholds are versioned in strategy data.
             "slippage_adjusted_economics_calculated": round_trip_count > 0,
@@ -251,6 +258,7 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "hard_filter_coverage_pct": hard_filter_coverage,
             "false_breakout_rate_pct": false_breakout_rate,
             "false_breakout_counts": false_breakout_counts,
+            "false_breakout_unclassified_count": false_breakout_unclassified,
             "mfe_30m_p50_pct": median(mfe30) if mfe30 else None,
             "mfe_30m_p25_pct": _percentile(mfe30, 0.25),
             "mae_30m_p50_pct": median(mae30) if mae30 else None,
