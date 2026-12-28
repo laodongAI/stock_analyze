@@ -255,3 +255,37 @@ def test_shadow_gate_keeps_pools_separate_and_never_passes_without_economics():
     assert speculative["morning_window_covered"] is False
     assert core["slippage_adjusted_economics_status"] == "NOT_EVALUABLE"
     assert report["overall_status"] == "PENDING_OR_BLOCKED"
+
+
+def test_shadow_window_evaluation_requires_versioned_thresholds():
+    from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MConfig, CB5MState
+
+    legacy_config = CB5MConfig.from_mapping({
+        "accumulation_window_bars": 24, "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06, "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80, "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3, "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01, "trigger_max_bars": 3,
+        "require_retest": True, "require_stock_confirmation": True,
+        "stop_on_breakout_low": True, "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+    })
+
+    class FakeService:
+        def get_strategy_config(self, identity):
+            return legacy_config, "legacy-hash"
+
+    class FakeLedger:
+        def list_events(self, **kwargs):
+            return [{"event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE"}]
+
+    pipeline = CB5MShadowPipeline(FakeService(), FakeLedger())
+    with pytest.raises(ValueError, match="versioned_false_breakout_parameters_missing"):
+        pipeline.append_window_evaluation(
+            identity=CB5MState("strategy", 1, "123456"),
+            signal_id="signal-1", pool_tier="LINKAGE_CORE",
+            entry_price=100.0, breakout_bar_low=98.0,
+            bars_after_trigger=[], source_batch_id="batch-1",
+            trigger_exchange_ts=datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc),
+        )
