@@ -1929,3 +1929,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 增加同一正股对应多个行业值时的冲突识别，状态降为 PARTIAL 并生成阻断诊断。
 - 最新相关提交：`ae816c27`（缺失映射测试）、`4c4d4670`（前端可选字段兼容）。
 - 仍未运行用户本机 pytest/build；代码提交不等于验收通过。
+
+
+**2026-12-28 RISK-ACC-06 压力测试输入能力审计：**
+
+- `backend/stock_analysis/bonds.py` 的东财比价表包含转债 `price`、正股 `stock_price`、`stock_chg`、`convert_price`、`convert_value`、`premium`；备用源按 `convert_value = 100 / convert_price * stock_price` 计算转股价值，并按 `premium = price / convert_value - 1` 计算溢价率。
+- 这些字段足以构造当前转股平价/溢价快照，但不足以直接推断正股冲击下的转债价格响应：缺少经校准的 delta/gamma、债底/利率/信用利差、溢价压缩和流动性冲击参数及验证样本。
+- 因此模型应至少分为两类：A) 可直接解释的转债价格平行冲击（如转债自身价格 -5%/-10%，不声称是正股冲击）；B) 正股冲击场景（必须引用版本化、可校准的转债响应模型，否则输出 UNKNOWN，不给账户回撤数字）。
+- 当前没有发现可复用的压力测试持久化 run/replay 服务；实现前须审计现有审计/事件表与 DB 唯一写源，确认 scenario/model/input hash 的保存位置。不能仅把一次性计算结果放进前端或只读响应后宣称已满足可追溯要求。
