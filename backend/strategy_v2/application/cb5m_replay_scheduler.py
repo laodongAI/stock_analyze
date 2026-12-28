@@ -1,0 +1,105 @@
+"""Non-blocking, restartable CB5M replay evaluation worker tick."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
+
+from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
+from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MReplayTaskRepository
+
+
+class CB5MReplayScheduler:
+    """Processes one leased replay task per call; never owns the realtime scan loop.
+
+    context_loader must read only completed, correctly ordered bars from a trusted
+    source. It returns None while the requested 3/6-bar window is not ready.
+    """
+
+    def __init__(
+        self, repository: CB5MReplayTaskRepository,
+        pipeline: CB5MShadowPipeline,
+    ) -> None:
+        self._repository = repository
+        self._pipeline = pipeline
+
+    def run_once(
+        self, *, worker_id: str,
+        context_loader: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
+        now_utc: datetime | None = None, lease_seconds: int = 30,
+        retry_after_seconds: int = 30, max_attempts: int = 20,
+    ) -> dict[str, Any]:
+        now = now_utc or datetime.now(timezone.utc)
+        task = self._repository.claim_next(
+            worker_id=worker_id, now_utc=now, lease_seconds=lease_seconds,
+        )
+        if task is None:
+            return {"status": "IDLE", "processed": False}
+        task_id = task["task_id"]
+        token = int(task["fencing_token"])
+        try:
+            context = context_loader(task)
+            if context is None:
+                status = self._repository.reschedule(
+                    task_id=task_id, worker_id=worker_id, fencing_token=token,
+                    reason="REPLAY_WINDOW_NOT_READY_OR_BAR_GAP",
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts, now_utc=now,
+                )
+                return {"status": status, "processed": False, "reason": "WINDOW_NOT_READY"}
+            bars = context.get("bars_after_trigger")
+            if not isinstance(bars, (list, tuple)):
+                raise ValueError("replay_context_bars_after_trigger_required")
+            identity = CB5MState(
+                strategy_id=task["strategy_id"],
+                strategy_version=int(task["strategy_version"]),
+                symbol=task["symbol"], scope_id=task["scope_id"],
+            )
+            trigger_ts = datetime.fromisoformat(
+                task["trigger_exchange_ts"].replace("Z", "+00:00")
+            )
+            result = self._pipeline.append_window_evaluation(
+                identity=identity, signal_id=task["signal_id"],
+                pool_tier=task["pool_tier"], entry_price=float(task["entry_price"]),
+                breakout_bar_low=float(task["breakout_bar_low"]),
+                bars_after_trigger=bars, source_batch_id=task["source_batch_id"],
+                trigger_exchange_ts=trigger_ts, window_bars=int(task["window_bars"]),
+            )
+            if not result["evaluation"]["completed"]:
+                status = self._repository.reschedule(
+                    task_id=task_id, worker_id=worker_id, fencing_token=token,
+                    reason="REPLAY_WINDOW_INCOMPLETE_OR_MISSING_BARS",
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts, now_utc=now,
+                )
+                return {"status": status, "processed": False, "reason": "WINDOW_INCOMPLETE"}
+            event_id = (
+                f"evaluation:{task['signal_id']}:{task['window_bars']}bars:complete"
+            )
+            self._repository.complete(
+                task_id=task_id, worker_id=worker_id, fencing_token=token,
+                result_event_id=event_id, now_utc=now,
+            )
+            return {
+                "status": "COMPLETED", "processed": True, "task_id": task_id,
+                "result_event_id": event_id,
+                "round_trip_executable": result.get("round_trip_executable", False),
+            }
+        except Exception as exc:
+            try:
+                status = self._repository.reschedule(
+                    task_id=task_id, worker_id=worker_id, fencing_token=token,
+                    reason=f"{type(exc).__name__}:{exc}",
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts, now_utc=now,
+                )
+            except ValueError:
+                status = "LEASE_LOST"
+            return {
+                "status": status, "processed": False, "task_id": task_id,
+                "reason": "REPLAY_EVALUATION_ERROR",
+                "error": f"{type(exc).__name__}:{exc}"[:500],
+            }
+
+
+__all__ = ["CB5MReplayScheduler"]
