@@ -61,6 +61,9 @@ class CB5MConfig:
     false_breakout_volume_contraction_ratio: float | None = None
     false_breakout_price_stall_max_pct: float | None = None
     false_breakout_underlying_weak_max_pct: float | None = None
+    shadow_extra_slippage_bps: float | None = None
+    shadow_fee_bps_per_side: float | None = None
+    shadow_minimum_notional: float | None = None
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, object]) -> "CB5MConfig":
@@ -79,6 +82,8 @@ class CB5MConfig:
             "false_breakout_volume_contraction_ratio",
             "false_breakout_price_stall_max_pct",
             "false_breakout_underlying_weak_max_pct",
+            "shadow_extra_slippage_bps", "shadow_fee_bps_per_side",
+            "shadow_minimum_notional",
         }
         if not required.issubset(values) or set(values) - required - optional:
             raise ValueError(f"cb5m_config_fields_mismatch:missing={sorted(required-set(values))}:extra={sorted(set(values)-required-optional)}")
@@ -136,6 +141,26 @@ class CB5MConfig:
             value is None for value in evaluation_fields
         ):
             raise ValueError("false_breakout_config_must_be_complete")
+        for name, minimum, maximum in (
+            ("shadow_extra_slippage_bps", 0.0, 500.0),
+            ("shadow_fee_bps_per_side", 0.0, 500.0),
+            ("shadow_minimum_notional", 1.0, 1000000000.0),
+        ):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not isfinite(float(value)) or not minimum <= float(value) <= maximum
+            ):
+                raise ValueError(f"invalid_{name}")
+        shadow_cost_fields = (
+            self.shadow_extra_slippage_bps,
+            self.shadow_fee_bps_per_side,
+            self.shadow_minimum_notional,
+        )
+        if any(value is not None for value in shadow_cost_fields) and any(
+            value is None for value in shadow_cost_fields
+        ):
+            raise ValueError("shadow_execution_cost_config_must_be_complete")
         if (not isinstance(self.new_trigger_cutoff_local, str)
                 or len(self.new_trigger_cutoff_local) != 5
                 or self.new_trigger_cutoff_local[2] != ":"
