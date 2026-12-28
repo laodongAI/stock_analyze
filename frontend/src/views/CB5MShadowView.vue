@@ -280,7 +280,7 @@ onMounted(() => { void refreshOverview(); });
         </template></el-table-column>
         <el-table-column prop="signal_id" label="Signal ID" min-width="220" show-overflow-tooltip />
         <el-table-column prop="source_batch_id" label="批次" min-width="150" show-overflow-tooltip />
-        <el-table-column label="事件时间" min-width="180"><template #default="{ row }">{{ timeText(row.exchange_ts) }}</template></el-table-column>
+        <el-table-column label="Bar 时间（候选 / 事件）" min-width="190"><template #default="{ row }">{{ timeText(row.exchange_ts) }}</template></el-table-column>
         <el-table-column label="判定 / 原因" min-width="220"><template #default="{ row }">{{ eventReason(row) }}</template></el-table-column>
       </el-table>
       <p class="muted">只显示最近一次查询返回的前 50 条，不修改或回填任何事件。</p>
