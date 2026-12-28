@@ -105,11 +105,14 @@ class T0SellPositionDTO(BaseModel):
     best_bid: float | None = None
     best_ask: float | None = None
     quote_ts: str | None = None
+    quote_time_semantics: str = "INGESTION_TIMESTAMP_NOT_EXCHANGE_TIME"
     trading_status: str | None = None
     market_phase: str | None = None
     redemption_status: str | None = None
     last_trade_date: str | None = None
     redemption_date: str | None = None
+    redemption_source: str | None = None
+    redemption_observed_at: str | None = None
     underlying_code: str | None = None
     industry: str | None = None
     mapping_status: str = "UNKNOWN"
@@ -292,6 +295,8 @@ def read_only_risk_cards(ledger_type: Ledger, account_id: str,
             redemption_status=redemption.get("event_status") if redemption else None,
             last_trade_date=redemption.get("last_trade_date") if redemption else None,
             redemption_date=redemption.get("redemption_date") if redemption else None,
+            redemption_source=redemption.get("source") if redemption else None,
+            redemption_observed_at=redemption.get("observed_at") if redemption else None,
             underlying_code=profile.get("stock_code"), industry=profile.get("industry"),
             mapping_status=("OBSERVED_UNVERIFIED" if profile.get("stock_code") else "UNKNOWN"),
             st_status=("RISK_FLAG" if "ST_DELIST_RISK" in rule_ids else "UNKNOWN"),
