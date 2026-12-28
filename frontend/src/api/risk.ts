@@ -118,6 +118,8 @@ export const assessAccount = (a: Account) => apiGet<RiskReport>(
   `${root}/accounts/${a.ledger_type}/${encodeURIComponent(a.account_id)}/assessment`);
 export const getRiskReadOnlyCards = (a: Account) => apiGet<RiskReadOnlyCards>(
   `${root}/accounts/${a.ledger_type}/${encodeURIComponent(a.account_id)}/read-only-cards`);
+export const get15mEntryGate = (code: string) =>
+  apiGet<EntryGate15mDTO>(`${root}/entry-gate/15m/${encodeURIComponent(code)}`);
 export const previewBuy = (account_id: string, { code, quantity, limit_price, stop_price }: Intent) =>
   apiPost<RiskReport>(root + "/assessments/orders", {
     ledger_type: "manual_paper", account_id, code, quantity, limit_price, stop_price,
