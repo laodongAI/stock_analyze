@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "calendar_version": "cn-cb-exchange-calendar-2026-v1",
+  "published_at": "2025-12-22T00:00:00+08:00",
+  "supported_from": "2026-01-01",
+  "supported_to": "2026-12-31",
+  "holiday_ranges": [
+    ["2026-01-01", "2026-01-03"],
+    ["2026-02-15", "2026-02-23"],
+    ["2026-04-04", "2026-04-06"],
+    ["2026-05-01", "2026-05-05"],
+    ["2026-06-19", "2026-06-21"],
+    ["2026-09-25", "2026-09-27"],
+    ["2026-10-01", "2026-10-07"]
+  ],
+  "annual_schedule_evidence": [
+    {
+      "exchange": "SSE",
+      "document_id": "上证公告〔2025〕45号",
+      "url": "https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20251222_10802510.shtml",
+      "published_date": "2025-12-22"
+    },
+    {
+      "exchange": "SZSE",
+      "document_id": "深证会〔2025〕481号",
+      "url": "https://investor.szse.cn/disclosure/notice/general/t20251222_618087.html",
+      "published_date": "2025-12-22"
+    }
+  ],
+  "session_rule_evidence": {
+    "SSE": {
+      "document_id": "上海证券交易所可转换公司债券交易实施细则（2025年3月修订）",
+      "url": "https://www.sse.com.cn/lawandrules/sselawsrules2025/bond/trading/currency/c/c_20250606_10781040.shtml",
+      "sessions": [
+        {"start": "09:15", "end": "09:25", "state": "PRE_OPEN_AUCTION"},
+        {"start": "09:30", "end": "11:30", "state": "MORNING_SESSION"},
+        {"start": "11:30", "end": "13:00", "state": "LUNCH_BREAK"},
+        {"start": "13:00", "end": "15:00", "state": "AFTERNOON_SESSION"},
+        {"start": "15:00", "end": "23:59", "state": "AFTER_HOURS"}
+      ]
+    },
+    "SZSE": {
+      "document_id": "深圳证券交易所可转换公司债券交易实施细则",
+      "url": "https://docs.static.szse.cn/www/lawrules/rule/bond/W020250327514604502531.pdf",
+      "sessions": [
+        {"start": "09:15", "end": "09:25", "state": "PRE_OPEN_AUCTION"},
+        {"start": "09:30", "end": "11:30", "state": "MORNING_SESSION"},
+        {"start": "11:30", "end": "13:00", "state": "LUNCH_BREAK"},
+        {"start": "13:00", "end": "14:57", "state": "AFTERNOON_SESSION"},
+        {"start": "14:57", "end": "15:00", "state": "CLOSING_AUCTION"},
+        {"start": "15:00", "end": "23:59", "state": "AFTER_HOURS"}
+      ]
+    }
+  }
+}
