@@ -423,7 +423,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
             </div>
             <p>映射覆盖率 <b>{{ report.risk_dimensions.industry.coverage_pct==null?'未知':amount(report.risk_dimensions.industry.coverage_pct)+'%' }}</b></p>
             <div v-for="group in report.risk_dimensions.industry.groups.slice(0,5)" :key="group.industry" class="dimension-row">
-              <span>{{ group.industry }} <small>{{ group.stock_codes.length }} 只正股</small></span>
+              <span>{{ group.industry }} <small>{{ (group.stock_codes || []).length }} 只正股</small></span>
               <b>{{ amount(group.value) }}</b>
               <small>{{ group.weight_pct==null?'占比未知':amount(group.weight_pct)+'%' }} · {{ group.bond_codes.length }} 只转债</small>
             </div>
