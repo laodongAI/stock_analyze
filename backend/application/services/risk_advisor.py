@@ -147,6 +147,7 @@ class RiskAdvisor:
             # Backward-compatible alias; both fields are percentage points (77.62 means 77.62%).
             p["weight"] = p["weight_pct"]
             # Canonical position P/L and protective distance are calculated server-side.
+            mark = None
             try:
                 mark = as_decimal(p.get("mark"), "估值")
                 cost = as_decimal(p.get("cost"), "成本")
@@ -162,9 +163,9 @@ class RiskAdvisor:
                 stops = [as_decimal(value, "保护价") for value in (p.get("stops") or [])]
                 p["stop_distance_pct"] = (
                     float((mark - max(stops)) * 100 / mark)
-                    if stops and mark > 0 else None
+                    if stops and mark is not None and mark > 0 else None
                 )
-            except (ValueError, TypeError, UnboundLocalError):
+            except (ValueError, TypeError):
                 p["stop_distance_pct"] = None
         positions.sort(key=lambda p: p["value"] or 0, reverse=True)
         if not results:
