@@ -269,8 +269,14 @@ class CB5MShadowPipeline:
             stock_candidate_bar.get("source_provider"), stock_candidate_bar.get("time_semantics"),
         ) if candidate_bar else None
         prior_events = self._ledger.list_events(signal_id=signal_id, limit=20)
-        prior_signal = next((row for row in prior_events if row.get("event_type") == "SIGNAL"), None)
-        prior_fingerprint = (prior_signal.get("payload") or {}).get("bar_fingerprint") if prior_signal else None
+        prior_bar_event = next((
+            row for row in prior_events
+            if row.get("event_type") in {"SIGNAL", "PROVIDER_CANDIDATE"}
+        ), None)
+        prior_fingerprint = (
+            (prior_bar_event.get("payload") or {}).get("bar_fingerprint")
+            if prior_bar_event else None
+        )
         if prior_fingerprint and bar_fingerprint and prior_fingerprint != bar_fingerprint:
             raise ValueError("CB5M_BAR_IDENTITY_CONTENT_CONFLICT")
         persisted_transition = False
