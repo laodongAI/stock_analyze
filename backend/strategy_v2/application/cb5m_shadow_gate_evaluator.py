@@ -49,7 +49,14 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             row for row in signals
             if bool((row.get("payload") or {}).get("triggered"))
         ]
-        stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in triggered]
+        valid_triggered = [
+            row for row in triggered
+            if (row.get("payload") or {}).get("freshness_status") == "FRESH"
+            and (row.get("payload") or {}).get("data_completeness") == "FULL"
+            and (row.get("payload") or {}).get("risk_gate_result") == "PASS"
+            and row.get("source_batch_id") and row.get("exchange_ts")
+        ]
+        stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in valid_triggered]
         dated = [stamp for stamp in stamps if stamp is not None]
         trading_days = {stamp.date().isoformat() for stamp in dated}
         morning = any(
@@ -99,7 +106,7 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             float(row["mae_30m_pct"]) for row in eval_payloads
             if row.get("mae_30m_pct") is not None
         ]
-        sample_ok = len(trading_days) >= 10 or len(triggered) >= 150
+        sample_ok = len(trading_days) >= 10 or len(valid_triggered) >= 150
         windows_ok = morning and afternoon
         stale_ok = stale_leaks == 0
         audit_ok = bool(signals) and traceability_pct == 100.0
@@ -119,7 +126,7 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "pool_tier": pool,
             "status": "PASS" if passed else "PENDING_OR_BLOCKED",
             "signal_count": len(signals),
-            "triggered_signal_count": len(triggered),
+            "triggered_signal_count": len(triggered),\n            "valid_triggered_signal_count": len(valid_triggered),
             "distinct_exchange_trading_days": len(trading_days),
             "sample_threshold_rule": "10 trading days OR 150 triggered signals",
             "morning_window_covered": morning,
