@@ -328,6 +328,18 @@ def paper_decision_service() -> Any:
     )
 
 
+
+def cb5m_state_repository() -> Any:
+    from backend.strategy_v2.infrastructure.cb5m_state_repository import SQLiteCB5MStateRepository
+    return SQLiteCB5MStateRepository(strategy_database_path())
+
+
+def cb5m_shadow_service() -> Any:
+    from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
+    return CB5MShadowService(cb5m_state_repository())
+
+
+
 def review_parity_service() -> Any:
     from backend.strategy_v2.application.review_parity_service import ReviewParityService
     return ReviewParityService()
@@ -359,6 +371,6 @@ __all__ = [
     "native_review_calculation_service", "native_review_context_builder",
     "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
-    "paper_worker_processor", "paper_worker",
+    "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
