@@ -187,7 +187,7 @@ onMounted(() => { void refreshOverview(); });
     </el-tabs>
 
     <section class="scan-panel">
-      <div class="section-title"><div><h2>服务端数据探测</h2><p>读取 V1 覆盖信息并记录 Shadow 证据；未配置可信 Provider 时预期返回 UNKNOWN。</p></div></div>
+      <div class="section-title"><div><h2>服务端数据探测</h2><p>读取 EastMoney 配对 5m Bar 候选并记录只读 Shadow 证据；候选时间不等于已审核交易所事件时间。</p></div></div>
       <div class="scan-form">
         <label>可转债代码<el-input v-model="symbol" maxlength="6" placeholder="例如 123xxx" /></label>
         <label>策略 ID<el-input v-model="strategyId" placeholder="已导入的 CB5M 策略 ID" /></label>
