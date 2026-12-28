@@ -1033,8 +1033,7 @@ def scan_cb5m_shadow_from_server(
     from datetime import datetime, timezone
     from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
     from app.strategy_v2_composition import (
-        cb5m_market_data_provider, cb5m_provider_registry,
-        cb5m_shadow_pipeline, cb5m_scan_readiness_service,
+        cb5m_provider_registry, cb5m_shadow_pipeline, cb5m_scan_readiness_service,
     )
 
     if len(symbol) != 6 or not symbol.isdigit():
@@ -1057,9 +1056,12 @@ def scan_cb5m_shadow_from_server(
         underlying_code = (
             mapping.get("underlying_code") or mapping.get("observed_underlying_code")
         )
-        paired = cb5m_market_data_provider().load_bond_stock_bars(
+        provider = cb5m_provider_registry().get_provider()
+        paired = provider.load_bond_stock_bars(
             bond_code=symbol, underlying_code=underlying_code, limit=24,
-        ) if underlying_code else {"bond_bars": [], "stock_bars": [], "source_batch_id": None}
+        ) if provider is not None and underlying_code else {
+            "bond_bars": [], "stock_bars": [], "source_batch_id": None,
+        }
         result = cb5m_shadow_pipeline().advance(
             identity=identity, bond_bars=paired.get("bond_bars") or (),
             stock_bars=paired.get("stock_bars") or (),
