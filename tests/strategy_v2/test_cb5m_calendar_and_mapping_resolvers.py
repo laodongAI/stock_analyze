@@ -155,7 +155,7 @@ def test_v1_profile_mapping_history_adapter_reads_observed_rows_read_only(tmp_pa
     adapter = V1BondProfileMappingHistoryAdapter(str(db_path))
     rows = adapter.get_history(bond_code="123456")
     assert rows[0]["underlying_code"] == "600000"
-    assert rows[0]["temporal_quality"] == "OBSERVED_AT_ONLY"
+    assert rows[0]["temporal_quality"] == "OBSERVED_AT_ONLY_TIMEZONE_UNKNOWN"
     with sqlite3.connect(db_path) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM bond_profile_history"
