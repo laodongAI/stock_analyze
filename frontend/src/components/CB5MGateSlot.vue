@@ -72,6 +72,8 @@ onMounted(() => { void refresh(); });
 .side-title b{color:var(--el-text-color-primary);}
 .side-grid p{margin:7px 0;font-size:12px;}
 .side-grid small{color:var(--el-text-color-secondary);line-height:1.5;}
+.pool-status-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;}
+.pool-status-grid>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border:1px solid var(--el-border-color-lighter);border-radius:5px;font-size:11px;}
 .switch-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;}
 .switch-grid>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px;background:var(--el-fill-color-light);border-radius:5px;font-size:11px;}
 .error{color:var(--el-color-danger);font-size:12px;}
