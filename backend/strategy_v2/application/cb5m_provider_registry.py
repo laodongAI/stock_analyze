@@ -77,6 +77,7 @@ class CB5MProviderRegistry:
             self._provider_id = provider_id
             self._contract_version = contract_version
             self._evidence_id = evidence_id
+            self._contract_status = "VERIFIED"
 
     def register_candidate(
         self, *, provider: Any, provider_id: str, contract_version: str,

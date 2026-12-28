@@ -112,7 +112,6 @@ class CB5MScanReadinessService:
         # PASS because the distinction is part of the provider trust contract.
         ready = (
             components["provider"]["status"] == "VERIFIED"
-            and components["provider"]["status"] == "VERIFIED"
             and all(
                 component["status"] == "PASS"
                 for name, component in components.items()
