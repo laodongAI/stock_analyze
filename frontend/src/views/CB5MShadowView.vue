@@ -2,9 +2,9 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ApiError } from "@/api/http";
 import {
-  fetchCB5MEvidence, fetchCB5MGate, scanCB5MSymbol,
+  fetchCB5MEvidence, fetchCB5MGate, fetchCB5MProviderStatus, scanCB5MSymbol,
   type CB5MEvidenceResponse, type CB5MGateResponse, type CB5MPool,
-  type CB5MPoolGate, type CB5MScanResponse, type CB5MShadowEvent,
+  type CB5MPoolGate, type CB5MProviderStatusResponse, type CB5MScanResponse, type CB5MShadowEvent,
 } from "@/api/cb5mShadow";
 
 const pools: { key: CB5MPool; label: string; description: string }[] = [
@@ -16,12 +16,14 @@ const symbol = ref(String(new URLSearchParams(window.location.search).get("code"
 const strategyId = ref("cb5m_accumulation_breakout_v1");
 const strategyVersion = ref(1);
 const gate = ref<CB5MGateResponse | null>(null);
+const providerStatus = ref<CB5MProviderStatusResponse | null>(null);
 const evidence = ref<CB5MEvidenceResponse | null>(null);
 const scanResult = ref<CB5MScanResponse | null>(null);
 const loading = ref(false);
 const scanning = ref(false);
 const gateError = ref("");
 const evidenceError = ref("");
+const providerError = ref("");
 const scanError = ref("");
 watch(activePool, () => { scanResult.value = null; scanError.value = ""; });
 const lastUpdated = ref("");
@@ -80,11 +82,13 @@ async function refreshOverview() {
   gateError.value = "";
   evidenceError.value = "";
   try {
-    const results = await Promise.allSettled([fetchCB5MGate(), fetchCB5MEvidence(200)]);
+    const results = await Promise.allSettled([fetchCB5MGate(), fetchCB5MEvidence(200), fetchCB5MProviderStatus()]);
     if (results[0].status === "fulfilled") gate.value = results[0].value;
     else gateError.value = results[0].reason instanceof Error ? results[0].reason.message : "Gate 读取失败";
     if (results[1].status === "fulfilled") evidence.value = results[1].value;
     else evidenceError.value = results[1].reason instanceof Error ? results[1].reason.message : "证据读取失败";
+    if (results[2].status === "fulfilled") providerStatus.value = results[2].value;
+    else providerError.value = results[2].reason instanceof Error ? results[2].reason.message : "Provider 状态读取失败";
     lastUpdated.value = new Date().toLocaleString("zh-CN", { hour12: false });
   } finally {
     loading.value = false;
@@ -146,6 +150,9 @@ onMounted(() => { void refreshOverview(); });
       <div class="strip-item"><span>最近扫描新鲜度</span><el-tag :type="statusType(scanQuality)">{{ statusLabel(scanQuality) }}</el-tag></div>
       <div class="strip-item"><span>数据完整性</span><el-tag :type="statusType(scanCompleteness)">{{ statusLabel(scanCompleteness) }}</el-tag></div>
       <div class="strip-item"><span>交易授权</span><el-tag type="danger">未授权 / 关闭</el-tag></div>
+      <div class="strip-item"><span>Provider 契约</span><el-tag :type="statusType(providerStatus?.provider?.status)">{{ statusLabel(providerStatus?.provider?.status || "UNKNOWN") }}</el-tag><small>{{ providerStatus?.provider?.reason_code || "尚无认证 Provider" }}</small></div>
+      <div class="strip-item"><span>盘中扫描接线</span><el-tag type="danger">{{ providerStatus?.provider?.live_scan_status || "UNKNOWN" }}</el-tag></div>
+      <div class="strip-item"><span>回放 Worker</span><el-tag :type="providerStatus?.replay_worker?.status === 'RUNNING' ? 'success' : 'warning'">{{ providerStatus?.replay_worker?.status || "UNKNOWN" }}</el-tag></div>
     </section>
 
     <el-tabs v-model="activePool" class="pool-tabs">
@@ -224,6 +231,7 @@ onMounted(() => { void refreshOverview(); });
         Gate 只扫描最近 {{ gate.event_scan_limit }} 条事件，当前结果可能被截断；不可据此认定历史样本完整。
       </el-alert>
       <p v-if="evidenceError" class="error-text">{{ evidenceError }}</p>
+      <p v-if="providerError" class="error-text">{{ providerError }}</p>
     </section>
 
     <section class="evidence-panel">
@@ -268,7 +276,7 @@ onMounted(() => { void refreshOverview(); });
 .eyebrow { color:var(--el-color-primary); font-size:10px; letter-spacing:.12em; font-weight:700; }
 .heading-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .safety-banner { margin-top:-4px; }
-.data-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+.data-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
 .strip-item,.metric,.analytics-card,.reserved-card,.scan-panel,.gate-panel,.evidence-panel,.gate-checks { background:var(--el-bg-color); border:1px solid var(--el-border-color-lighter); border-radius:8px; padding:12px; min-width:0; }
 .strip-item { display:flex; flex-direction:column; gap:8px; font-size:12px; color:var(--el-text-color-secondary); }
 .pool-tabs { margin-bottom:-10px; }
