@@ -103,7 +103,17 @@ class CB5MScanReadinessService:
             "instrument_mapping": mapping_state,
             "risk_snapshot": risk_state,
         }
-        ready = all(item["status"] == "PASS" for item in components.values())
+        # Provider authentication is represented by VERIFIED; the remaining
+        # evidence components must each be PASS. Do not normalize VERIFIED to
+        # PASS because the distinction is part of the provider trust contract.
+        ready = (
+            components["provider"]["status"] == "VERIFIED"
+            and all(
+                component["status"] == "PASS"
+                for name, component in components.items()
+                if name != "provider"
+            )
+        )
         return {
             "status": "CONTEXT_READY_FEATURE_EVALUATION_NOT_WIRED" if ready else "UNKNOWN",
             "bond_code": bond_code,
