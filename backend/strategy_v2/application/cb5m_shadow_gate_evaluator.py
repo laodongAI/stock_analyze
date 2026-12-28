@@ -142,7 +142,14 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
                 continue
             if any(row.get("signal_id") != evaluation.get("signal_id")
                    or row.get("pool_tier") != pool
+                   or not row.get("source_batch_id")
                    for row in (entry_event, exit_event)):
+                continue
+            entry_ts = _parse_exchange_ts(entry_event.get("exchange_ts"))
+            exit_ts = _parse_exchange_ts(exit_event.get("exchange_ts"))
+            if entry_ts is None or exit_ts is None or exit_ts <= entry_ts:
+                continue
+            if entry_event.get("strategy_version") != exit_event.get("strategy_version"):
                 continue
             entry = entry_event.get("payload") or {}
             exit_fill = exit_event.get("payload") or {}
