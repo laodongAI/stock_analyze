@@ -91,6 +91,8 @@ def evaluate_trigger_window(
     bars_after_trigger: Sequence[Mapping[str, Any]],
     required_bars: int = 6, minimum_mfe_pct: float = 1.0,
     volume_contraction_ratio: float = 0.65,
+    price_stall_max_pct: float = 0.15,
+    underlying_weak_max_pct: float = 0.0,
 ) -> CB5MWindowEvaluation:
     """Evaluate a fixed 3-bar (15m) or 6-bar (30m) window."""
     entry = _positive(entry_price, "entry_price")
@@ -116,10 +118,10 @@ def evaluate_trigger_window(
     struct = min(lows) < brk_low
     first_two_avg = fmean(volumes[:2])
     last_two_avg = fmean(volumes[-2:])
-    price_stalled = abs((closes[-1] / closes[-3] - 1.0) * 100.0) < 0.15
+    price_stalled = abs((closes[-1] / closes[-3] - 1.0) * 100.0) < price_stall_max_pct
     stock_weak = any(
         row.get("underlying_change_pct") is not None
-        and float(row["underlying_change_pct"]) <= 0
+        and float(row["underlying_change_pct"]) <= underlying_weak_max_pct
         for row in bars[-2:]
     )
     no_follow = (
