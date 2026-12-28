@@ -2314,3 +2314,10 @@ C. 在 Composition Root 注册 Shadow Pipeline，新增只读 Shadow 事件查�
 D. 增加历史 replay runner 和自动 3/6 Bar evaluation worker，结果只追加事件。
 E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db 离线覆盖率报告；不运行 Actions/build。
 
+
+- 继续接线（2026-12-28）：`58cb7e9aee47a9cce30e6262b0d8f81b259b5e94` 新增 `CB5MShadowMarketDataProbe`，复用现有只读 `V1SQLiteMarketDataAdapter` 检查真实5m Bar覆盖、数据revision和成交量元数据，但强制输出 `LEGACY_BAR_TIME_ONLY` / `exchange_ts_available=false` / `live_signal_eligible=false`。
+- `535a2d364d49a120e09dd14e9157d897d9037a54` 在 Composition Root 注册 Shadow Ledger、Pipeline 和 V1 probe。
+- `e5f1ebdbd4c3e970fb41dee238b913a38d17429b` 停用客户端提交 observation 的旧 `POST /cb5m/shadow/advance`（410）；新增服务端 `GET /cb5m/shadow/scan/{symbol}`，仅从V1只读库探测Bar并写入UNKNOWN影子证据，不会把 legacy dt 送进特征计算；新增 `GET /cb5m/shadow/evidence` 按 signal/batch 查询追加式账本。
+- `294707edc92e6210367560a0d47ca43562b1dcca` 修复 Pipeline 触发证据中 breakout_bar_low 丢失。
+- `926a9507e551dac4bbc33bd2d04e394652ff2ff4` 增加 legacy probe 不得晋升为实时信号的定向测试。
+- 当前API已具备服务端读取和UNKNOWN审计闭环，但由于 V1 数据缺少真实 exchange_ts/ingested_ts/source_batch_id、正股Bar可信映射、正式交易日历与PIT风险快照，预期只返回UNKNOWN；这不是盘中Shadow Gate通过。下一步补Provider契约/认证源适配，不得用V1 bar label伪造。
