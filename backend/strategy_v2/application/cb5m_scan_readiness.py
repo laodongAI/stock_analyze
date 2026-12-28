@@ -204,19 +204,32 @@ class CB5MScanReadinessService:
             return self._component("UNKNOWN", "TRADING_CALENDAR_NOT_CONFIGURED")
         try:
             result = self._mapping(self._calendar_resolver.resolve_session(as_of=now))
+            if result.get("status") != "VERIFIED":
+                return self._component(
+                    str(result.get("status") or "UNKNOWN"),
+                    str(result.get("reason_code") or "TRADING_CALENDAR_NOT_VERIFIED"),
+                )
             required = ("calendar_version", "evidence_id", "session_state", "trading_day", "valid_for_date")
-            if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
+            if any(not result.get(key) for key in required):
                 raise ValueError("TRADING_CALENDAR_EVIDENCE_INCOMPLETE")
             local_date = now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
             if str(result["valid_for_date"]) != local_date or str(result["trading_day"]) != local_date:
                 raise ValueError("TRADING_CALENDAR_DATE_MISMATCH")
-            if result["session_state"] not in {"MORNING_SESSION", "AFTERNOON_SESSION"}:
-                raise ValueError("OUTSIDE_TRADING_SESSION")
+            session_state = str(result["session_state"])
+            if session_state not in {"MORNING_SESSION", "AFTERNOON_SESSION"}:
+                reason = "OUTSIDE_TRADING_SESSION" if session_state == "CLOSED" else f"SESSION_{session_state}"
+                return self._component(
+                    "CLOSED", reason,
+                    calendar_version=result["calendar_version"],
+                    evidence_id=result["evidence_id"],
+                    session_state=session_state,
+                    trading_day=str(result["trading_day"]),
+                )
             return self._component(
                 "PASS", "TRADING_CALENDAR_VERIFIED",
                 calendar_version=result["calendar_version"],
                 evidence_id=result["evidence_id"],
-                session_state=result["session_state"],
+                session_state=session_state,
                 trading_day=str(result["trading_day"]),
             )
         except Exception as exc:
@@ -227,6 +240,11 @@ class CB5MScanReadinessService:
             return self._component("UNKNOWN", "BOND_UNDERLYING_MAPPING_NOT_CONFIGURED")
         try:
             result = self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code, as_of=as_of))
+            if result.get("status") != "VERIFIED":
+                return self._component(
+                    str(result.get("status") or "UNKNOWN"),
+                    str(result.get("reason_code") or "BOND_UNDERLYING_MAPPING_UNVERIFIED"),
+                )
             required = ("bond_code", "underlying_code", "mapping_version", "evidence_id")
             underlying = result.get("underlying_code")
             if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
