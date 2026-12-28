@@ -1047,9 +1047,6 @@ def scan_cb5m_shadow_from_server(
         symbol=symbol, scope_id=scope_id,
     )
     try:
-        scan_readiness = cb5m_scan_readiness_service().inspect(
-            bond_code=symbol, as_of=now,
-        )
         readiness_service = cb5m_scan_readiness_service()
         mapping = readiness_service.resolve_underlying(bond_code=symbol, as_of=now)
         underlying_code = (
