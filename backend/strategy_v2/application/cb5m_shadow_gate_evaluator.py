@@ -208,7 +208,10 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "stale_leak_zero": stale_ok,
             "audit_traceability_100pct": audit_ok,
             "hard_filter_coverage_ge_99pct": hard_filter_ok,
-            "slippage_adjusted_economics": round_trip_count > 0,
+            # A paired sample enables reporting, but acceptance must remain
+            # blocked until profitability thresholds are versioned in strategy data.
+            "slippage_adjusted_economics_calculated": round_trip_count > 0,
+            "slippage_adjusted_economics": False,
         }
         passed = all(gate_checks.values())
         reports[pool] = {
