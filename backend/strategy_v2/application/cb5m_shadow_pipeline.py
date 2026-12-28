@@ -7,7 +7,9 @@ import hashlib
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.application.cb5m_feature_evaluator import evaluate_cb5m_features
-from backend.strategy_v2.application.cb5m_shadow_execution import (\n    evaluate_trigger_window, simulate_synthetic_execution,\n)
+from backend.strategy_v2.application.cb5m_shadow_execution import (
+    evaluate_trigger_window, simulate_synthetic_execution,
+)
 from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
 from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
 from backend.strategy_v2.infrastructure.cb5m_shadow_ledger import CB5MShadowLedger
