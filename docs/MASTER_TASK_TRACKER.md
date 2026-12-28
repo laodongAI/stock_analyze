@@ -2063,3 +2063,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 当前处置：Sina/Tencent 原始时间字段继续标记为 RAW/UNVERIFIED；不得映射为 exchange_ts。market_tick.ts 仍仅为本地记录时间。EastMoney 仍待单独重试。
 - 下一步：安排正常交易日盘中采样（至少覆盖开盘后、连续交易中段、午后和收盘附近），同时观察时间字段、价格、成交量/额是否变化；再结合 Provider 官方/实现语义确认字段含义。若无法证明事件时间语义，统一契约应明确标为 provider_snapshot_time 或 source_update_time，而不是 exchange_ts。
 - 本次只更新证据记录；未修改业务代码、数据库、风险阈值；未运行 pytest、前端 build、CI/Actions。
+
+
+### RISK-P0-02A 字段语义外部交叉核对（2026-12-28）
+
+- 对公开可检索的非官方接口字段说明做了交叉核对：多个腾讯 qt.gtimg.cn 格式说明将分隔后的字段 [30] 标为“时间/数据更新时间”，格式为 yyyyMMddHHmmss；这与本次原始值 `20261228161452` 的格式一致，但这些资料不是腾讯官方数据契约，不能据此认定为交易所事件时间。参考：社区字段指南、开发者文章及接口格式示例（外部资料仅作线索）。
+- Sina hq_str 的公开解析示例将字段 [30]/[31] 组合为日期和时间；另一份非官方字段说明将其标为日期/时间。当前只能确认格式与本次样本一致，尚无权威契约证明其代表交易所逐笔事件时间。
+- 当前证据等级：字段位置/格式有多来源交叉印证；时间语义和时区仍未认证。保守契约仍为 raw_provider_timestamp，不得直接映射 exchange_ts。
+- 盘中采样必须补齐，建议同一交易日分时段重复采样，并与接收时间、报价/成交量变化一起记录。若字段 [30] 只是快照更新时间，应单独建模为 source_snapshot_ts/provider_update_ts；不能冒充 exchange_ts。
