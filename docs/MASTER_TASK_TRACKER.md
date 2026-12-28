@@ -2285,6 +2285,9 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - `cb5m_state_repository.py` 修正 transition commit 中 next_state 赋值顺序错误。
 - 新增 `tests/strategy_v2/test_cb5m_shadow_pipeline.py` 覆盖合成成交、流动性/报价缺失、结构假突破、固定窗口未完成、事件幂等、execution_authorized 锁和 legacy 数据降级。**尚未执行 pytest。**
 
+
+- 追加修正 `7897d8ea26f68d41afbf5f87e226e925572ec037` / `915fd88610519e0c024bb4a04c69bfec3c13b5d9`：事件时间/入库时间必须是UTC；校验事件时间新鲜度、入库延迟、正股同一 exchange_ts 对齐、session 与 Bar 时间一致、午休阻断；成交量元数据改为逐Bar调用现有 `validate_minute_volume_metadata` 白名单验证，不再信任布尔型 `volume_metadata_valid`；RiskAssessment 必须带 assessment_id。追加 `e09007ea872fe55ebb34edc09f4fa98073f4f2c5` 提供显式追加式 STRATEGY_ROLLBACK 事件入口。15m 与30m MFE/MAE现已分字段，3根Bar不伪装成30分钟数据。
+
 **明确未完成/不可越过的边界：**
 1. V1 `minute_bar.dt` 没有双时间戳/源批次；Reader 只能读取 legacy bar 时间，不可生成合格实时信号。正常盘中触发必须等 Provider/Data Contract 提供经认证的 exchange_ts、ingested_ts、source_batch_id。
 2. 当前 5m Reader 未把 15m/指数 Bar、交易日历正式交易日批次、强赎公告完整历史、ST/退市 PIT 快照接入；相关缺项必须 UNKNOWN/PARTIAL。
