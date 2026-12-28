@@ -203,10 +203,10 @@ class CB5MScanReadinessService:
                     stock_ingested = self._candidate_ts(stock_row.get("ingested_ts"))
                     if stock_ingested < stock_ts:
                         raise ValueError("UNDERLYING_INGEST_BEFORE_EVENT")
-                    stock_age = (now - stock_ts).total_seconds()
-                    if stock_age < 0 or stock_age > self._max_bar_age_seconds:
-                        raise ValueError("UNDERLYING_5M_BAR_STALE")
                 stock_times = [self._candidate_ts(row.get("exchange_ts")) for row in stock_bars]
+                latest_stock_age = (now - stock_times[-1]).total_seconds()
+                if latest_stock_age < 0 or latest_stock_age > self._max_bar_age_seconds:
+                    raise ValueError("UNDERLYING_5M_BAR_STALE")
                 if not self._valid_session_segmented_window(stock_times):
                     raise ValueError("UNDERLYING_5M_BAR_GAP_OR_SESSION_BREAK")
                 return self._component(
