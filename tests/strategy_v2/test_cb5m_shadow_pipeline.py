@@ -437,7 +437,7 @@ def test_window_evaluation_pairs_executable_entry_and_exit_and_deducts_both_fees
                 {"event_id": "signal-evt", "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE", "payload": {}},
                 {"event_id": "entry-evt", "event_type": "SYNTHETIC_EXECUTION", "pool_tier": "LINKAGE_CORE",
                  "payload": {"side": "BUY", "synthetic_price": 100.2, "fee_bps": 2.0,
-                             "slippage_bps": 8.0, "executable": True}},
+                             "slippage_bps": 8.0, "minimum_notional": 10000.0, "executable": True}},
             ]
             self.appended = []
 
