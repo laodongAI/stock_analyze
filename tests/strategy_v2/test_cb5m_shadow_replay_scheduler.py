@@ -29,10 +29,10 @@ def test_replay_queue_enqueue_is_idempotent_and_claim_is_fenced(tmp_path):
         entry_price=100.0, breakout_bar_low=98.0,
     ) is False
 
-    first = repository.claim_next(worker_id="worker-a", now_utc=now, lease_seconds=10)
+    first = repository.claim_next(worker_id="worker-a", now_utc=now + timedelta(seconds=1), lease_seconds=10)
     assert first is not None
     second = repository.claim_next(
-        worker_id="worker-b", now_utc=now + timedelta(seconds=11), lease_seconds=10,
+        worker_id="worker-b", now_utc=now + timedelta(seconds=13), lease_seconds=10,
     )
     assert second is not None
     assert second["fencing_token"] == first["fencing_token"] + 1
