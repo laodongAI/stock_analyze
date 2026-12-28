@@ -229,3 +229,23 @@ def test_scan_readiness_treats_closed_session_as_closed_not_market_data_outage()
     assert result["components"]["calendar"]["reason_code"] == "OUTSIDE_TRADING_SESSION"
     assert result["status"] == "UNKNOWN"
     assert result["live_signal_eligible"] is False
+
+
+def test_scan_readiness_preserves_lunch_break_as_closed_not_data_outage():
+    class LunchCalendar(_Calendar):
+        def resolve_session(self, *, as_of):
+            result = super().resolve_session(as_of=as_of)
+            result["session_state"] = "LUNCH_BREAK"
+            return result
+
+    service = CB5MScanReadinessService(
+        provider_registry=_registry(_Provider()),
+        calendar_resolver=LunchCalendar(),
+        instrument_mapper=_Mapper(),
+        clock=lambda: NOW,
+    )
+    result = service.inspect(bond_code="123456")
+    assert result["components"]["calendar"]["status"] == "CLOSED"
+    assert result["components"]["calendar"]["reason_code"] == "SESSION_LUNCH_BREAK"
+    assert result["components"]["calendar"]["session_state"] == "LUNCH_BREAK"
+    assert result["live_signal_eligible"] is False
