@@ -1032,7 +1032,10 @@ def scan_cb5m_shadow_from_server(
     """Read V1 5m coverage server-side and record UNKNOWN until event-time contract exists."""
     from datetime import datetime, timezone
     from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
-    from app.strategy_v2_composition import cb5m_shadow_market_data_probe, cb5m_shadow_pipeline
+    from app.strategy_v2_composition import (
+        cb5m_shadow_market_data_probe, cb5m_shadow_pipeline,
+        cb5m_scan_readiness_service,
+    )
 
     if len(symbol) != 6 or not symbol.isdigit():
         raise HTTPException(422, "symbol must be a six-digit convertible-bond code")
@@ -1045,6 +1048,9 @@ def scan_cb5m_shadow_from_server(
         symbol=symbol, scope_id=scope_id,
     )
     try:
+        scan_readiness = cb5m_scan_readiness_service().inspect(
+            bond_code=symbol, as_of=now,
+        )
         probe = cb5m_shadow_market_data_probe().inspect_bond(
             code=symbol, as_of=now, limit=24,
         )
@@ -1062,7 +1068,15 @@ def scan_cb5m_shadow_from_server(
         return {
             "ok": True, **result,
             "market_data_probe": probe,
-            "next_gate": "AUTHENTICATED_EXCHANGE_EVENT_TIME_PROVIDER_REQUIRED",
+            "scan_readiness": scan_readiness,
+            "next_gate": (
+                "CALENDAR_MAPPING_AND_FEATURE_EVALUATION_WIRING_REQUIRED"
+                if scan_readiness["status"] == "CONTEXT_READY_FEATURE_EVALUATION_NOT_WIRED"
+                else "SCAN_CONTEXT_PREREQUISITES_UNKNOWN_OR_BLOCKED"
+            ),
+            "live_signal_eligible": False,
+            "execution_authorized": False,
+            "order_submission": False,
         }
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
