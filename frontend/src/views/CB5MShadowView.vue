@@ -35,7 +35,7 @@ const exchangeTimeState = computed(() => scanResult.value?.exchange_ts ? "EXCHAN
 const probeTimeSemantics = computed(() => {
   const probe = scanResult.value?.market_data_probe;
   return typeof probe?.time_semantics === "string" ? probe.time_semantics
-    : typeof probe?.timestamp_semantics === "string" ? probe.timestamp_semantics : "LEGACY_INGEST_ONLY";
+    : typeof probe?.timestamp_semantics === "string" ? probe.timestamp_semantics : "LEGACY_BAR_TIME_ONLY";
 });
 
 function statusType(status?: string): "success" | "warning" | "danger" | "info" {
@@ -49,7 +49,7 @@ function statusLabel(status?: string): string {
     PASS: "通过", BLOCKED: "阻断", UNKNOWN: "未知", PARTIAL: "部分数据",
     PENDING: "待完成", PENDING_OR_BLOCKED: "未通过 / 待补证据",
     FRESH: "新鲜", STALE_ALERT: "行情过期", REPLAY_STUCK: "回放停滞",
-    FULL: "完整", LEGACY_INGEST_ONLY: "旧数据仅供离线参考",
+    FULL: "完整", LEGACY_INGEST_ONLY: "旧数据仅供离线参考", LEGACY_BAR_TIME_ONLY: "旧 Bar 时间标签（非交易所事件时间）",
     EXCHANGE_EVENT: "交易所事件时间",
   };
   return labels[status || ""] || status || "未知";
