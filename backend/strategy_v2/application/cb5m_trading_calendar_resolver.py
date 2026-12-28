@@ -32,19 +32,26 @@ class CB5MTradingCalendarResolver:
             snapshot = self._source.fetch_calendar_evidence(as_of=as_of)
             if not isinstance(snapshot, Mapping):
                 raise ValueError("CALENDAR_EVIDENCE_SHAPE_INVALID")
-            required = ("calendar_version", "evidence_id", "published_at",
+            required = ("calendar_version", "evidence_id",
                         "valid_for_date", "trading_day", "is_trading_day", "sessions")
             if any(snapshot.get(key) is None or (isinstance(snapshot.get(key), str) and not snapshot[key].strip()) for key in required):
                 raise ValueError("CALENDAR_EVIDENCE_INCOMPLETE")
-            published = datetime.fromisoformat(str(snapshot["published_at"]).replace("Z", "+00:00"))
-            if published.tzinfo is None or published.utcoffset() is None:
-                raise ValueError("CALENDAR_PUBLICATION_TIME_INVALID")
             local = as_of.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Shanghai"))
             target_date = local.date().isoformat()
+            if snapshot.get("published_at"):
+                published = datetime.fromisoformat(str(snapshot["published_at"]).replace("Z", "+00:00"))
+                if published.tzinfo is None or published.utcoffset() is None:
+                    raise ValueError("CALENDAR_PUBLICATION_TIME_INVALID")
+                if published.astimezone(local.tzinfo) > local:
+                    raise ValueError("CALENDAR_EVIDENCE_PUBLISHED_IN_FUTURE")
+            elif snapshot.get("published_date"):
+                published_date = date.fromisoformat(str(snapshot["published_date"]))
+                if published_date.isoformat() >= target_date:
+                    raise ValueError("CALENDAR_PUBLICATION_DATE_TIME_UNRESOLVED")
+            else:
+                raise ValueError("CALENDAR_PUBLICATION_EVIDENCE_MISSING")
             if str(snapshot["valid_for_date"]) != target_date or str(snapshot["trading_day"]) != target_date:
                 raise ValueError("CALENDAR_DATE_MISMATCH")
-            if published.astimezone(local.tzinfo) > local:
-                raise ValueError("CALENDAR_EVIDENCE_PUBLISHED_IN_FUTURE")
             if not isinstance(snapshot["is_trading_day"], bool):
                 raise ValueError("CALENDAR_TRADING_DAY_FLAG_INVALID")
             if not snapshot["is_trading_day"]:
