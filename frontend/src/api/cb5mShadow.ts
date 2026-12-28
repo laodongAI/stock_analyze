@@ -76,6 +76,22 @@ export interface CB5MProviderStatusResponse {
   execution_authorized?: boolean;
   order_submission?: boolean;
 }
+export interface CB5MScanReadinessComponent {
+  status?: string;
+  reason_code?: string;
+  [key: string]: unknown;
+}
+export interface CB5MScanReadiness {
+  status?: string;
+  bond_code?: string;
+  as_of_utc?: string;
+  components?: Partial<Record<"provider" | "bars" | "calendar" | "instrument_mapping" | "risk_snapshot", CB5MScanReadinessComponent>>;
+  reason_codes?: string[];
+  feature_evaluation_wired?: boolean;
+  live_signal_eligible?: boolean;
+  execution_authorized?: boolean;
+  order_submission?: boolean;
+}
 export interface CB5MScanResponse {
   ok?: boolean;
   mode?: string;
@@ -94,6 +110,7 @@ export interface CB5MScanResponse {
   replay_tasks_scheduled?: number;
   replay_schedule_errors?: string[];
   market_data_probe?: Record<string, unknown>;
+  scan_readiness?: CB5MScanReadiness;
   next_gate?: string;
   [key: string]: unknown;
 }
