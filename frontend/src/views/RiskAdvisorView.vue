@@ -388,6 +388,53 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
     <PriceStructure v-if="!busy && !report" ref="structure" :initial="initialCode" :manual="false" />
     <template v-if="report">
       <el-alert v-if="stale" type="warning" :title="stale" :closable="false" />
+      <section v-if="report.risk_dimensions" class="panel portfolio-dimensions">
+        <div class="section-head">
+          <h2>组合关联敞口</h2>
+          <span>按当前转债档案映射汇总 · 非正股穿透估值</span>
+        </div>
+        <el-alert type="info" :closable="false"
+          title="以下金额是持有的可转债市值，按其关联正股和行业归组；不代表正股持仓，也不等同于正股跌幅对转债价格的影响。" />
+        <div class="dimension-grid">
+          <article>
+            <div class="dimension-head">
+              <b>正股关联</b>
+              <el-tag size="small" :type="report.risk_dimensions.stock.status==='COMPLETE'?'success':report.risk_dimensions.stock.status==='PARTIAL'?'warning':'info'">
+                {{ report.risk_dimensions.stock.status==='COMPLETE'?'映射完整':report.risk_dimensions.stock.status==='PARTIAL'?'部分缺失':'未知' }}
+              </el-tag>
+            </div>
+            <p>映射覆盖率 <b>{{ report.risk_dimensions.stock.coverage_pct==null?'未知':amount(report.risk_dimensions.stock.coverage_pct)+'%' }}</b></p>
+            <div v-for="group in report.risk_dimensions.stock.groups.slice(0,5)" :key="group.stock_code" class="dimension-row">
+              <span>{{ group.stock_code }} <small>{{ group.industry || '行业未知' }}</small></span>
+              <b>{{ amount(group.value) }}</b>
+              <small>{{ group.weight_pct==null?'占比未知':amount(group.weight_pct)+'%' }} · {{ group.bond_codes.length }} 只转债</small>
+            </div>
+            <p v-if="report.risk_dimensions.stock.unmapped_value>0" class="yellow">
+              未映射市值 {{ amount(report.risk_dimensions.stock.unmapped_value) }}
+            </p>
+            <el-empty v-if="!report.risk_dimensions.stock.groups.length" :image-size="36" description="暂无可确认的正股映射" />
+          </article>
+          <article>
+            <div class="dimension-head">
+              <b>行业关联</b>
+              <el-tag size="small" :type="report.risk_dimensions.industry.status==='COMPLETE'?'success':report.risk_dimensions.industry.status==='PARTIAL'?'warning':'info'">
+                {{ report.risk_dimensions.industry.status==='COMPLETE'?'映射完整':report.risk_dimensions.industry.status==='PARTIAL'?'部分缺失':'未知' }}
+              </el-tag>
+            </div>
+            <p>映射覆盖率 <b>{{ report.risk_dimensions.industry.coverage_pct==null?'未知':amount(report.risk_dimensions.industry.coverage_pct)+'%' }}</b></p>
+            <div v-for="group in report.risk_dimensions.industry.groups.slice(0,5)" :key="group.industry" class="dimension-row">
+              <span>{{ group.industry }} <small>{{ group.stock_codes.length }} 只正股</small></span>
+              <b>{{ amount(group.value) }}</b>
+              <small>{{ group.weight_pct==null?'占比未知':amount(group.weight_pct)+'%' }} · {{ group.bond_codes.length }} 只转债</small>
+            </div>
+            <p v-if="report.risk_dimensions.industry.unmapped_value>0" class="yellow">
+              未映射市值 {{ amount(report.risk_dimensions.industry.unmapped_value) }}
+            </p>
+            <el-empty v-if="!report.risk_dimensions.industry.groups.length" :image-size="36" description="暂无可确认的行业映射" />
+          </article>
+        </div>
+        <small class="dimension-foot">映射基准：{{ displayTime(report.risk_dimensions.as_of) }} · 持仓估值缺失 {{ report.risk_dimensions.unknown_value_positions }} 只。映射冲突或缺失时不认定组合已分散。</small>
+      </section>
       <section class="panel">
         <div class="section-head"><h2>持仓风险巡检</h2><span>{{ ordered.length }} 只持仓 · 风险优先排序</span><el-radio-group v-model="sortBy" size="small" aria-label="持仓排序"><el-radio-button v-for="k in ['风险','涨跌','占比']" :value="k" :key="k">{{ k }}</el-radio-button></el-radio-group></div>
         <div v-if="report.positions.length" class="scroll" :class="{old:fundsStale}">
