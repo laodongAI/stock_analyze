@@ -23,7 +23,7 @@ export interface RiskReport {
   market_data_health?: MarketHealthSnapshot | null;
   metrics: Record<string, number | null>;
   positions: { code: string; name?: string; quantity: number; available?: number; cost: number;
-    mark: number | null; value: number | null; weight: number | null; as_of: string;
+    mark: number | null; value: number | null; weight_pct: number | null; weight?: number | null; as_of: string;
     protected_risk?: number; stops?: number[] }[];
   orders: { code: string; side: string; remaining: number; limit_price: number;
     reserved_cash: number; status: string; stop_price?: number }[] | null;
