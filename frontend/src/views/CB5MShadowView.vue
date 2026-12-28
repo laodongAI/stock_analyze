@@ -18,12 +18,12 @@ const strategyVersion = ref(1);
 const gate = ref<CB5MGateResponse | null>(null);
 const evidence = ref<CB5MEvidenceResponse | null>(null);
 const scanResult = ref<CB5MScanResponse | null>(null);
-watch(activePool, () => { scanResult.value = null; scanError.value = ""; });
 const loading = ref(false);
 const scanning = ref(false);
 const gateError = ref("");
 const evidenceError = ref("");
 const scanError = ref("");
+watch(activePool, () => { scanResult.value = null; scanError.value = ""; });
 const lastUpdated = ref("");
 const activeGate = computed<CB5MPoolGate>(() => gate.value?.pools?.[activePool.value] || {});
 const poolEvents = computed<CB5MShadowEvent[]>(() =>
