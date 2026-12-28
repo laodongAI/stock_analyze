@@ -2200,3 +2200,29 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - P0-04 仍为进行中：新增 EM 持仓自动同步超时丢失句柄、Fusion Runtime 阶段异常级联两项明确问题；Supervisor hook 异常隔离仍未实现。
 - 下一步继续完成 Worker 清单（每个 start/stop、stop Event、join timeout、异常/重试、持久化副作用、恢复游标和所有权），并把 P0-03 的 BUY/SELL/CANCEL/partial fill/restart 路径逐入口闭合。随后形成 P0-03/P0-04 统一故障矩阵与修复任务拆分。
 - 本轮没有修改交易逻辑、账本结构、数据库 schema、风险阈值或自动交易开关；没有执行 DDL/迁移；没有运行 pytest、前端 build 或 GitHub Actions。
+
+
+### 2026-12-28 P0-04 增量：V2 Paper Worker lease / polling failure boundary
+
+核对文件：`backend/strategy_v2/application/paper_worker.py`、`backend/strategy_v2/infrastructure/paper_worker_repository.py`、`backend/app/worker_supervisor.py`。
+
+**已确认的正向保护：**
+- `PaperWorkerRepository.claim_next()` 使用 `BEGIN IMMEDIATE` 原子领取 queued 或 lease 已过期的任务；每次领取递增 `fencing_token`、更新 owner/expiry/attempt_count，并追加不可变 `LEASE_ACQUIRED` 事件。
+- `heartbeat()` 与 `finish()` 均在写事务内验证 task status、lease owner、fencing token 和 lease expiry；旧 worker 不能用过期 token 完成新 worker 已接管的任务。
+- `StrategyV2PaperTaskProcessor` 要求任务 Bar 时间带时区且必须 completed；策略组合快照必须 approved，并核对 selection/buy/sell/risk 四类版本的 content_hash；在执行前调用 lease_guard，并把 task_id/worker_id/fencing_token 传给下游决策服务。
+- `PaperWorker.process_one()` 为单任务启动 heartbeat 子线程；租约丢失后设置 lost 标记，旧 worker 不确认/覆盖已被新 token 接管的任务。任务状态与 lease 事件具有持久化记录。
+- 这套 lease/fencing 明显比 V1/Fusion/Strategy Set Live 的进程内线程状态更完整；但不能据此推断所有下游账户账本写入都已在同一事务内校验 fencing token。
+
+**新增故障边界：**
+- `PaperWorker.process_one()` 的 `repository.claim_next()` 在 try/except 之外；数据库暂时不可用、锁错误或 claim 查询异常会直接从 `process_one()` 抛出。
+- `run_forever()` 没有外围异常隔离，只在无任务时 wait；因此 claim_next 异常会终止整个 V2 Paper Worker 线程，后续不会自动轮询恢复。
+- 处理异常后，失败分支调用 `repository.finish(status='failed')`；除 `PaperWorkerConflict` 外的持久化异常没有再兜底，会继续向上抛出并终止 Worker。
+- heartbeat 失败会把任务留给 lease expiry/reclaim 机制，这是合理的恢复策略；但 Worker 主循环仍需要对 claim/finish 基础设施异常做可观测、有限退避和持续存活处理。
+- 代码注释明确要求账本适配器在自身 `BEGIN IMMEDIATE` 事务内验证幂等键；同样，worker fence 必须下沉到账户/订单/Fill 的实际写事务。仅在副作用前调用 lease_guard 仍存在“检查后租约过期、写入前被接管”的竞态。
+
+**后续核验：**
+1. 追踪 `worker_fence` 从 `StrategyV2PaperTaskProcessor` 到 Decision/Application/Repository 的完整传播，确认账户、订单、Fill、FIFO allocation 的每个写事务都验证 token。
+2. 为 `claim_next`、`finish` 注入数据库异常，确认 Worker 不会静默死亡，且任务最终可由租约到期后重领。
+3. 将 Worker 线程存活、最近 claim/heartbeat/finish、连续异常和退避状态暴露为可查询健康证据；不能只依赖 task row 或线程句柄。
+
+本增量仍属静态审计；未运行 Worker、pytest 或数据库故障测试。
