@@ -2617,3 +2617,12 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 **验证状态：** 上述修复已提交 main，尚未由用户重新拉取验证。助手未运行 pytest / npm build / Actions。
 
 **本次修复提交：** `1641389021b26d47b6e4e37d57a0f37636c0eed7`（前端模板类型）；`da925ca8a2463f7a1e2028107d05e3c8239d3d9a`（Provider registry 测试断言）。
+
+
+### CB5M Scan Readiness 总状态汇总修复（2026-12-28）
+
+- 用户本机诊断确认 Provider=VERIFIED，bars/calendar/instrument_mapping/risk_snapshot 均为 PASS，reason_codes 为空，但总状态错误返回 UNKNOWN。
+- 根因：总状态判定错误地要求所有组件都等于 PASS；Provider 的认证状态按契约应为 VERIFIED。
+- 修复：总状态要求 Provider=VERIFIED，其余四项均为 PASS；不把 VERIFIED 改写成 PASS，不放宽 Provider 认证。
+- 回归测试同步断言 Provider=VERIFIED、其余组件 PASS，并继续确认 feature evaluation 未接线、live signal、execution 和 order submission 均关闭。
+- 本次未运行 pytest、npm build 或 GitHub Actions；等待用户本机验证。
