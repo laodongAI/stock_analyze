@@ -12,10 +12,10 @@ from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MR
 
 
 class CB5MReplayScheduler:
-    """Processes one leased replay task per call; never owns the realtime scan loop.
+    """Processes leased replay tasks outside the realtime scan loop.
 
-    context_loader must read only completed, correctly ordered bars from a trusted
-    source. It returns None while the requested 3/6-bar window is not ready.
+    context_loader must return completed, trusted bond bars plus matching
+    underlying evidence. It returns None while the requested window is not ready.
     """
 
     def __init__(
@@ -31,9 +31,9 @@ class CB5MReplayScheduler:
         now_utc: datetime | None = None, lease_seconds: int = 30,
         retry_after_seconds: int = 30, max_attempts: int = 20,
     ) -> dict[str, Any]:
-        now = now_utc or datetime.now(timezone.utc)
+        claim_now = now_utc or datetime.now(timezone.utc)
         task = self._repository.claim_next(
-            worker_id=worker_id, now_utc=now, lease_seconds=lease_seconds,
+            worker_id=worker_id, now_utc=claim_now, lease_seconds=lease_seconds,
         )
         if task is None:
             return {"status": "IDLE", "processed": False}
@@ -49,6 +49,7 @@ class CB5MReplayScheduler:
                     max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
                 return {"status": status, "processed": False, "reason": "WINDOW_NOT_READY"}
+
             bars = context.get("bars_after_trigger")
             if not isinstance(bars, (list, tuple)):
                 raise ValueError("replay_context_bars_after_trigger_required")
@@ -61,7 +62,8 @@ class CB5MReplayScheduler:
                     max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
                 return {"status": status, "processed": False, "reason": "WINDOW_INCOMPLETE"}
-            trigger_ts_check = datetime.fromisoformat(
+
+            trigger_ts = datetime.fromisoformat(
                 task["trigger_exchange_ts"].replace("Z", "+00:00")
             )
             trusted_bars = [
@@ -74,9 +76,9 @@ class CB5MReplayScheduler:
                 raise ValueError("REPLAY_PROVIDER_CHANGED_WITHIN_WINDOW")
             if len({bar.provider_contract_version for bar in trusted_bars}) != 1:
                 raise ValueError("REPLAY_PROVIDER_CONTRACT_CHANGED_WITHIN_WINDOW")
-            if any(stamp <= trigger_ts_check for stamp in stamps):
+            if any(stamp <= trigger_ts for stamp in stamps):
                 raise ValueError("REPLAY_BAR_NOT_AFTER_TRIGGER")
-            if (stamps[0] - trigger_ts_check).total_seconds() != 300:
+            if (stamps[0] - trigger_ts).total_seconds() != 300:
                 raise ValueError("REPLAY_FIRST_BAR_NOT_NEXT_5M_BAR")
             if any((right - left).total_seconds() != 300
                    for left, right in zip(stamps, stamps[1:])):
@@ -84,7 +86,8 @@ class CB5MReplayScheduler:
             ingested_stamps = [bar.ingested_ts for bar in trusted_bars]
             if any(right < left for left, right in zip(ingested_stamps, ingested_stamps[1:])):
                 raise ValueError("REPLAY_INGEST_TIME_OUT_OF_ORDER")
-            for row, stamp in zip(bars[:window_bars], stamps):
+
+            for row in bars[:window_bars]:
                 volume_contract = validate_minute_volume_metadata({
                     "volume_source": row.get("volume_source"),
                     "volume_unit": row.get("volume_unit"),
@@ -99,17 +102,14 @@ class CB5MReplayScheduler:
                     raise ValueError("REPLAY_UNDERLYING_BAR_NOT_TIME_ALIGNED")
                 if not row.get("underlying_provider_contract_version") or not row.get("underlying_provider_evidence_id"):
                     raise ValueError("REPLAY_UNDERLYING_PROVIDER_EVIDENCE_MISSING")
-                if isinstance(row.get("underlying_change_pct"), bool) or not isinstance(
-                    row.get("underlying_change_pct"), (int, float)
-                ):
+                change = row.get("underlying_change_pct")
+                if isinstance(change, bool) or not isinstance(change, (int, float)):
                     raise ValueError("REPLAY_UNDERLYING_CHANGE_MISSING")
+
             identity = CB5MState(
                 strategy_id=task["strategy_id"],
                 strategy_version=int(task["strategy_version"]),
                 symbol=task["symbol"], scope_id=task["scope_id"],
-            )
-            trigger_ts = datetime.fromisoformat(
-                task["trigger_exchange_ts"].replace("Z", "+00:00")
             )
             result = self._pipeline.append_window_evaluation(
                 identity=identity, signal_id=task["signal_id"],
@@ -123,44 +123,20 @@ class CB5MReplayScheduler:
                     task_id=task_id, worker_id=worker_id, fencing_token=token,
                     reason="REPLAY_WINDOW_INCOMPLETE_OR_MISSING_BARS",
                     retry_after_seconds=retry_after_seconds,
-                    max_attempts=max_attempts, now_utc=now,
+                    max_attempts=max_attempts, now_utc=datetime.now(timezone.utc),
                 )
                 return {"status": status, "processed": False, "reason": "WINDOW_INCOMPLETE"}
-            event_id = (
-                f"evaluation:{task['signal_id']}:{task['window_bars']}bars:complete"
-            )
+
+            event_id = f"evaluation:{task['signal_id']}:{window_bars}bars:complete"
             self._repository.complete(
                 task_id=task_id, worker_id=worker_id, fencing_token=token,
-                result_event_id=event_id, now_utc=now,
+                result_event_id=event_id, now_utc=datetime.now(timezone.utc),
             )
             return {
                 "status": "COMPLETED", "processed": True, "task_id": task_id,
                 "result_event_id": event_id,
                 "round_trip_executable": result.get("round_trip_executable", False),
             }
-    def run_forever(
-        self, *, worker_id: str, context_loader: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
-        stop_event: Any, poll_interval_seconds: float = 2.0,
-        lease_seconds: int = 30, retry_after_seconds: int = 30,
-        max_attempts: int = 20,
-    ) -> None:
-        """Dedicated worker loop; claim/database failures are isolated from the caller."""
-        if poll_interval_seconds <= 0:
-            raise ValueError("poll_interval_seconds_must_be_positive")
-        while not stop_event.is_set():
-            try:
-                result = self.run_once(
-                    worker_id=worker_id, context_loader=context_loader,
-                    lease_seconds=lease_seconds,
-                    retry_after_seconds=retry_after_seconds,
-                    max_attempts=max_attempts,
-                )
-                if result.get("status") == "IDLE":
-                    stop_event.wait(poll_interval_seconds)
-            except Exception:
-                # A transient claim/read error must not terminate this worker thread.
-                stop_event.wait(min(max(poll_interval_seconds, 1.0), 30.0))
-
         except Exception as exc:
             try:
                 status = self._repository.reschedule(
@@ -176,6 +152,29 @@ class CB5MReplayScheduler:
                 "reason": "REPLAY_EVALUATION_ERROR",
                 "error": f"{type(exc).__name__}:{exc}"[:500],
             }
+
+    def run_forever(
+        self, *, worker_id: str,
+        context_loader: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
+        stop_event: Any, poll_interval_seconds: float = 2.0,
+        lease_seconds: int = 30, retry_after_seconds: int = 30,
+        max_attempts: int = 20,
+    ) -> None:
+        """Dedicated worker loop; transient claim/read errors do not kill the thread."""
+        if poll_interval_seconds <= 0:
+            raise ValueError("poll_interval_seconds_must_be_positive")
+        while not stop_event.is_set():
+            try:
+                result = self.run_once(
+                    worker_id=worker_id, context_loader=context_loader,
+                    lease_seconds=lease_seconds,
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts,
+                )
+                if result.get("status") == "IDLE":
+                    stop_event.wait(poll_interval_seconds)
+            except Exception:
+                stop_event.wait(min(max(poll_interval_seconds, 1.0), 30.0))
 
 
 __all__ = ["CB5MReplayScheduler"]
