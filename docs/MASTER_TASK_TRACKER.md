@@ -2487,3 +2487,5 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - Worker 当前仅具备生命周期接线点；无 Provider 时不会启动。提供真实 Provider 后再做端到端回放、lease/恢复和 shutdown 验收。
 
 - Worker 生命周期并发收口：增加独立 `_cb5m_replay_lock` 串行化 start/stop/status；停止超时保留 thread 句柄，避免 shutdown/start race 产生重复 Worker。提交：`f65e38439bdb7102f4398e91b781bc0587547128`、`3a42f86a541bb2684de7ec512fcdf700021472fb`。
+
+- 最终收口：Replay Worker start/stop/status 由独立锁保护，前端刷新会清除旧 Provider 错误提示。提交：`f65e38439bdb7102f4398e91b781bc0587547128`、`3a42f86a541bb2684de7ec512fcdf700021472fb`、`10b8d5560f126a17e74dcf6d39d9816244125c27`。当前 main 最新 SHA：`10b8d5560f126a17e74dcf6d39d9816244125c27`。
