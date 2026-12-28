@@ -2269,3 +2269,45 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 4. 加入历史回放入口，生成可复现的 state transition / shadow signal 结果和 MFE/MAE 观察；不写 Paper/Live 账本。
 5. 用户本机先执行新增定向测试，修复通过后再接入真实本地 store.db 回放。
 
+
+
+### 2026-12-28 CB5M-IMPL-02/03/04 第一批实现落地（代码，不是设计文档）
+
+**状态：核心计算与审计组件已提交；真实数据源契约和 API 接线尚未完成；等待本机定向测试。**
+
+本轮在 main 新增/修改：
+- `backend/strategy_v2/application/cb5m_feature_evaluator.py`：服务端 24 根已完成 5m Bar 特征计算；检查 exchange_ts/ingested_ts、provider、source_batch_id、时间单调性、Bar 完成状态、量能 provenance、正股 exchange_ts 精确对齐、session/calendar、强赎/ST/退市/流动性和服务端 RiskAssessment；缺失/异常返回 UNKNOWN/BLOCKED，不接受 legacy market_tick.ts。
+- `backend/strategy_v2/infrastructure/cb5m_v1_store_reader.py`：只读复用现有 `store.load_minute_page(asset, code, "5")` 读取真实 minute_bar 和成交量元数据；明确标记 `LEGACY_INGEST_ONLY`、无 source_batch_id、无 exchange_ts、live_signal_eligible=false。它只用于离线数据盘点/研究，不能转成盘中 FRESH。
+- `backend/strategy_v2/application/cb5m_shadow_execution.py`：合成成交按买卖方向使用卖一/买一、价差、额外滑点、单边费率和可成交额门槛；固定 3/6 根窗口计算 15m/30m MFE/MAE、收益及 STRUCT/FADE/NO_FOLLOW，窗口未满返回 PENDING。
+- `backend/strategy_v2/infrastructure/cb5m_shadow_ledger.py`：在 Strategy V2 DB 建 append-only Shadow event ledger，事件类型 SIGNAL/SYNTHETIC_EXECUTION/EVALUATION/STRATEGY_ROLLBACK；按 event_id 幂等，禁止 execution_authorized_snapshot=true，记录 mode=SHADOW/order_submission=false。
+- `backend/strategy_v2/application/cb5m_shadow_pipeline.py`：将服务端特征、既有状态服务、合成成交与追加式事件账本串接；只写影子事件，不导入/调用 Paper、Live、Broker 或订单执行模块；支持追加式固定窗口评估事件。
+- `cb5m_shadow_service.py` 增加只读版本化配置访问方法。
+- `cb5m_state_repository.py` 修正 transition commit 中 next_state 赋值顺序错误。
+- 新增 `tests/strategy_v2/test_cb5m_shadow_pipeline.py` 覆盖合成成交、流动性/报价缺失、结构假突破、固定窗口未完成、事件幂等、execution_authorized 锁和 legacy 数据降级。**尚未执行 pytest。**
+
+**明确未完成/不可越过的边界：**
+1. V1 `minute_bar.dt` 没有双时间戳/源批次；Reader 只能读取 legacy bar 时间，不可生成合格实时信号。正常盘中触发必须等 Provider/Data Contract 提供经认证的 exchange_ts、ingested_ts、source_batch_id。
+2. 当前 5m Reader 未把 15m/指数 Bar、交易日历正式交易日批次、强赎公告完整历史、ST/退市 PIT 快照接入；相关缺项必须 UNKNOWN/PARTIAL。
+3. `CB5MShadowPipeline` 目前是应用服务组件，尚未注册 Composition Root，也未替换现有外部请求 Shadow API；API 仍不能接受客户端自报时间/质量/风险 PASS。完成可信服务端数据 Provider 前，不开放盘中信号入口。
+4. 合成成交目前是基于盘口快照和固定额外滑点的参考模型，不是完整队列/深度撮合；需要在有可信盘口历史后增加分档冲击、成交概率和部分成交模拟。
+5. 15/30m 评估组件已独立追加事件，但尚未有历史回放调度器自动收集后续 Bar 并回填事件。
+6. 池级10交易日/150触发样本、两个时段覆盖、胜率/期望值/假突破率、异常泄漏率和回滚阈值尚未运行验证；不得宣称 Shadow Gate 通过。
+7. 不做 DB 手工改写/迁移，不写 Paper/Live 账本，不触发真实委托，不改 execution_authorized。
+
+**本轮提交：**
+- `b50476ddc2eb6d86ee1ea302d073da3b32ee1c90` 修复 state repository transition commit。
+- `2fe5b20e126b333f1e61ecf988737ec04ad7b06c` 服务端特征评估器。
+- `bac1f4c62234782bf6b22967882859a37736cf94` 追加式 Shadow Ledger。
+- `1ee20fd2ce21c7cd146b10ba0f711b533fcd0a1b` 合成成交与固定窗口评估。
+- `3a0153933d5f48a0b70a0ac3f2b82a0f2cfb486a` V1 store 只读 5m Reader。
+- `86c00a09fc1d707a65dcc60a4049f4d5ec0a2ec6` 新增定向测试。
+- `256673e0d644d66fb96fdcf7f1513d4eeba3fe89` Shadow Pipeline。
+- 后续修正：`35d291f024da205cc11fd0786916e6649e5ebd7d`、`8d87401248f107418f185ef038ea9df27b513bec`、`0951ed90d2e0de452be90b454cb446581f9bcd99`、`b8d17369ef85ec448c0d76e5dfa94f9d016c4b72`。
+
+**下一步直接实现：**
+A. 补齐可信 Provider 适配器契约（bar close/exchange_ts/ingested_ts/source_provider/source_batch_id/completed/volume metadata）；旧 V1 Bar reader 保持离线-only。
+B. 增加基于正式交易日历和可信 as-of 快照的 server-side risk/data quality provider；RiskAssessment 不能由 API body 构造。
+C. 在 Composition Root 注册 Shadow Pipeline，新增只读 Shadow 事件查询 API；advance API 只能从服务端数据 Provider 拉取数据，不接收客户端 observation。
+D. 增加历史 replay runner 和自动 3/6 Bar evaluation worker，结果只追加事件。
+E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db 离线覆盖率报告；不运行 Actions/build。
+
