@@ -34,6 +34,7 @@ _v2_paper_stop = threading.Event()
 _v2_paper_thread = None
 _cb5m_replay_stop = threading.Event()
 _cb5m_replay_thread = None
+_cb5m_replay_lock = threading.Lock()
 STARTED_AT = time.time()
 
 
@@ -49,58 +50,60 @@ def _start_cb5m_replay_worker() -> bool:
     global _cb5m_replay_thread
     if os.environ.get("SA_CB5M_REPLAY_WORKER_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
         return False
-    if _cb5m_replay_thread is not None and _cb5m_replay_thread.is_alive():
-        return False
-    try:
-        from backend.app.strategy_v2_composition import cb5m_provider_registry, cb5m_replay_scheduler
-        registry = cb5m_provider_registry()
-        provider = registry.get_provider()
-        if provider is None:
-            log.warning(
-                "CB5M replay worker not started: trusted Provider is UNKNOWN; "
-                "legacy V1 bars are not eligible for replay"
+    with _cb5m_replay_lock:
+        if _cb5m_replay_thread is not None and _cb5m_replay_thread.is_alive():
+            return False
+        try:
+            from backend.app.strategy_v2_composition import cb5m_provider_registry, cb5m_replay_scheduler
+            registry = cb5m_provider_registry()
+            provider = registry.get_provider()
+            if provider is None:
+                log.warning(
+                    "CB5M replay worker not started: trusted Provider is UNKNOWN; "
+                    "legacy V1 bars are not eligible for replay"
+                )
+                return False
+            health = registry.health()
+            if health.get("status") != "VERIFIED" or health.get("replay_worker_eligible") is not True:
+                log.warning("CB5M replay worker not started: Provider health is not VERIFIED")
+                return False
+            worker_id = os.environ.get("SA_CB5M_REPLAY_WORKER_ID") or (
+                f"cb5m-replay-{os.getpid()}-{uuid.uuid4().hex[:8]}"
             )
+            scheduler = cb5m_replay_scheduler()
+            _cb5m_replay_stop.clear()
+            thread = threading.Thread(
+                target=scheduler.run_forever,
+                kwargs={
+                    "worker_id": worker_id,
+                    "context_loader": provider.load_replay_context,
+                    "stop_event": _cb5m_replay_stop,
+                },
+                daemon=True,
+                name="cb5m-shadow-replay-worker",
+            )
+            thread.start()
+            _cb5m_replay_thread = thread
+            log.info("CB5M Shadow replay worker started: %s", worker_id)
+            return True
+        except Exception:
+            # Research replay is optional; its startup failure must not take down
+            # unrelated market sync, alerting, or paper services.
+            log.exception("CB5M Shadow replay worker startup failed; worker remains stopped")
             return False
-        health = registry.health()
-        if health.get("status") != "VERIFIED" or health.get("replay_worker_eligible") is not True:
-            log.warning("CB5M replay worker not started: Provider health is not VERIFIED")
-            return False
-        worker_id = os.environ.get("SA_CB5M_REPLAY_WORKER_ID") or (
-            f"cb5m-replay-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        )
-        scheduler = cb5m_replay_scheduler()
-        _cb5m_replay_stop.clear()
-        thread = threading.Thread(
-            target=scheduler.run_forever,
-            kwargs={
-                "worker_id": worker_id,
-                "context_loader": provider.load_replay_context,
-                "stop_event": _cb5m_replay_stop,
-            },
-            daemon=True,
-            name="cb5m-shadow-replay-worker",
-        )
-        thread.start()
-        _cb5m_replay_thread = thread
-        log.info("CB5M Shadow replay worker started: %s", worker_id)
-        return True
-    except Exception:
-        # Research replay is optional; its startup failure must not take down
-        # unrelated market sync, alerting, or paper services.
-        log.exception("CB5M Shadow replay worker startup failed; worker remains stopped")
-        return False
 
 
 def _stop_cb5m_replay_worker(timeout: float = 10.0) -> bool:
     global _cb5m_replay_thread
-    if _cb5m_replay_thread is None:
-        return True
-    _cb5m_replay_stop.set()
-    _cb5m_replay_thread.join(max(0.0, float(timeout)))
-    stopped = not _cb5m_replay_thread.is_alive()
-    if stopped:
-        _cb5m_replay_thread = None
-    return stopped
+    with _cb5m_replay_lock:
+        if _cb5m_replay_thread is None:
+            return True
+        _cb5m_replay_stop.set()
+        _cb5m_replay_thread.join(max(0.0, float(timeout)))
+        stopped = not _cb5m_replay_thread.is_alive()
+        if stopped:
+            _cb5m_replay_thread = None
+        return stopped
 
 
 def cb5m_replay_worker_status() -> dict:
