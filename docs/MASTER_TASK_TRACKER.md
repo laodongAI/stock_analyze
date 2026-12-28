@@ -2327,3 +2327,6 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `6dcde3c163745c28b1779b5225ee9b3150582868` 新增两池独立Shadow Gate评估器，按“10个交易日 OR 150条TRIGGERED信号”检查样本，另外强制覆盖早盘/午后窗口、stale leak=0、审计追溯100%、硬过滤覆盖≥99%；精确分位数统计MFE/MAE和假突破率。由于目前没有完整合成平仓成交/双边净收益，经济门禁明确为NOT_EVALUABLE，不能通过。
 - `3a663ba28b1fb63679bdf22045bf6d30376b91a2` 新增 `GET /api/v2/strategy/cb5m/shadow/gate`；`c60eb8cef860ab322c3fc727f5fd996c320e9dd1` 增加两池隔离和经济证据必需测试；`2420de7dfcce06064df832ac89fa652be7e3b6be` / `fd5ae4a76e57f92a433f4e1155ca0d6b3a6838cc` 让Gate读取最近5000条事件，而非从最早事件开始。
 - 新增服务端只读扫描入口：`GET /api/v2/strategy/cb5m/shadow/scan/{symbol}?strategy_id=...&strategy_version=...&pool_tier=LINKAGE_CORE`；旧客户端 `POST /cb5m/shadow/advance` 返回410。扫描只读取真实V1 5m Bar覆盖和revision，并明确legacy时间语义，随后记录UNKNOWN证据。注意：当前Gate报告基于最近5000条事件，达到5000条会提示可能截断；尚无分页/聚合索引。
+
+- Gate评估器再收紧：`7189c9794349206e81b9c5efe19e7c8b5f2837d9` 仅把同时满足FRESH、FULL、risk_gate PASS、source_batch_id和exchange_ts齐全的TRIGGERED计入样本与时段覆盖；`d984313ebc65691f9e3d4580113348588c895ec7` / `1b286baf01641e8505727b68893e238a1e7c1db9` / `37f28a2242fede0e3202e2ced76350e23cd005de` 修正对应验收测试和报告字段格式。Gate报告因此不会被UNKNOWN或不可追溯信号凑够样本。
+- `2420de7dfcce06064df832ac89fa652be7e3b6be` 增加账本 newest_first 查询，`fd5ae4a76e57f92a433f4e1155ca0d6b3a6838cc` Gate API读取最新5000条；`79c101b6dccf43c00829cb8dbe256f0a280c19db` 清理probe无用import。
