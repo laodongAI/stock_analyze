@@ -414,3 +414,66 @@ def test_risk_advisor_blocks_until_all_required_market_inputs_are_healthy(env):
     recovered = service.assess("manual_paper", key)
     assert recovered["entry_permission"] == "NOT_GRANTED"
     assert "MARKET_DATA_HEALTH" not in {row["rule_id"] for row in recovered["rule_results"]}
+
+
+def test_manual_available_quantity_stays_unknown_when_reservation_column_is_absent(tmp_path):
+    path = tmp_path / "legacy_manual.db"
+    stamp = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fusion_manual_account(
+                account_id TEXT PRIMARY KEY,available_cash REAL,frozen_cash REAL,
+                updated_at TEXT,status TEXT
+            );
+            CREATE TABLE fusion_manual_position(
+                position_id TEXT,account_id TEXT,code TEXT,quantity INTEGER,
+                average_cost REAL,last_price REAL,updated_at TEXT
+            );
+            CREATE TABLE fusion_manual_order(
+                order_id TEXT,account_id TEXT,code TEXT,side TEXT,limit_price REAL,
+                stop_price REAL,requested_quantity INTEGER,filled_quantity INTEGER,
+                reserved_cash REAL,status TEXT,updated_at TEXT,created_at TEXT
+            );
+            CREATE TABLE fusion_manual_stop(
+                stop_id TEXT,account_id TEXT,code TEXT,parent_order_id TEXT,status TEXT,
+                requested_quantity INTEGER,filled_quantity INTEGER,stop_price REAL
+            );
+        """)
+        db.execute("INSERT INTO fusion_manual_account VALUES('a',10000,0,?,'active')", (stamp,))
+        db.execute(
+            "INSERT INTO fusion_manual_position VALUES('p','a','123001',100,98,100,?)",
+            (stamp,),
+        )
+        db.execute(
+            """INSERT INTO fusion_manual_order VALUES(
+               'o','a','123001','SELL',100,NULL,30,0,0,'pending',?,?)""",
+            (stamp, stamp),
+        )
+        db.row_factory = sqlite3.Row
+        result = RiskReader._manual(db, "a")
+    assert result["positions"][0]["available"] is None
+    assert result["positions"][0]["frozen_quantity"] is None
+
+
+def test_manual_available_quantity_unknown_when_order_table_is_absent(tmp_path):
+    path = tmp_path / "no_orders.db"
+    stamp = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fusion_manual_account(
+                account_id TEXT PRIMARY KEY,available_cash REAL,frozen_cash REAL,
+                updated_at TEXT,status TEXT
+            );
+            CREATE TABLE fusion_manual_position(
+                position_id TEXT,account_id TEXT,code TEXT,quantity INTEGER,
+                average_cost REAL,last_price REAL,updated_at TEXT
+            );
+        """)
+        db.execute("INSERT INTO fusion_manual_account VALUES('a',10000,0,?,'active')", (stamp,))
+        db.execute(
+            "INSERT INTO fusion_manual_position VALUES('p','a','123001',100,98,100,?)",
+            (stamp,),
+        )
+        db.row_factory = sqlite3.Row
+        result = RiskReader._manual(db, "a")
+    assert result["positions"][0]["available"] is None
