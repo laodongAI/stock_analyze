@@ -187,3 +187,26 @@ def test_repository_rejects_stale_writer_and_event_id_payload_reuse(tmp_path):
             bar_index=1, bar_timestamp=START,
             event_metadata={"different": True},
         )
+
+
+
+def test_missing_accumulation_input_is_unknown_not_no_candidate():
+    state = CB5MState("cb5m.accumulation_breakout", 1, "113712")
+    result = advance_cb5m_state(state, observation(1, accumulation=None))
+    assert result.decision == "UNKNOWN"
+    assert result.reason_code == "ACCUMULATION_CONDITION_UNKNOWN"
+    assert result.state.phase is CB5MPhase.NONE
+
+
+def test_retest_confirmation_expires_while_risk_gate_is_unavailable():
+    state = CB5MState(
+        "cb5m.accumulation_breakout", 1, "113712",
+        phase=CB5MPhase.RETEST_CONFIRMED, entered_bar_index=4,
+        last_bar_index=4, last_bar_timestamp=START + timedelta(minutes=15),
+    )
+    result = advance_cb5m_state(
+        state, observation(9, risk_gate=GateStatus.PASS),
+        CB5MConfig(trigger_max_bars=3),
+    )
+    assert result.state.phase is CB5MPhase.EXPIRED
+    assert result.reason_code == "RISK_GATE_WAIT_TIMEOUT"
