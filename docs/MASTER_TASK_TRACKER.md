@@ -1838,7 +1838,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 
 | ID | 强制验收项 | 状态 | 实施要求 / 验收证据 | 关联现有任务 |
 |---|---|---|---|---|
-| RISK-ACC-01 | 持仓比例不得重复乘 100 | 部分完成（代码修复待本机验收） | 已确认后端 RiskAdvisor.assess() 的 position.weight 口径为百分数（value × 100 / equity）；RiskAdvisorView 主表直接显示该值，但 MinuteStructure.vue 右侧摘要重复乘 100，已修复为直接格式化百分数。修复提交 `37d5aa108d20070e1410d0dfa44ce8c37c5568a6`。仍需核查所有风险百分比字段/组件、补边界测试并用本地真实账户快照核对。 | P4-03、P5-01 |
+| RISK-ACC-01 | 持仓比例不得重复乘 100 | 部分完成（代码与定向断言已提交，待本机验收） | 后端新增明确的 `weight_pct` 百分数口径（value × 100 / equity），保留 `weight` 兼容别名；RiskAdvisorView 和 MinuteStructure 统一消费 `weight_pct`，删除右侧摘要重复乘 100。新增测试断言 40% 与缺失估值时 null。相关提交：`37d5aa1`、`b0148b6`、`96bee0a`、`0a6cd1f`、`742a26c`、`21615a8`。仍需本地 build/pytest 和真实账户快照核对。 | P4-03、P5-01 |
 | RISK-ACC-02 | 休市期间不产生错误行情断流报警 | 未开始（待专项核查） | 使用正式交易日历及交易阶段识别连续交易、午休、集合竞价、盘后、周末和法定节假日；休市期间按最近有效 Bar/报价与数据源规则进入静默/休市状态，不把正常无新 Bar 判为 FAILED；仍需标记数据年龄，不能无限保持 HEALTHY。 | P1-04、P4-03、P5-01 |
 | RISK-ACC-03 | 交易期间行情中断能够及时识别 | 未开始（待专项核查） | 按资产、周期、Provider、交易阶段和预期更新间隔计算 freshness；结合最近尝试/成功、Bar event time、received_at、连续失败次数和 fallback 结果；定义检测延迟、恢复条件和告警去抖。交易时段中断必须在约定 SLA 内降级/失败并阻断依赖该行情的新增风险评估。 | P1-01、P1-04、P4-03 |
 | RISK-ACC-04 | 账户、行情、委托、持仓分别判断数据有效性 | 未开始（待专项核查） | 四类证据分别维护 source、as_of/event_time、received_at、recorded_at、freshness、完整性、冲突和来源状态；不可用一个全局时间或行情状态代替账户/委托/持仓校验。报告逐域给出 OK/STALE/MISSING/PARTIAL/CONFLICTED/INVALID/UNKNOWN 与原因。 | P0-06、P4-01、P4-03 |
@@ -1869,3 +1869,12 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 修复提交：`37d5aa108d20070e1410d0dfa44ce8c37c5568a6`（仅修改展示表达式，未改后端计算口径）。
 - **仍未验收：** 未运行前端 build/测试；需用户拉取 main 后检查持仓表与右侧摘要一致，使用本地真实账户数据核对 77.62% 等值，并补充 0、null、边界值测试。RISK-ACC-01 暂为部分完成，不得关闭。
 - 同一轮静态审计确认 `risk_advisor.py` 对行情、账户快照和持仓估值均采用统一 180 秒阈值；前端交易时段仅为本地时钟推算，不能用于后端门禁。RISK-ACC-02/03/04 后续需先审计交易日历、数据源预期更新间隔及各类快照语义，再修改规则。
+
+
+**2026-12-28 RISK-ACC-01 百分比契约统一补充：**
+
+- 后端位置风险字段新增 `weight_pct`，语义固定为 0–100 的百分数；例如 `77.62` 即 77.62%。保留旧 `weight` 作为兼容别名，避免未盘点调用方破坏。
+- 前端 `RiskReport` 类型声明 `weight_pct`，持仓排序、最大持仓 KPI、持仓表、MinuteStructure 右侧摘要全部改用该字段；不再由组件猜测单位或再次乘 100。
+- `tests/test_risk_advisor.py` 增加真实服务 DTO 的百分数与 null 断言。
+- 相关 main 提交：`37d5aa108d20070e1410d0dfa44ce8c37c5568a6`、`b0148b668e24f5102ed612223ed6136f1384054b`、`96bee0a922984ba466ba99dda0d90b9c0f627dc1`、`0a6cd1f605d26ab2f3aabc107d10a0acf51e1039`、`742a26cfe6cc084fae4c64db632107379bdaba77`、`21615a884f38b4a1c794ffbd4658c1b4b3d8b5be`。
+- 本机 pytest/build/浏览器和真实账户核验均未执行；RISK-ACC-01 仍保持部分完成。
