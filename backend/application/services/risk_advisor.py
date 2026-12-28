@@ -75,7 +75,11 @@ class RiskAdvisor:
             code = p["code"]
             info = data["market"][code]
             tick = info.get("tick") or {}
-            p["name"] = (info.get("profile") or {}).get("name") or tick.get("name") or p.get("name")
+            profile = info.get("profile") or {}
+            p["name"] = profile.get("name") or tick.get("name") or p.get("name")
+            p["stock_code"] = profile.get("stock_code")
+            p["industry"] = profile.get("industry")
+            p["profile_as_of"] = profile.get("updated_at")
             if ledger == "v2_paper":
                 p.update(mark=tick.get("price"), as_of=tick.get("ts"))
             if type(p["quantity"]) is not int or p["quantity"] <= 0:
@@ -168,6 +172,90 @@ class RiskAdvisor:
             except (ValueError, TypeError):
                 p["stop_distance_pct"] = None
         positions.sort(key=lambda p: p["value"] or 0, reverse=True)
+
+        # Aggregate convertible-bond exposure by underlying stock and industry.
+        # These are bond market-value exposures, not look-through equity exposures.
+        known_value = sum(Decimal(str(p["value"])) for p in positions if p.get("value") is not None)
+        stock_groups, industry_groups = {}, {}
+        unmapped_stock_value = Decimal(0)
+        unmapped_industry_value = Decimal(0)
+        unknown_value_count = sum(1 for p in positions if p.get("value") is None)
+        for p in positions:
+            amount = Decimal(str(p["value"])) if p.get("value") is not None else None
+            if amount is None:
+                continue
+            stock_code = str(p.get("stock_code") or "").strip()
+            industry = str(p.get("industry") or "").strip()
+            if stock_code:
+                group = stock_groups.setdefault(stock_code, {
+                    "stock_code": stock_code, "industry": industry or None,
+                    "value": Decimal(0), "bond_codes": [], "profile_as_of": p.get("profile_as_of"),
+                    "mapping_conflict": False,
+                })
+                group["value"] += amount
+                group["bond_codes"].append(p["code"])
+                if industry and group["industry"] and industry != group["industry"]:
+                    group["mapping_conflict"] = True
+                elif industry and not group["industry"]:
+                    group["industry"] = industry
+                if not group["profile_as_of"] or (p.get("profile_as_of") and p["profile_as_of"] > group["profile_as_of"]):
+                    group["profile_as_of"] = p.get("profile_as_of")
+            else:
+                unmapped_stock_value += amount
+            if industry:
+                group = industry_groups.setdefault(industry, {
+                    "industry": industry, "value": Decimal(0), "stock_codes": [], "bond_codes": [],
+                })
+                group["value"] += amount
+                if stock_code and stock_code not in group["stock_codes"]:
+                    group["stock_codes"].append(stock_code)
+                group["bond_codes"].append(p["code"])
+            else:
+                unmapped_industry_value += amount
+
+        def exposure_rows(groups, key):
+            output = []
+            for group in groups.values():
+                row = {**group, "value": float(group["value"]),
+                       "weight_pct": float(group["value"] * 100 / equity)
+                       if equity and group["value"] is not None else None}
+                row[key] = group[key]
+                output.append(row)
+            return sorted(output, key=lambda row: row["value"], reverse=True)
+
+        mapping_known = known_value > 0 or not positions
+        stock_coverage = (float((known_value - unmapped_stock_value) * 100 / known_value)
+                          if known_value > 0 else (100.0 if not positions else None))
+        industry_coverage = (float((known_value - unmapped_industry_value) * 100 / known_value)
+                             if known_value > 0 else (100.0 if not positions else None))
+        risk_dimensions = {
+            "basis": "convertible_bond_market_value_grouped_by_current_underlying_profile",
+            "as_of": now.isoformat(),
+            "stock": {
+                "status": "UNKNOWN" if unknown_value_count else ("PARTIAL" if unmapped_stock_value else "COMPLETE"),
+                "coverage_pct": stock_coverage,
+                "mapped_value": float(known_value - unmapped_stock_value),
+                "unmapped_value": float(unmapped_stock_value),
+                "groups": exposure_rows(stock_groups, "stock_code"),
+            },
+            "industry": {
+                "status": "UNKNOWN" if unknown_value_count else ("PARTIAL" if unmapped_industry_value else "COMPLETE"),
+                "coverage_pct": industry_coverage,
+                "mapped_value": float(known_value - unmapped_industry_value),
+                "unmapped_value": float(unmapped_industry_value),
+                "groups": exposure_rows(industry_groups, "industry"),
+            },
+            "unknown_value_positions": unknown_value_count,
+        }
+        if positions and (unmapped_stock_value > 0 or unmapped_industry_value > 0 or unknown_value_count):
+            issue("UNDERLYING_MAPPING", "部分持仓缺少可核验的正股或行业映射，组合关联分析不完整",
+                  "补齐转债正股代码和行业档案；未知部分不得视为分散风险",
+                  "bond_profile", {
+                      "unmapped_stock_value": float(unmapped_stock_value),
+                      "unmapped_industry_value": float(unmapped_industry_value),
+                      "unknown_value_positions": unknown_value_count,
+                  }, "全部有效持仓均有正股及行业映射", decision="DATA_UNAVAILABLE")
+
         if not results:
             issue("SCOPE", "本次只核对账本余额和预留", "输入标的进行买入试算，交易资格仍需单独核验"
                   if manual else "运行策略前核对行情及执行状态", ledger, decision="WARN")
@@ -178,7 +266,10 @@ class RiskAdvisor:
                     entry_permission="BLOCKED_DATA" if market_data_blocked else "NOT_GRANTED",
                     market_data_health=health_snapshot,
                     metrics=dict(equity=equity, available_cash=available, frozen_cash=frozen,
-                                 position_value=value, exposure=exposure, day_pnl=account.get("day_pnl")),
+                                 position_value=value, exposure=exposure, day_pnl=account.get("day_pnl"),
+                                 stock_mapping_coverage_pct=stock_coverage,
+                                 industry_mapping_coverage_pct=industry_coverage),
+                    risk_dimensions=risk_dimensions,
                     positions=positions, orders=None if live else orders, market=data["market"], trial=trial)
 
     @staticmethod
