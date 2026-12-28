@@ -2048,3 +2048,18 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 提交：脚本 `2096888ffe64cffe0569d6ad24547a93838e2300`；本跟踪记录为后续提交。
 - **状态仍为部分完成/待本机连续采样**：工具提交不代表 Provider 时间语义通过。采样后仍需验证字段时区、精度、是否随报价更新、盘中/收盘行为和不同 Provider 时间口径；在证据通过前禁止映射为 exchange_ts。
 - 本轮未运行 pytest、前端 build、CI/Actions；未执行 DDL、数据库迁移或在线数据库写入。
+
+
+### RISK-P0-02A 连续采样证据补充（2026-12-28）
+
+用户在 Windows 本机成功执行：
+`python scripts/diagnostics/sample_provider_snapshot_timestamps.py --code 113712 --rounds 3 --interval 30`。
+
+- 三轮 Sina/Tencent 请求全部成功；采样窗口为上海时间 17:06:23—17:07:30，处于正常交易时段之外。
+- Sina 原始字段 [30]/[31] 三轮均为 `2026-12-28 15:00:01`；Tencent 原始字段 [30] 三轮均为 `20261228161452`。
+- 三轮价格均为 196.528；Sina 成交量/成交额原始值均为 16016940 / 3000949939.000；Tencent 对应原始值均为 1601694 / 300095（万元字段）。
+- 两个时间字段按原样解析相差 1 小时 14 分 51 秒；两者均不是本轮 HTTP 接收时间。收盘后 30 秒轮询未观察到字段或报价变化。
+- 证据边界：这是收盘后静态快照证据，不能推断盘中刷新行为，也不能确认时间字段是交易所成交时间、行情快照生成时间或上游更新时间；不能用固定时区偏移强行对齐。
+- 当前处置：Sina/Tencent 原始时间字段继续标记为 RAW/UNVERIFIED；不得映射为 exchange_ts。market_tick.ts 仍仅为本地记录时间。EastMoney 仍待单独重试。
+- 下一步：安排正常交易日盘中采样（至少覆盖开盘后、连续交易中段、午后和收盘附近），同时观察时间字段、价格、成交量/额是否变化；再结合 Provider 官方/实现语义确认字段含义。若无法证明事件时间语义，统一契约应明确标为 provider_snapshot_time 或 source_update_time，而不是 exchange_ts。
+- 本次只更新证据记录；未修改业务代码、数据库、风险阈值；未运行 pytest、前端 build、CI/Actions。
