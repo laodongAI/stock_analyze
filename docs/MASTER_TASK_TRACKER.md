@@ -2436,3 +2436,6 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `frontend/src/api/http.ts` 对旧 `/cb5m/shadow/advance` 的 HTTP 410 给出明确迁移提示；没有为410增加重试。
 - 本批直接提交 main，未运行 npm build、pytest 或 GitHub Actions；需用户本机验收。另需检查后端是否已部署包含三个 Shadow API 的同一 main 版本。
 - 提交：`05edf112f151be44f38b81f5da55fb6bba0e48df`（API client）、`0a6e5f216f0713051f1ae17c3c8e9b523dbeeafc`（页面）、`b87e466a5a9214f0264d62b34976ee1b439cb46c`（路由）、`f378e53b3c5a538ade2f615cc4f576b4488e2536`（导航）、`f726cdea1f9acb7145f9aa16676fe467d5bcd003`（410提示）。
+
+- 页面静态复核修正：旧 V1 探测返回的真实语义是 `LEGACY_BAR_TIME_ONLY`，前端现按该值原样展示；未执行扫描时语义显示 UNKNOWN。切换两池时清空上一池扫描结果，避免把一个池的 scan 结果误显示在另一个池。
+- 补充提交：`a2b0ffa2088d66b7e7d8857210f758e8c1b83c08`（旧 Bar 时间语义标签）、`c4f05ffee34ffd6644978f2a7825ce91dc2150de`（切池清空 scan 结果）。
