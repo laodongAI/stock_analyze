@@ -55,7 +55,8 @@ class CB5MShadowService:
             bar_index=observation.bar_index, bar_timestamp=observation.bar_timestamp,
             event_metadata=event_metadata,
         )
-        return CB5MShadowResult(transition.state, next_revision, transition, True)
+        latest_state, latest_revision = self.get_state(identity)
+        return CB5MShadowResult(latest_state, latest_revision, transition, True)
 
     def list_events(self, identity: CB5MState, *, limit: int = 100) -> list[dict[str, Any]]:
         return self._repository.list_events(identity, limit=limit)
