@@ -2636,3 +2636,26 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 既有 `CB5MShadowView.vue` 和 `cb5mShadow.ts` 继续复用；未新增后端 API。
 - 四个安全开关保持关闭：feature evaluation、live signal、execution authorization、order submission。
 - 本轮未运行 pytest、npm build 或 GitHub Actions；需用户本机拉取后执行定向测试和前端 build。
+
+
+### 第二批 15m 入场证据与第三批 CB5M Shadow 统计（2026-12-28，开发中）
+
+**第二批：15m 入场门禁（诊断层第一阶段）**
+- 新增 `backend/strategy_v2/application/cb15m_entry_gate.py`：从已结束 15m Bar 的只读查询结果提取 OHLCV、MACD、KDJ、量能比值；缺失指标列明缺口。
+- 新增只读 API `GET /api/v1/risk/entry-gate/15m/{code}`，复用既有 `intraday_inputs`，不接收客户端伪造的 Provider、风险快照或准入字段。
+- 15m 当前 V1 K线只证明本地已结束 Bar，不能证明供应商契约、交易所事件时间、PIT 正股映射、独立强赎/流动性/账户风险。故即使指标可计算，`data_status=PARTIAL`、`decision=UNKNOWN`；数据不可读时仍 UNKNOWN。
+- `EntryGate15mCard.vue` 增加可转债代码输入和只读读取按钮；展示指标和缺失证据，不提供 ALLOW，不调用买入接口。
+- 新增 `tests/test_cb15m_entry_gate.py` 覆盖指标诊断、未认证时间语义、接口失败降级。
+- **未完成项**：真实且经过审核的 15m Provider contract、交易所事件时间、PIT 正股映射、独立债券风险快照、账户风险预算和可版本化准入规则仍未接入。当前交付是可观测诊断，不是可用的买入准入，也不应显示为通过。
+
+**第三批：CB5M Shadow 统计（证据完整性第一阶段）**
+- 强化 `cb5m_shadow_gate_evaluator.py`：只有带批次 ID 且带时区的有效 exchange_ts 才进入有效触发样本和审计追溯率；缺少/非法硬过滤覆盖率的任一 SIGNAL 会使覆盖率 UNKNOWN，而不是从有值子集计算。
+- MFE/MAE 只统计已完成的评估窗口；无效/缺失的假突破分类单独计数，且未分类的已完成评估使假突破率 UNKNOWN、Gate 不通过。
+- 增加配对合成进出场成本展示：合成成交价已包含模型点差与滑点，费用后收益只再扣双边费用，避免重复扣减；明确展示点差后费用前期望、往返点差/滑点/费用及胜负笔数。
+- Shadow 页面同步展示成本拆分和未分类评估数；新增回归覆盖无时区时间、覆盖率缺失、未完成窗口、假突破未分类及配对成本重建。
+- 既有经济性 Gate 仍要求策略数据中导入版本化收益门槛；未导入门槛时不能 PASS。样本数、早盘/午后覆盖、风险过滤、审计链和收益条件仍按既有 Gate 逐项校验。
+
+**安全边界与验证**
+- `feature_evaluation_wired=false`、`live_signal_eligible=false`、`execution_authorized=false`、`order_submission=false`。
+- 未改真实订单路径；未启用自动买卖；未执行数据库 DDL、迁移或策略数据导入。
+- 本轮未运行 pytest、npm build 或 GitHub Actions。上述代码和测试需用户本机复测；未通过前不标记第二、第三批验收完成。
