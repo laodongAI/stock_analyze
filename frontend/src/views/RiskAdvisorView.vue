@@ -575,6 +575,15 @@ h2 { font-size:16px; }
 .meta { margin:10px 0; }
 .panel { background:var(--el-bg-color); border:1px solid var(--el-border-color-lighter); border-radius:9px; padding:14px 18px; }
 .panel { margin-top:14px; }
+.dimension-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:12px; }
+.dimension-grid > article { min-width:0; padding:10px 12px; border:1px solid var(--el-border-color-lighter); border-radius:7px; }
+.dimension-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.dimension-row { display:grid; grid-template-columns:minmax(90px,1fr) auto; gap:2px 10px; padding:7px 0; border-bottom:1px solid var(--el-border-color-lighter); }
+.dimension-row > span { font-weight:600; }
+.dimension-row > span small { font-weight:400; }
+.dimension-row > small { grid-column:1 / -1; }
+.dimension-foot { display:block; margin-top:10px; }
+@media(max-width:760px) { .dimension-grid { grid-template-columns:1fr; } }
 .scroll { overflow:auto; }
 table { width:100%; white-space:nowrap; border-collapse:collapse; margin-top:12px; }
 td,th { padding:9px 12px; text-align:right; border-bottom:1px solid var(--el-border-color-lighter); }
