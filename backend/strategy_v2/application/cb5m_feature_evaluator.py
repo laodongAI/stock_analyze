@@ -44,6 +44,8 @@ def _timestamp(value: Any, field: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{field}_must_be_timezone_aware")
+    if field in {"exchange_ts", "ingested_ts", "stock_exchange_ts"} and parsed.utcoffset().total_seconds() != 0:
+        raise ValueError(f"{field}_must_be_utc")
     return parsed
 
 
@@ -130,6 +132,8 @@ def evaluate_cb5m_features(
             raise ValueError("SOURCE_BATCH_MISMATCH")
         if len({row["source_provider"] for row in bars}) != 1:
             raise ValueError("SOURCE_PROVIDER_MISMATCH")
+        if not all(str(row["source_provider"]).strip() and str(row["source_batch_id"]).strip() for row in bars):
+            raise ValueError("SOURCE_PROVIDER_OR_BATCH_MISSING")
 
         last_bar, event_ts, ingest_ts = bars[-1], times[-1], ingested[-1]
         event_age = (now_utc.astimezone(ZoneInfo("UTC")) -
@@ -138,6 +142,10 @@ def evaluate_cb5m_features(
             raise ValueError("FUTURE_EXCHANGE_TIMESTAMP")
         if event_age > max_event_age_seconds:
             raise ValueError("STALE_ALERT")
+        ingest_lag = (ingest_ts - event_ts).total_seconds()
+        if ingest_lag < 0:
+            raise ValueError("INGEST_BEFORE_EXCHANGE_EVENT")
+        features["ingest_lag_seconds"] = ingest_lag
         if event_ts.astimezone(_SHANGHAI).date() != now_utc.astimezone(_SHANGHAI).date():
             raise ValueError("BAR_NOT_CURRENT_SESSION_DATE")
 
@@ -165,10 +173,18 @@ def evaluate_cb5m_features(
             "breakout_bar_low_5m": lows[-1],
         })
 
-        stock_by_ts = {
-            _timestamp(row["exchange_ts"], "stock_exchange_ts"): row
-            for row in stock_bars if row.get("completed") is True
-        }
+        stock_by_ts = {}
+        for row in stock_bars:
+            if row.get("completed") is not True:
+                continue
+            for required in ("exchange_ts", "ingested_ts", "source_provider", "source_batch_id", "time_semantics", "open", "close"):
+                if row.get(required) in (None, ""):
+                    raise ValueError("UNDERLYING_BAR_CONTRACT_INCOMPLETE:" + required)
+            stock_event_ts = _timestamp(row["exchange_ts"], "stock_exchange_ts")
+            stock_ingested_ts = _timestamp(row["ingested_ts"], "ingested_ts")
+            if stock_ingested_ts < stock_event_ts:
+                raise ValueError("UNDERLYING_INGEST_BEFORE_EVENT")
+            stock_by_ts[stock_event_ts] = row
         stock_bar = stock_by_ts.get(event_ts)
         if stock_bar is None:
             raise ValueError("UNDERLYING_5M_BAR_NOT_TIME_ALIGNED")
@@ -180,6 +196,12 @@ def evaluate_cb5m_features(
         stock_confirm = stock_change > 0
 
         local_bar_time = event_ts.astimezone(_SHANGHAI).time()
+        if time(11, 30) <= local_bar_time < time(13, 0):
+            reasons.append("LUNCH_BREAK")
+        if session_state == "MORNING_SESSION" and not (time(9, 30) <= local_bar_time <= time(11, 30)):
+            reasons.append("SESSION_TIMESTAMP_MISMATCH")
+        if session_state == "AFTERNOON_SESSION" and not (time(13, 0) <= local_bar_time <= time(15, 0)):
+            reasons.append("SESSION_TIMESTAMP_MISMATCH")
         cutoff = time.fromisoformat(strategy_config.new_trigger_cutoff_local)
         if local_bar_time < time(9, 45) or local_bar_time > time(14, 30) or local_bar_time > cutoff:
             reasons.append("OUTSIDE_CB5M_TRIGGER_WINDOW")
@@ -203,6 +225,8 @@ def evaluate_cb5m_features(
         gate_status = risk_assessment.get("status")
         if gate_status != "PASS":
             reasons.append("SERVER_RISK_GATE_" + str(gate_status or "UNKNOWN"))
+        if not str(risk_assessment.get("assessment_id") or "").strip():
+            reasons.append("RISK_ASSESSMENT_ID_MISSING")
         risk_gate = GateStatus.PASS if not reasons else GateStatus.BLOCKED
 
         config = strategy_config
