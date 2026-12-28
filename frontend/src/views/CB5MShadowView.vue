@@ -166,7 +166,7 @@ onMounted(() => { void refreshOverview(); });
       </div>
     </div>
 
-    <el-alert type="warning" :closable="false" show-icon class="safety-banner">
+    <el-alert type="info" :closable="false" show-icon class="safety-banner">
       EastMoney Bar 结束时间目前仅为 VENDOR_BAR_END_CANDIDATE / UNVERIFIED，不是已审核 EXCHANGE_EVENT；本页面不会将候选时间升级为交易所事件时间，也不会开放快捷交易。
     </el-alert>
 
