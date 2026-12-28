@@ -138,6 +138,29 @@ class CB5MReplayScheduler:
                 "result_event_id": event_id,
                 "round_trip_executable": result.get("round_trip_executable", False),
             }
+    def run_forever(
+        self, *, worker_id: str, context_loader: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
+        stop_event: Any, poll_interval_seconds: float = 2.0,
+        lease_seconds: int = 30, retry_after_seconds: int = 30,
+        max_attempts: int = 20,
+    ) -> None:
+        """Dedicated worker loop; claim/database failures are isolated from the caller."""
+        if poll_interval_seconds <= 0:
+            raise ValueError("poll_interval_seconds_must_be_positive")
+        while not stop_event.is_set():
+            try:
+                result = self.run_once(
+                    worker_id=worker_id, context_loader=context_loader,
+                    lease_seconds=lease_seconds,
+                    retry_after_seconds=retry_after_seconds,
+                    max_attempts=max_attempts,
+                )
+                if result.get("status") == "IDLE":
+                    stop_event.wait(poll_interval_seconds)
+            except Exception:
+                # A transient claim/read error must not terminate this worker thread.
+                stop_event.wait(min(max(poll_interval_seconds, 1.0), 30.0))
+
         except Exception as exc:
             try:
                 status = self._repository.reschedule(
