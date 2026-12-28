@@ -1,0 +1,149 @@
+"""Per-pool CB5M Shadow Gate report; missing evidence never passes a gate."""
+from __future__ import annotations
+
+from datetime import datetime
+from statistics import median
+from typing import Any, Mapping, Sequence
+from zoneinfo import ZoneInfo
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+_POOLS = ("LINKAGE_CORE", "SPECULATIVE_GAMBLE")
+
+
+def _percentile(values: Sequence[float], percentile: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(float(value) for value in values)
+    position = (len(ordered) - 1) * percentile
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+def _parse_exchange_ts(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        return None
+    return stamp.astimezone(_SHANGHAI)
+
+
+def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Evaluate sample, session-window, stale-leak, audit and available outcome evidence.
+
+    Sample requirement preserves the agreed OR: 10 distinct trading days OR 150
+    triggered signals, but both required intraday windows must be represented.
+    Profitability is NOT_EVALUABLE until a paired synthetic exit/fill exists.
+    """
+    reports: dict[str, Any] = {}
+    for pool in _POOLS:
+        pool_events = [row for row in events if row.get("pool_tier") == pool]
+        signals = [row for row in pool_events if row.get("event_type") == "SIGNAL"]
+        evaluations = [row for row in pool_events if row.get("event_type") == "EVALUATION"]
+        triggered = [
+            row for row in signals
+            if bool((row.get("payload") or {}).get("triggered"))
+        ]
+        stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in signals]
+        dated = [stamp for stamp in stamps if stamp is not None]
+        trading_days = {stamp.date().isoformat() for stamp in dated}
+        morning = any(
+            stamp.hour == 9 and 45 <= stamp.minute <= 59
+            or stamp.hour == 10 and stamp.minute <= 30
+            for stamp in dated
+        )
+        afternoon = any(
+            stamp.hour == 13 and 30 <= stamp.minute <= 59
+            or stamp.hour == 14 and stamp.minute <= 30
+            for stamp in dated
+        )
+        stale_leaks = sum(
+            1 for row in triggered
+            if (row.get("payload") or {}).get("freshness_status")
+            in {"UNKNOWN", "STALE_ALERT", "REPLAY_STUCK"}
+        )
+        traceable = sum(
+            1 for row in signals
+            if row.get("source_batch_id") and row.get("exchange_ts")
+        )
+        traceability_pct = (
+            traceable * 100.0 / len(signals) if signals else 0.0
+        )
+        hard_filter_values = [
+            float((row.get("payload") or {})["hard_filter_coverage_pct"])
+            for row in signals
+            if (row.get("payload") or {}).get("hard_filter_coverage_pct") is not None
+        ]
+        hard_filter_coverage = (
+            min(hard_filter_values) if hard_filter_values else None
+        )
+        eval_payloads = [row.get("payload") or {} for row in evaluations]
+        false_types = [
+            row.get("false_breakout_type") for row in eval_payloads
+            if row.get("completed") and row.get("false_breakout_type") not in {None, "PENDING"}
+        ]
+        false_breakout_rate = (
+            sum(value != "NONE" for value in false_types) * 100.0 / len(false_types)
+            if false_types else None
+        )
+        mfe30 = [
+            float(row["mfe_30m_pct"]) for row in eval_payloads
+            if row.get("mfe_30m_pct") is not None
+        ]
+        mae30 = [
+            float(row["mae_30m_pct"]) for row in eval_payloads
+            if row.get("mae_30m_pct") is not None
+        ]
+        sample_ok = len(trading_days) >= 10 or len(triggered) >= 150
+        windows_ok = morning and afternoon
+        stale_ok = stale_leaks == 0
+        audit_ok = bool(signals) and traceability_pct == 100.0
+        hard_filter_ok = hard_filter_coverage is not None and hard_filter_coverage >= 99.0
+        economics_status = "NOT_EVALUABLE"
+        gate_checks = {
+            "sample_threshold": sample_ok,
+            "morning_window_coverage": morning,
+            "afternoon_window_coverage": afternoon,
+            "stale_leak_zero": stale_ok,
+            "audit_traceability_100pct": audit_ok,
+            "hard_filter_coverage_ge_99pct": hard_filter_ok,
+            "slippage_adjusted_economics": False,
+        }
+        passed = all(gate_checks.values())
+        reports[pool] = {
+            "pool_tier": pool,
+            "status": "PASS" if passed else "PENDING_OR_BLOCKED",
+            "signal_count": len(signals),
+            "triggered_signal_count": len(triggered),
+            "distinct_exchange_trading_days": len(trading_days),
+            "sample_threshold_rule": "10 trading days OR 150 triggered signals",
+            "morning_window_covered": morning,
+            "afternoon_window_covered": afternoon,
+            "stale_leak_cnt": stale_leaks,
+            "audit_traceability_pct": traceability_pct,
+            "hard_filter_coverage_pct": hard_filter_coverage,
+            "false_breakout_rate_pct": false_breakout_rate,
+            "mfe_30m_p50_pct": median(mfe30) if mfe30 else None,
+            "mfe_30m_p25_pct": _percentile(mfe30, 0.25),
+            "mae_30m_p50_pct": median(mae30) if mae30 else None,
+            "mae_30m_p90_pct": _percentile(mae30, 0.90),
+            "slippage_adjusted_economics_status": economics_status,
+            "gate_checks": gate_checks,
+            "missing_evidence": [
+                key for key, value in gate_checks.items() if not value
+            ],
+        }
+    return {
+        "mode": "SHADOW",
+        "order_submission": False,
+        "overall_status": "PASS" if all(row["status"] == "PASS" for row in reports.values()) else "PENDING_OR_BLOCKED",
+        "pools": reports,
+    }
+
+
+__all__ = ["evaluate_cb5m_shadow_gate"]
