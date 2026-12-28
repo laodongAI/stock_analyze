@@ -80,9 +80,33 @@ def test_replay_scheduler_completes_only_after_pipeline_appends_evaluation(tmp_p
 
     pipeline = Pipeline()
     scheduler = CB5MReplayScheduler(repository, pipeline)
+    def load_context(task):
+        bars = []
+        for index in range(6):
+            exchange_ts = now + timedelta(minutes=5 * (index + 1))
+            bars.append({
+                "symbol": "123456",
+                "exchange_ts": exchange_ts.isoformat(),
+                "ingested_ts": (exchange_ts + timedelta(seconds=2)).isoformat(),
+                "source_provider": "provider-a", "source_batch_id": f"batch-{index}",
+                "provider_contract_status": "VERIFIED",
+                "provider_contract_version": "provider-a-v1",
+                "provider_evidence_id": f"bond-evidence-{index}",
+                "time_semantics": "EXCHANGE_EVENT",
+                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5,
+                "volume": 1000.0, "completed": True,
+                "volume_source": "provider-a", "volume_unit": "手",
+                "volume_mode": "per_bar", "volume_period": "5",
+                "underlying_provider_contract_status": "VERIFIED",
+                "underlying_provider_contract_version": "stock-v1",
+                "underlying_provider_evidence_id": f"stock-evidence-{index}",
+                "underlying_exchange_ts": exchange_ts.isoformat(),
+                "underlying_change_pct": 0.2,
+            })
+        return {"bars_after_trigger": bars}
+
     result = scheduler.run_once(
-        worker_id="replay-worker",
-        context_loader=lambda task: {"bars_after_trigger": [{"completed": True}] * 6},
+        worker_id="replay-worker", context_loader=load_context,
         now_utc=now + timedelta(seconds=1),
     )
     assert result["status"] == "COMPLETED"
