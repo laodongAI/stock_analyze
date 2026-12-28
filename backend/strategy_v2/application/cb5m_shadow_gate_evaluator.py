@@ -11,6 +11,19 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _POOLS = ("LINKAGE_CORE", "SPECULATIVE_GAMBLE")
 
 
+def _finite_metric(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
+
+
+def _safe_pct(value: Any) -> float | None:
+    number = _finite_metric(value)
+    return number if number is not None and 0.0 <= number <= 100.0 else None
+
+
 def _percentile(values: Sequence[float], percentile: float) -> float | None:
     if not values:
         return None
@@ -55,7 +68,8 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             if (row.get("payload") or {}).get("freshness_status") == "FRESH"
             and (row.get("payload") or {}).get("data_completeness") == "FULL"
             and (row.get("payload") or {}).get("risk_gate_result") == "PASS"
-            and row.get("source_batch_id") and row.get("exchange_ts")
+            and bool(row.get("source_batch_id"))
+            and _parse_exchange_ts(row.get("exchange_ts")) is not None
         ]
         stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in valid_triggered]
         dated = [stamp for stamp in stamps if stamp is not None]
@@ -77,18 +91,22 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
         )
         traceable = sum(
             1 for row in signals
-            if row.get("source_batch_id") and row.get("exchange_ts")
+            if bool(row.get("source_batch_id"))
+            and _parse_exchange_ts(row.get("exchange_ts")) is not None
         )
         traceability_pct = (
             traceable * 100.0 / len(signals) if signals else 0.0
         )
         hard_filter_values = [
-            float((row.get("payload") or {})["hard_filter_coverage_pct"])
+            _safe_pct((row.get("payload") or {}).get("hard_filter_coverage_pct"))
             for row in signals
-            if (row.get("payload") or {}).get("hard_filter_coverage_pct") is not None
         ]
+        # Missing/invalid coverage on even one signal is a coverage gap, not
+        # permission to calculate 100% from the subset that reported a value.
         hard_filter_coverage = (
-            min(hard_filter_values) if hard_filter_values else None
+            min(hard_filter_values)
+            if signals and all(value is not None for value in hard_filter_values)
+            else None
         )
         eval_payloads = [row.get("payload") or {} for row in evaluations]
         false_types = [
@@ -103,13 +121,16 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             kind: sum(value == kind for value in false_types)
             for kind in ("STRUCT", "FADE", "NO_FOLLOW")
         }
+        completed_evaluations = [
+            payload for payload in eval_payloads if payload.get("completed") is True
+        ]
         mfe30 = [
-            float(row["mfe_30m_pct"]) for row in eval_payloads
-            if row.get("mfe_30m_pct") is not None
+            value for payload in completed_evaluations
+            if (value := _finite_metric(payload.get("mfe_30m_pct"))) is not None
         ]
         mae30 = [
-            float(row["mae_30m_pct"]) for row in eval_payloads
-            if row.get("mae_30m_pct") is not None
+            value for payload in completed_evaluations
+            if (value := _finite_metric(payload.get("mae_30m_pct"))) is not None
         ]
         sample_ok = len(trading_days) >= 10 or len(valid_triggered) >= 150
         windows_ok = morning and afternoon
@@ -237,6 +258,11 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "slippage_adjusted_economics_status": economics_status,
             "slippage_adjusted_win_rate_pct": win_rate,
             "expectancy_after_costs_pct": expectancy,
+            # Synthetic execution prices already embed half-spread and modeled
+            # slippage. This is before fees, not a raw market-price gross return.
+            "expectancy_before_fees_after_spread_slippage_pct": (
+                sum(gross_returns) / round_trip_count if round_trip_count else None
+            ),
             "gross_expectancy_after_spread_slippage_pct": (
                 sum(gross_returns) / round_trip_count if round_trip_count else None
             ),
