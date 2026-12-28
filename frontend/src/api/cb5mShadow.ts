@@ -1,0 +1,96 @@
+import { apiGet } from "@/api/http";
+
+export type CB5MPool = "LINKAGE_CORE" | "SPECULATIVE_GAMBLE";
+export interface CB5MShadowEvent {
+  event_id?: string;
+  event_type?: string;
+  signal_id?: string | null;
+  pool_tier?: CB5MPool | string | null;
+  strategy_version?: string | null;
+  source_batch_id?: string | null;
+  exchange_ts?: string | null;
+  payload?: Record<string, unknown>;
+}
+export interface CB5MPoolGate {
+  pool_tier?: string;
+  status?: string;
+  signal_count?: number;
+  triggered_signal_count?: number;
+  valid_triggered_signal_count?: number;
+  distinct_exchange_trading_days?: number;
+  morning_window_covered?: boolean;
+  afternoon_window_covered?: boolean;
+  stale_leak_cnt?: number;
+  audit_traceability_pct?: number | null;
+  hard_filter_coverage_pct?: number | null;
+  false_breakout_rate_pct?: number | null;
+  false_breakout_counts?: Record<string, number>;
+  mfe_30m_p50_pct?: number | null;
+  mfe_30m_p25_pct?: number | null;
+  mae_30m_p50_pct?: number | null;
+  mae_30m_p90_pct?: number | null;
+  slippage_adjusted_economics_status?: string;
+  slippage_adjusted_win_rate_pct?: number | null;
+  expectancy_after_costs_pct?: number | null;
+  round_trip_sample_count?: number;
+  economics_missing_reason?: string | null;
+  gate_checks?: Record<string, boolean>;
+  missing_evidence?: string[];
+}
+export interface CB5MGateResponse {
+  ok?: boolean;
+  mode?: string;
+  order_submission?: boolean;
+  overall_status?: string;
+  events_scanned?: number;
+  event_scan_limit?: number;
+  truncated_possible?: boolean;
+  pools?: Partial<Record<CB5MPool, CB5MPoolGate>>;
+}
+export interface CB5MEvidenceResponse {
+  ok?: boolean;
+  mode?: string;
+  order_submission?: boolean;
+  count?: number;
+  events?: CB5MShadowEvent[];
+}
+export interface CB5MScanResponse {
+  ok?: boolean;
+  mode?: string;
+  order_submission?: boolean;
+  execution_authorized_snapshot?: boolean;
+  signal_id?: string;
+  signal_event_written?: boolean;
+  transition_persisted?: boolean;
+  transition?: Record<string, unknown>;
+  freshness_status?: string;
+  data_completeness?: string;
+  risk_gate_result?: string;
+  blocked_reasons?: string[];
+  source_batch_id?: string | null;
+  exchange_ts?: string | null;
+  replay_tasks_scheduled?: number;
+  replay_schedule_errors?: string[];
+  market_data_probe?: Record<string, unknown>;
+  next_gate?: string;
+  [key: string]: unknown;
+}
+
+export function fetchCB5MGate() {
+  return apiGet<CB5MGateResponse>("/api/v2/strategy/cb5m/shadow/gate");
+}
+export function fetchCB5MEvidence(limit = 200) {
+  return apiGet<CB5MEvidenceResponse>(`/api/v2/strategy/cb5m/shadow/evidence?limit=${limit}`);
+}
+export function scanCB5MSymbol(input: {
+  symbol: string; strategyId: string; strategyVersion: number; pool: CB5MPool;
+}) {
+  const query = new URLSearchParams({
+    strategy_id: input.strategyId,
+    strategy_version: String(input.strategyVersion),
+    pool_tier: input.pool,
+  });
+  return apiGet<CB5MScanResponse>(
+    `/api/v2/strategy/cb5m/shadow/scan/${encodeURIComponent(input.symbol)}?${query.toString()}`,
+  );
+}
