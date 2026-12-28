@@ -185,7 +185,12 @@ class CB5MScanReadinessService:
                         raise ValueError("UNDERLYING_5M_BAR_NOT_TIME_ALIGNED")
                     if stock_row.get("time_semantics") != "VENDOR_BAR_END_CANDIDATE":
                         raise ValueError("UNDERLYING_TIME_SEMANTICS_UNVERIFIED")
-                    if stock_row.get("source_provider") != provider_health.get("provider_id"):
+                    if (
+                        stock_row.get("source_provider") != provider_health.get("provider_id")
+                        or stock_row.get("provider_contract_version") != provider_health.get("contract_version")
+                        or stock_row.get("provider_contract_status") != "UNVERIFIED"
+                        or stock_row.get("source_batch_id") != bond_row.get("source_batch_id")
+                    ):
                         raise ValueError("UNDERLYING_PROVIDER_IDENTITY_MISMATCH")
                     if stock_row.get("completed") is not True:
                         raise ValueError("UNDERLYING_BAR_INCOMPLETE")

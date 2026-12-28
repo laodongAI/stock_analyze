@@ -1065,7 +1065,7 @@ def scan_cb5m_shadow_from_server(
             stock_bars=paired.get("stock_bars") or (),
             underlying_code=underlying_code, session_state="UNKNOWN",
             calendar_verified=False,
-            server_risk_assessment={"status": "UNKNOWN"},
+            server_risk_assessment={},
             now_utc=now, pool_tier=pool_tier,
             premium_pct=None, st_or_delist_risk=None,
             call_status=None, liquidity_gate=None,

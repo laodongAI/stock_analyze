@@ -56,6 +56,10 @@ class CB5MMarketDataProvider:
                 values[field] = value
             if values["high"] < max(values["open"], values["close"]) or values["low"] > min(values["open"], values["close"]) or values["high"] < values["low"]:
                 raise ValueError("EASTMONEY_5M_OHLC_INCONSISTENT")
+            # The upstream label is accepted only as a vendor candidate. A bar
+            # is considered complete only after its labeled end time has passed.
+            if event_ts > ingested_ts:
+                continue
             rows.append({
                 "symbol": code,
                 "exchange_ts": event_ts.isoformat(),
