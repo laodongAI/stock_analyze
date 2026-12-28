@@ -32,6 +32,8 @@ _checkpoint_stop = threading.Event()
 _checkpoint_thread = None
 _v2_paper_stop = threading.Event()
 _v2_paper_thread = None
+_cb5m_replay_stop = threading.Event()
+_cb5m_replay_thread = None
 STARTED_AT = time.time()
 
 
@@ -149,8 +151,6 @@ def _stop_v2_paper_worker(timeout: float = 10.0) -> bool:
     stopped = not _v2_paper_thread.is_alive()
     if stopped:
         _v2_paper_thread = None
-_cb5m_replay_stop = threading.Event()
-_cb5m_replay_thread = None
     return stopped
 
 
