@@ -537,7 +537,11 @@ def test_shadow_gate_calculates_net_economics_from_linked_synthetic_fills():
     assert core["average_round_trip_fee_bps"] == pytest.approx(4.0)
     assert core["average_round_trip_spread_bps"] == pytest.approx(20.0)
     assert core["average_round_trip_slippage_bps"] == pytest.approx(16.0)
-    assert core["gate_checks"]["slippage_adjusted_economics"] is True
+    assert core["gate_checks"]["slippage_adjusted_economics_calculated"] is True
+    # Reporting is enabled, but acceptance stays closed until versioned
+    # profitability thresholds are supplied by the imported strategy asset.
+    assert core["gate_checks"]["slippage_adjusted_economics"] is False
+    assert core["slippage_adjusted_economics_status"] == "CALCULATED_PENDING_VERSIONED_THRESHOLDS"
 
 
 def test_shadow_gate_ignores_unpaired_or_cross_pool_synthetic_exit():
