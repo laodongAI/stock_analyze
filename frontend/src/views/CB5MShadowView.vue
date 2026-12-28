@@ -166,7 +166,7 @@ onMounted(() => { void refreshOverview(); });
     </div>
 
     <el-alert type="warning" :closable="false" show-icon class="safety-banner">
-      未认证交易所 exchange_ts 时，数据状态必须保持 UNKNOWN / LEGACY_INGEST_ONLY；本页面不会将旧 Bar 时间解释为实时触发，也不会开放快捷交易。
+      EastMoney Bar 结束时间目前仅为 VENDOR_BAR_END_CANDIDATE / UNVERIFIED，不是已审核 EXCHANGE_EVENT；本页面不会将候选时间升级为交易所事件时间，也不会开放快捷交易。
     </el-alert>
 
     <section class="data-strip">
