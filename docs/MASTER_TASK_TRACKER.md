@@ -2670,3 +2670,13 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 
 - 后续安全性修正：手动模拟可卖数量只扣除 `pending/partial` 卖单冻结；对 `fusion_manual_order.reserved_quantity` 使用 PRAGMA 检查，旧库缺字段但存在活动卖单、或缺少委托表时均保持可卖数量 UNKNOWN，不按零冻结处理。提交：`eeadea80c4d2637685a73a2b4b72af452b803e8e`、`ac203d671bc8931f8d856b2dc264a104317d8957`、`41e66fee580bdff3857c6912997f4a0801899c16`、`f96d0f27e4664f9f8b5b6606f699b4b9427b0f8c`。
 - Shadow 成本字段 UI 标签明确为“点差/滑点后、费用前期望”。提交：`933257b14d622dabef71ab52cc561781ac2d533b`。
+
+
+### 本机定向回归记录（2026-12-28，main 278836c9）
+
+- 用户在 Windows 项目根目录 `E:\\stock-analysis` 执行以下定向命令，结果 **71 passed**，无失败：
+  `pytest tests/test_risk_advisor.py tests/test_cb15m_entry_gate.py tests/strategy_v2/test_cb5m_shadow_pipeline.py tests/strategy_v2/test_cb5m_scan_readiness.py tests/strategy_v2/test_cb5m_provider_registry.py -q`。
+- 覆盖风控只读卡片、15m 入场诊断、CB5M Shadow Pipeline/成本统计/配对合成成交、扫描就绪和 Provider 合约测试。仅有 Starlette/AnyIO 弃用警告。
+- 该证据只代表上述定向 pytest 通过；不代表全量 pytest、前端 build、真实 API/浏览器、真实数据覆盖或 Shadow Gate 验收通过。
+- 第二批 15m 仍为只读诊断，第三批 Shadow 仍不得 PASS；四个安全开关继续保持 false，未改变真实订单路径。
+- 下一步：用户本机执行 `cd E:\\stock-analysis\\frontend; npm run build` 并回传完整结果；随后继续 CB5M Shadow 面板/API 本机联调和真实 Provider/交易日历证据核验。
