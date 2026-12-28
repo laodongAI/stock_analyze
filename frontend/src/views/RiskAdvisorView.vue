@@ -9,10 +9,13 @@ import PriceStructure from "@/components/PriceStructure.vue";
 import { Refresh, FirstAidKit } from "@element-plus/icons-vue";
 import RiskTrial from "@/components/RiskTrial.vue";
 import CB5MGateSlot from "@/components/CB5MGateSlot.vue";
+import T0SellRiskCard from "@/components/T0SellRiskCard.vue";
+import EntryGate15mCard from "@/components/EntryGate15mCard.vue";
 import { amount, assessAccount, displayTime, ledgerNames, listAccounts,
   getMarketDataHealth, getMarketDataDiagnostics,
   type Account, type Intent, type RiskReport, type MarketHealthSnapshot,
-  type MarketHealthComponent, type MarketHealthDiagnostic } from "@/api/risk";
+  type MarketHealthComponent, type MarketHealthDiagnostic, type RiskReadOnlyCards,
+  getRiskReadOnlyCards } from "@/api/risk";
 
 const route = useRoute();
 const structure = ref<InstanceType<typeof PriceStructure>>();
@@ -21,6 +24,7 @@ const accounts = ref<Account[]>([]);
 const unavailable = ref<string[]>([]);
 const selected = ref("");
 const report = ref<RiskReport>();
+const riskCards = ref<RiskReadOnlyCards>();
 const busy = ref(true);
 const error = ref("");
 const tab = ref("checks");
@@ -179,6 +183,12 @@ async function heartbeat() {
     if (a && report.value) {
       const fresh=await assessAccount(a);
       if (sequence===id) { report.value=fresh; stale.value=""; }
+      try {
+        const cards = await getRiskReadOnlyCards(a);
+        if (sequence===id) riskCards.value = cards;
+      } catch {
+        if (sequence===id) riskCards.value = undefined;
+      }
     }
   } catch { if (id===sequence) {
     broker.value="状态未知";
@@ -219,6 +229,7 @@ async function load(refresh: boolean) {
   busy.value = true;
   error.value = "";
   report.value = undefined;
+  riskCards.value = undefined;
   filter.value = "";
   try {
     if (refresh) {
@@ -234,6 +245,12 @@ async function load(refresh: boolean) {
     }
     const result = await assessAccount(account.value);
     if (request === sequence) report.value = result;
+    try {
+      const cards = await getRiskReadOnlyCards(account.value);
+      if (request === sequence) riskCards.value = cards;
+    } catch {
+      if (request === sequence) riskCards.value = undefined;
+    }
   } catch (e) {
     if (request === sequence) error.value = e instanceof Error ? e.message : "无法获取风险评估";
   } finally {
@@ -289,6 +306,10 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
     <el-alert class="readonly-boundary" type="info" :closable="false" show-icon
       title="只读风险诊断：本页不控制下单、不暂停策略，也不发放交易准入。诊断阻断不代表交易入口已拦截；实际执行权限须以各交易入口的校验结果为准。" />
     <CB5MGateSlot />
+    <div class="risk-cards-grid">
+      <T0SellRiskCard :card="riskCards?.t0_sell_risk" />
+      <EntryGate15mCard :gate="riskCards?.entry_gate_15m" />
+    </div>
     <el-alert v-if="report?.ledger_type==='live_account'" type="warning" :closable="false"
       title="券商快照账户：本页只核验已同步的资金、持仓和可获得的委托证据；在途委托、保护单或客户端状态未知时必须人工核实。本页不提供实盘准入。" />
     <el-alert v-else-if="report?.ledger_type==='v2_paper'" type="info" :closable="false"
@@ -541,6 +562,8 @@ header { position:sticky; top:-12px; z-index:5; background:var(--el-bg-color); p
 .summary{flex:1;font-size:13px;}
 .permission-state{padding-left:10px;border-left:1px solid var(--el-border-color);}
 .readonly-boundary{margin:8px 0 10px;}
+.risk-cards-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0;}
+@media(max-width:900px){.risk-cards-grid{grid-template-columns:1fr;}}
 .readonly-boundary :deep(.el-alert__title){font-size:12px;}
 .recent-signals button{display:block;width:100%;text-align:left;padding:8px 4px;border:0;border-bottom:1px solid var(--el-border-color-lighter);background:transparent;color:inherit;cursor:pointer;}
 .recent-signals button:hover{background:var(--el-fill-color-light);}
