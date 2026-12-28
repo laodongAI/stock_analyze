@@ -351,9 +351,21 @@ def cb5m_shadow_market_data_probe() -> Any:
     )
 
 
+def cb5m_replay_task_repository() -> Any:
+    from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MReplayTaskRepository
+    return CB5MReplayTaskRepository(strategy_database_path())
+
+
 def cb5m_shadow_pipeline() -> Any:
     from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
-    return CB5MShadowPipeline(cb5m_shadow_service(), cb5m_shadow_ledger())
+    return CB5MShadowPipeline(
+        cb5m_shadow_service(), cb5m_shadow_ledger(), cb5m_replay_task_repository(),
+    )
+
+
+def cb5m_replay_scheduler() -> Any:
+    from backend.strategy_v2.application.cb5m_replay_scheduler import CB5MReplayScheduler
+    return CB5MReplayScheduler(cb5m_replay_task_repository(), cb5m_shadow_pipeline())
 
 
 
@@ -392,5 +404,6 @@ __all__ = [
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
     "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
     "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
+    "cb5m_replay_task_repository", "cb5m_replay_scheduler",
     "review_parity_service", "strategy_evidence_query_service",
 ]
