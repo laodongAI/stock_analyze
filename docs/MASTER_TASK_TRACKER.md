@@ -2093,3 +2093,7 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 与同标的 Tencent 候选时间 `2026-12-28 16:14:52` 相差3分钟；与 Sina `15:00:01` 相差71分51秒。三者不能用固定偏移对齐。成交量/成交额单位需独立核对，不能据数值外观判断时间语义。
 - 本次 f48-f60 全为0；f86-f90、f124-f150中出现多个统计/元数据字段，但当前不赋予未经证实的含义。正式 quotes() 未请求 f124，仍未将其用于生产数据。
 - 当前判定：`f124` 提升为 `CANDIDATE_PROVIDER_UPDATE_TIMESTAMP`（社区资料支持、语义未认证）；禁止直接映射为 `exchange_ts`。下一步盘中同一标的连续采样，并对照官方数据说明或抓包页面字段定义，检验 f124 与报价/成交量变化的同步性及跨标的更新行为。
+
+
+- 诊断脚本增强：`sample_eastmoney_snapshot_raw.py` 现支持 `--rounds` 与 `--interval`，可在同一交易时段连续采样；提交 `646eace594d512d7353880725cb2353912e5aedb`。默认仍为单轮，避免无意增加请求。
+- 下一次盘中采样建议：三路脚本都使用同一代码 `113712`，每轮间隔30秒、连续3轮；EastMoney命令为 `python scripts/diagnostics/sample_eastmoney_snapshot_raw.py --code 113712 --rounds 3 --interval 30`。
