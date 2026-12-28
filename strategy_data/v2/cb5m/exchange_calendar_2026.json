@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "calendar_version": "cn-cb-exchange-calendar-2026-v1",
-  "published_at": "2025-12-22T00:00:00+08:00",
+  "published_date": "2025-12-22",
   "supported_from": "2026-01-01",
   "supported_to": "2026-12-31",
   "holiday_ranges": [
@@ -27,6 +27,15 @@
       "published_date": "2025-12-22"
     }
   ],
+  "supplemental_notice_audit": [
+    {"exchange": "SSE", "document_id": "上证公告〔2026〕5号", "published_date": "2026-02-05", "url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20260205_10808618.shtml"},
+    {"exchange": "SZSE", "document_id": "深交所2026年春节休市通知", "published_date": "2026-02-05", "url": "https://www.szse.cn/disclosure/notice/t20260206_618970.html"},
+    {"exchange": "SSE", "document_id": "上证公告〔2026〕9号", "published_date": "2026-03-31", "url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20260331_10813622.shtml"},
+    {"exchange": "SSE", "document_id": "上证公告〔2026〕12号", "published_date": "2026-04-23", "url": "https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/announcement/general/c/c_20260423_10816345.shtml"},
+    {"exchange": "SZSE", "document_id": "深交所2026年中秋节、国庆节休市通知", "published_date": "2026-09-17", "url": "https://www.szse.cn/www/disclosure/notice/general/t20260917_622911.html"},
+    {"exchange": "SSE", "document_id": "上证公告〔2026〕22号", "published_date": "2026-09-17", "url": "https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/announcement/general/c/c_20260915_10832273.shtml"}
+  ],
+  "interim_closure_audit_status": "NOT_EXHAUSTIVE",
   "session_rule_evidence": {
     "SSE": {
       "document_id": "上海证券交易所可转换公司债券交易实施细则（2025年3月修订）",
