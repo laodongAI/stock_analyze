@@ -79,12 +79,16 @@ export interface T0SellPosition {
   best_bid: number | null; best_ask: number | null; quote_ts: string | null;
   trading_status: string | null; market_phase: string | null;
   redemption_status: string | null; last_trade_date: string | null; redemption_date: string | null;
+  underlying_code: string | null; industry: string | null; mapping_status: string;
+  st_status: string; delist_risk_status: string; liquidity_status: string;
+  best_bid_size: number | null; best_ask_size: number | null; available_notional: number | null;
   reason_codes: string[];
 }
 export interface T0SellRiskDTO {
   assessment_id: string; account_id: string; ledger_type: Ledger; as_of: string;
   data_status: "COMPLETE" | "PARTIAL" | "UNKNOWN";
-  reason_codes: string[]; positions: T0SellPosition[];
+  reason_codes: string[]; account_risk: Record<string, number | string | null>;
+  positions: T0SellPosition[];
 }
 export interface EntryGate15mDTO {
   assessment_id: string; as_of: string; rule_version: string | null;
