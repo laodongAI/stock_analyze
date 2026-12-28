@@ -45,7 +45,8 @@ const statusType = computed(() => status.value === "COMPLETE" ? "success" :
             <span>卖一量 {{ amount(position.best_ask_size, 0) }}</span>
             <span>可成交额 {{ amount(position.available_notional) }}</span>
           </div>
-          <small>盘口时间 {{ displayTime(position.quote_ts) }} · 交易状态 {{ position.trading_status || "未知" }} · 赎回状态 {{ position.redemption_status || "未知" }}</small>
+          <small>行情采集时间 {{ displayTime(position.quote_ts) }}（{{ position.quote_time_semantics }}） · 交易状态 {{ position.trading_status || "未知" }} · 赎回状态 {{ position.redemption_status || "未知" }}</small>
+          <small>赎回线索来源 {{ position.redemption_source || "无记录" }} · 采集时间 {{ displayTime(position.redemption_observed_at) }}；须核对正式公告。</small>
           <small v-if="position.reason_codes.length" class="warning">{{ position.reason_codes.join("、") }}</small>
         </article>
       </div>
