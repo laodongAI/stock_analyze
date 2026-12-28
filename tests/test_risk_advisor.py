@@ -157,6 +157,9 @@ def test_v2_frozen_in_cash_and_missing_mark(env):
     assert incomplete["metrics"]["equity"] is None
     assert incomplete["positions"][0]["mark"] is None
     assert incomplete["positions"][0]["weight_pct"] is None
+    assert incomplete["positions"][0]["unrealized_pnl_amount"] is None
+    assert incomplete["positions"][0]["unrealized_pnl_pct"] is None
+    assert incomplete["positions"][0]["stop_distance_pct"] is None
 
 
 def test_live_snapshot_stale_cleared_and_unverified_event(env):
@@ -177,6 +180,9 @@ def test_live_snapshot_stale_cleared_and_unverified_event(env):
     result = assess(env, "live_account", "eastmoney").json()
     assert len(result["positions"]) == 1 and result["positions"][0]["weight_pct"] == 40
     assert result["positions"][0]["weight"] == 40  # backward-compatible percentage alias
+    assert result["positions"][0]["unrealized_pnl_amount"] == 40
+    assert result["positions"][0]["unrealized_pnl_pct"] == pytest.approx((100 / 98 - 1) * 100)
+    assert result["positions"][0]["stop_distance_pct"] is None
     assert result["metrics"]["exposure"] is None and result["orders"] is None
     assert {"ACCOUNT_TIME", "STOP_UNKNOWN", "BROKER_ORDERS", "REDEMPTION", "EVENT_CONFLICT"} <= codes(result)
     assert "BROKER_RECONCILIATION" not in codes(result)
