@@ -7,7 +7,8 @@ import {
   type CB5MPoolGate, type CB5MProviderStatusResponse, type CB5MScanResponse, type CB5MShadowEvent,
 } from "@/api/cb5mShadow";
 
-const pools: { key: CB5MPool; label: string; description: string }[] = [
+type PoolTab = { key: CB5MPool; label: string; description: string };
+const pools: PoolTab[] = [
   { key: "LINKAGE_CORE", label: "正股联动核心池", description: "要求正股映射、联动与风险证据完整" },
   { key: "SPECULATIVE_GAMBLE", label: "高弹性博弈池", description: "独立统计，不与核心池合并；仅研究日内 T+0" },
 ];
@@ -33,6 +34,8 @@ const poolEvents = computed<CB5MShadowEvent[]>(() =>
 );
 const gateChecks = computed(() => Object.entries(activeGate.value.gate_checks || {}));
 const scanQuality = computed(() => scanResult.value?.freshness_status || "UNKNOWN");
+const scanRiskGateResult = computed(() => String(scanResult.value?.risk_gate_result || "UNKNOWN"));
+const activePoolLabel = computed(() => pools.find((pool: PoolTab) => pool.key === activePool.value)?.label || activePool.value);
 const scanCompleteness = computed(() => scanResult.value?.data_completeness || "UNKNOWN");
 const exchangeTimeState = computed(() => scanResult.value?.exchange_ts ? "EXCHANGE_EVENT" : "UNKNOWN");
 const scanReadinessItems = computed(() => Object.entries(
@@ -187,7 +190,7 @@ onMounted(() => { void refreshOverview(); });
         <div class="result-line"><span>Signal ID</span><code>{{ scanResult.signal_id || "—" }}</code></div>
         <div class="result-line"><span>来源批次</span><code>{{ scanResult.source_batch_id || "无可信批次" }}</code></div>
         <div class="result-line"><span>交易所事件时间</span><code>{{ scanResult.exchange_ts || "UNKNOWN" }}</code></div>
-        <div class="result-line"><span>风险门禁</span><el-tag :type="statusType(String(scanResult.risk_gate_result || "UNKNOWN"))">{{ statusLabel(String(scanResult.risk_gate_result || "UNKNOWN")) }}</el-tag></div>
+        <div class="result-line"><span>风险门禁</span><el-tag :type="statusType(scanRiskGateResult)">{{ statusLabel(scanRiskGateResult) }}</el-tag></div>
         <div class="result-line"><span>状态机持久化</span><strong>{{ scanResult.transition_persisted ? "已持久化" : "未推进（安全降级）" }}</strong></div>
         <div class="result-line"><span>影子订单提交</span><strong>关闭（{{ scanResult.order_submission === false ? "服务端确认" : "未取得授权" }}）</strong></div>
         <div v-if="scanReadinessItems.length" class="readiness-grid">
@@ -210,7 +213,7 @@ onMounted(() => { void refreshOverview(); });
 
     <section class="gate-panel">
       <div class="section-title">
-        <div><h2>{{ pools.find(item => item.key === activePool)?.label }} · 独立 Gate</h2><p>仅展示该池服务端报告，不与另一池合并计算。</p></div>
+        <div><h2>{{ activePoolLabel }} · 独立 Gate</h2><p>仅展示该池服务端报告，不与另一池合并计算。</p></div>
         <el-tag :type="statusType(activeGate.status)">{{ statusLabel(activeGate.status || "UNKNOWN") }}</el-tag>
       </div>
       <el-alert v-if="gateError" type="error" :closable="false">{{ gateError }}</el-alert>
