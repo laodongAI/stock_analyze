@@ -119,7 +119,7 @@ def evaluate_trigger_window(
                      for row in bars[-2:])
     no_follow = (last_two_avg <= first_two_avg * volume_contraction_ratio
                  and price_stalled and stock_weak)
-    fade = (required_bars == 6 and mfe > 0 and mfe < minimum_mfe_pct\n            and ret_30 is not None and ret_30 < 0)
+    fade = (required_bars == 6 and mfe_30 is not None and mfe_30 > 0\n            and mfe_30 < minimum_mfe_pct and ret_30 is not None and ret_30 < 0)
     false_type = "STRUCT" if struct else "NO_FOLLOW" if no_follow else "FADE" if fade else "NONE"
     return CB5MWindowEvaluation(signal_id, len(bars), mfe, mae, ret_15, ret_30,
                                 false_type, True)
