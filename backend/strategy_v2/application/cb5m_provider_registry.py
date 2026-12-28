@@ -28,8 +28,18 @@ class CB5MProviderHealth:
 class CB5MProviderRegistry:
     """Process-local provider registry; absent/unverified providers stay UNKNOWN."""
 
-    def __init__(self) -> None:
+    def __init__(self, approved_contracts: Mapping[str, Mapping[str, str]] | None = None) -> None:
         self._lock = RLock()
+        self._approved_contracts = {
+            str(provider_id): {
+                "contract_version": str(contract.get("contract_version") or ""),
+                "evidence_id": str(contract.get("evidence_id") or ""),
+            }
+            for provider_id, contract in (approved_contracts or {}).items()
+        }
+        for provider_id, contract in self._approved_contracts.items():
+            if not provider_id or not contract["contract_version"] or not contract["evidence_id"]:
+                raise ValueError("cb5m_approved_provider_contract_incomplete")
         self._provider: Any | None = None
         self._provider_id: str | None = None
         self._contract_version: str | None = None
@@ -46,6 +56,11 @@ class CB5MProviderRegistry:
         ):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"cb5m_provider_{name}_required")
+        approved = self._approved_contracts.get(provider_id)
+        if approved is None:
+            raise ValueError("cb5m_provider_not_in_approved_contract_catalog")
+        if approved["contract_version"] != contract_version or approved["evidence_id"] != evidence_id:
+            raise ValueError("cb5m_provider_approval_evidence_mismatch")
         if getattr(provider, "provider_contract_status", None) != "VERIFIED":
             raise ValueError("cb5m_provider_contract_not_verified")
         if getattr(provider, "provider_contract_version", None) != contract_version:
