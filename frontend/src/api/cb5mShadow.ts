@@ -54,6 +54,28 @@ export interface CB5MEvidenceResponse {
   count?: number;
   events?: CB5MShadowEvent[];
 }
+export interface CB5MProviderStatusResponse {
+  ok?: boolean;
+  provider?: {
+    status?: string;
+    provider_id?: string | null;
+    contract_version?: string | null;
+    evidence_id?: string | null;
+    reason_code?: string;
+    live_signal_eligible?: boolean;
+    live_scan_status?: string;
+    replay_worker_eligible?: boolean;
+  };
+  replay_worker?: {
+    status?: string;
+    enabled_by_config?: boolean;
+    thread_alive?: boolean;
+    stop_requested?: boolean;
+    execution_authorized?: boolean;
+  };
+  execution_authorized?: boolean;
+  order_submission?: boolean;
+}
 export interface CB5MScanResponse {
   ok?: boolean;
   mode?: string;
@@ -74,6 +96,10 @@ export interface CB5MScanResponse {
   market_data_probe?: Record<string, unknown>;
   next_gate?: string;
   [key: string]: unknown;
+}
+
+export function fetchCB5MProviderStatus() {
+  return apiGet<CB5MProviderStatusResponse>("/api/v2/strategy/cb5m/shadow/provider");
 }
 
 export function fetchCB5MGate() {
