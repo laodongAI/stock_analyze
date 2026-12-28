@@ -14,6 +14,7 @@ from api.responses import err
 from infrastructure.repositories.advisor_policies import Policy, history
 from application.services.risk_advisor import RiskAccountNotFound
 from app.dependencies import get_advisor_sources, get_candidate_query, get_intraday_query, get_risk_advisor, get_structure_query, get_tick_query, get_market_data_health
+from backend.strategy_v2.application.cb15m_entry_gate import evaluate_cb15m_entry_gate
 
 Ledger = Literal["manual_paper", "v2_paper", "live_account"]
 
@@ -191,6 +192,25 @@ def candidate_list(period: Literal["5","15"], query=Depends(get_candidate_query)
         return query(period)
     except (sqlite3.Error, ValueError, TypeError):
         return err("候选池数据不完整，请核对行情库和在市清单", 409)
+
+
+@bp.get("/entry-gate/15m/{code}", response_model=EntryGate15mDTO)
+def entry_gate_15m(
+    code: str = Path(pattern=r"^[0-9]{6}$"),
+    query=Depends(get_intraday_query),
+):
+    """Read-only 15m indicator diagnostics; never grants entry authorization."""
+    try:
+        payload = query("bond", code, "15")
+        if not isinstance(payload, dict):
+            payload = {}
+        result = evaluate_cb15m_entry_gate(market_payload=payload, code=code)
+    except (sqlite3.Error, ValueError, TypeError, OSError) as exc:
+        result = evaluate_cb15m_entry_gate(market_payload={}, code=code)
+        result["reason_codes"] = sorted(set(result["reason_codes"] + ["INTRADAY_SOURCE_UNAVAILABLE"]))
+        result["missing_fields"] = sorted(set(result["missing_fields"] + ["15m_market_payload"]))
+        result["market_context"]["source_error"] = type(exc).__name__
+    return result
 
 
 @bp.get("/market-data/health")
