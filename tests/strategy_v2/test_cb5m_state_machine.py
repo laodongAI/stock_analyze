@@ -253,8 +253,8 @@ def test_terminal_candidate_can_only_reenter_with_a_new_valid_accumulation():
     assert no_reentry.state.phase is CB5MPhase.INVALIDATED
 
     reentry = advance_cb5m_state(terminal, observation(
-        3, accumulation=True, platform_high=99.0, platform_low=95.0,
-        invalidation_price=93.0,
+        3, accumulation=True, close=90.0, platform_high=99.0, platform_low=89.0,
+        invalidation_price=85.0,
     ))
     assert reentry.state.phase is CB5MPhase.WATCH_ACCUMULATION
     assert reentry.reason_code == "NEW_ACCUMULATION_CYCLE"
