@@ -1014,77 +1014,76 @@ def _cb5m_state_payload(state: Any) -> dict[str, Any]:
 
 @bp.post("/cb5m/shadow/advance")
 def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    """Advance one externally validated completed 5m observation in shadow-only mode."""
-    from datetime import datetime
-    from backend.strategy_v2.domain.cb5m_state_machine import (
-        CB5MObservation, CB5MState, GateStatus, ObservationQuality,
+    """Legacy client-observation endpoint is retired; clients cannot assert market truth."""
+    raise HTTPException(
+        status_code=410,
+        detail="客户端提交 observation 的入口已停用；请使用服务端 shadow scan 数据探测接口。",
     )
-    from backend.strategy_v2.application.cb5m_shadow_service import CB5MStateConflict
-    from app.strategy_v2_composition import cb5m_shadow_service
 
+
+@bp.get("/cb5m/shadow/scan/{symbol}")
+def scan_cb5m_shadow_from_server(
+    symbol: str,
+    strategy_id: Annotated[str, Query(min_length=1, max_length=128)],
+    strategy_version: Annotated[int, Query(ge=1)],
+    pool_tier: str = Query(...),
+    scope_id: Annotated[str, Query(min_length=1, max_length=128)] = "shadow",
+) -> dict[str, Any]:
+    """Read V1 5m coverage server-side and record UNKNOWN until event-time contract exists."""
+    from datetime import datetime, timezone
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MState
+    from app.strategy_v2_composition import cb5m_shadow_market_data_probe, cb5m_shadow_pipeline
+
+    if len(symbol) != 6 or not symbol.isdigit():
+        raise HTTPException(422, "symbol must be a six-digit convertible-bond code")
+    if pool_tier not in {"LINKAGE_CORE", "SPECULATIVE_GAMBLE"}:
+        raise HTTPException(422, "invalid_pool_tier")
+
+    now = datetime.now(timezone.utc)
+    identity = CB5MState(
+        strategy_id=strategy_id, strategy_version=strategy_version,
+        symbol=symbol, scope_id=scope_id,
+    )
     try:
-        observation_data = payload.get("observation")
-        if not isinstance(observation_data, dict):
-            raise ValueError("observation 必须是对象")
-        identity = CB5MState(
-            strategy_id=payload.get("strategy_id", ""),
-            strategy_version=payload.get("strategy_version"),
-            symbol=payload.get("symbol", ""),
-            scope_id=payload.get("scope_id", "shadow"),
+        probe = cb5m_shadow_market_data_probe().inspect_bond(
+            code=symbol, as_of=now, limit=24,
         )
-        stamp_value = observation_data.get("bar_timestamp")
-        if not isinstance(stamp_value, str) or not stamp_value.strip():
-            raise ValueError("observation.bar_timestamp 必须是带时区的 ISO 时间")
-        stamp = datetime.fromisoformat(stamp_value.replace("Z", "+00:00"))
-        contract_status = "UNVERIFIED_SERVER_SIDE_ADAPTER_PENDING"
-        requested_quality = ObservationQuality(observation_data.get("quality", "UNKNOWN"))
-        # Client-provided payloads cannot attest their own event-time/data-quality contract.
-        effective_quality = ObservationQuality.UNKNOWN
-        observation = CB5MObservation(
-            bar_timestamp=stamp,
-            bar_index=observation_data.get("bar_index"),
-            completed=observation_data.get("completed"),
-            quality=effective_quality,
-            accumulation=observation_data.get("accumulation"),
-            breakout=observation_data.get("breakout"),
-            stock_confirm=observation_data.get("stock_confirm"),
-            retest_confirm=observation_data.get("retest_confirm"),
-            invalidated=observation_data.get("invalidated"),
-            continuation=observation_data.get("continuation"),
-            exit_signal=observation_data.get("exit_signal"),
-            risk_gate=GateStatus(observation_data.get("risk_gate", "UNKNOWN")),
-            close=observation_data.get("close"), high=observation_data.get("high"),
-            low=observation_data.get("low"), platform_high=observation_data.get("platform_high"),
-            platform_low=observation_data.get("platform_low"),
-            invalidation_price=observation_data.get("invalidation_price"),
-        )
-        result = cb5m_shadow_service().advance(
-            identity, observation,
-            event_metadata={
-                "mode": "SHADOW", "source": payload.get("source", "external_replay"),
-                "data_contract": payload.get("data_contract", "UNVERIFIED"),
-                "data_contract_status": contract_status,
-                "requested_quality": requested_quality.value,
-                "effective_quality": effective_quality.value,
-            },
+        # V1 minute_bar.dt is a legacy bar label, not an authenticated exchange event.
+        # Do not pass those rows to the feature evaluator as trigger-capable input.
+        result = cb5m_shadow_pipeline().advance(
+            identity=identity, bond_bars=(), stock_bars=(),
+            underlying_code=None, session_state="UNKNOWN",
+            calendar_verified=False,
+            server_risk_assessment={"status": "UNKNOWN"},
+            now_utc=now, pool_tier=pool_tier,
+            premium_pct=None, st_or_delist_risk=None,
+            call_status=None, liquidity_gate=None,
         )
         return {
-            "ok": True, "mode": "SHADOW", "order_submission": False,
-            "data_contract_status": contract_status,
-            "strategy_content_hash": result.strategy_content_hash,
-            "persisted": result.persisted, "revision": result.revision,
-            "state": _cb5m_state_payload(result.state),
-            "transition": {
-                "changed": result.transition.changed,
-                "decision": result.transition.decision,
-                "reason_code": result.transition.reason_code,
-                "triggered": result.transition.triggered,
-            },
+            "ok": True, **result,
+            "market_data_probe": probe,
+            "next_gate": "AUTHENTICATED_EXCHANGE_EVENT_TIME_PROVIDER_REQUIRED",
         }
-    except CB5MStateConflict as exc:
-        raise HTTPException(409, str(exc)) from exc
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, "V1 market database unavailable") from exc
+
+
+@bp.get("/cb5m/shadow/evidence")
+def list_cb5m_shadow_evidence(
+    signal_id: str | None = Query(default=None, max_length=128),
+    source_batch_id: str | None = Query(default=None, max_length=128),
+    limit: Annotated[int, Query(ge=1, le=5000)] = 500,
+) -> dict[str, Any]:
+    from app.strategy_v2_composition import cb5m_shadow_ledger
+    events = cb5m_shadow_ledger().list_events(
+        signal_id=signal_id, source_batch_id=source_batch_id, limit=limit,
+    )
+    return {
+        "ok": True, "mode": "SHADOW", "order_submission": False,
+        "count": len(events), "events": events,
+    }
 
 
 @bp.get("/cb5m/shadow/{symbol}")
