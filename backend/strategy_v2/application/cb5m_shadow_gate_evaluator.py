@@ -115,7 +115,23 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
         stale_ok = stale_leaks == 0
         audit_ok = bool(signals) and traceability_pct == 100.0
         hard_filter_ok = hard_filter_coverage is not None and hard_filter_coverage >= 99.0
-        economics_status = "NOT_EVALUABLE"
+        round_trip_returns = [
+            float(row["net_return_after_costs_pct"]) for row in eval_payloads
+            if row.get("completed") and row.get("round_trip_executable") is True
+            and row.get("net_return_after_costs_pct") is not None
+        ]
+        round_trip_count = len(round_trip_returns)
+        win_rate = (
+            sum(value > 0 for value in round_trip_returns) * 100.0 / round_trip_count
+            if round_trip_count else None
+        )
+        expectancy = (
+            sum(round_trip_returns) / round_trip_count if round_trip_count else None
+        )
+        economics_status = (
+            "EVIDENCE_AVAILABLE_THRESHOLDS_UNCONFIGURED"
+            if round_trip_count else "NOT_EVALUABLE"
+        )
         gate_checks = {
             "sample_threshold": sample_ok,
             "morning_window_coverage": morning,
@@ -146,10 +162,13 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "mae_30m_p50_pct": median(mae30) if mae30 else None,
             "mae_30m_p90_pct": _percentile(mae30, 0.90),
             "slippage_adjusted_economics_status": economics_status,
-            "slippage_adjusted_win_rate_pct": None,
-            "expectancy_after_costs_pct": None,
-            "round_trip_sample_count": 0,
-            "economics_missing_reason": "PAIRED_SYNTHETIC_EXIT_AND_FILL_EVIDENCE_REQUIRED",
+            "slippage_adjusted_win_rate_pct": win_rate,
+            "expectancy_after_costs_pct": expectancy,
+            "round_trip_sample_count": round_trip_count,
+            "economics_missing_reason": (
+                "VERSIONED_ECONOMIC_THRESHOLDS_REQUIRED" if round_trip_count
+                else "PAIRED_SYNTHETIC_EXIT_AND_FILL_EVIDENCE_REQUIRED"
+            ),
             "gate_checks": gate_checks,
             "missing_evidence": [
                 key for key, value in gate_checks.items() if not value
