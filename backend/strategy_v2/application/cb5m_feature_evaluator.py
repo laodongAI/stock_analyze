@@ -241,22 +241,35 @@ def evaluate_cb5m_features(
         elif pool_tier == "LINKAGE_CORE" and premium_pct > 30:
             reasons.append("PREMIUM_OUTSIDE_CORE_POOL")
 
-        risk_snapshot = TrustedCB5MRiskSnapshot.from_mapping(risk_assessment)
-        risk_age = (now_utc.astimezone(ZoneInfo("UTC")) - risk_snapshot.as_of_exchange_ts).total_seconds()
-        if risk_age < -2 or risk_age > max_event_age_seconds:
-            raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
-        if risk_snapshot.as_of_exchange_ts > event_ts:
-            raise ValueError("RISK_SNAPSHOT_AFTER_BAR_AS_OF")
-        features["risk_assessment_id"] = risk_snapshot.assessment_id
-        features["risk_provider_contract_version"] = risk_snapshot.provider_contract_version
-        features["risk_provider_evidence_id"] = risk_snapshot.provider_evidence_id
-        features["risk_source_evidence_ids"] = "|".join(risk_snapshot.source_evidence_ids)
-        gate_status = risk_snapshot.status
-        if gate_status != "PASS":
-            reasons.append("SERVER_RISK_GATE_" + str(gate_status or "UNKNOWN"))
-        if not str(risk_assessment.get("assessment_id") or "").strip():
-            reasons.append("RISK_ASSESSMENT_ID_MISSING")
-        risk_gate = GateStatus.PASS if not reasons else GateStatus.BLOCKED
+        risk_gate = GateStatus.UNKNOWN
+        try:
+            risk_snapshot = TrustedCB5MRiskSnapshot.from_mapping(risk_assessment)
+            risk_age = (now_utc.astimezone(ZoneInfo("UTC")) - risk_snapshot.as_of_exchange_ts).total_seconds()
+            if risk_age < -2 or risk_age > max_event_age_seconds:
+                raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
+            if risk_snapshot.as_of_exchange_ts > event_ts:
+                raise ValueError("RISK_SNAPSHOT_AFTER_BAR_AS_OF")
+            features["risk_assessment_id"] = risk_snapshot.assessment_id
+            features["risk_provider_contract_version"] = risk_snapshot.provider_contract_version
+            features["risk_provider_evidence_id"] = risk_snapshot.provider_evidence_id
+            features["risk_source_evidence_ids"] = "|".join(risk_snapshot.source_evidence_ids)
+            gate_status = risk_snapshot.status
+            if gate_status != "PASS":
+                reasons.append("SERVER_RISK_GATE_" + str(gate_status or "UNKNOWN"))
+            if not str(risk_assessment.get("assessment_id") or "").strip():
+                reasons.append("RISK_ASSESSMENT_ID_MISSING")
+            risk_gate = GateStatus.PASS if not reasons else GateStatus.BLOCKED
+        except (KeyError, TypeError, ValueError) as exc:
+            reasons.append("RISK_SNAPSHOT_UNVERIFIED:" + (str(exc) or "INVALID"))
+            explicit_hard_blocks = {
+                "ST_DELIST_RISK", "CALL_RISK", "LIQUIDITY_BLOCKED",
+                "PREMIUM_OUTSIDE_CORE_POOL",
+            }
+            risk_gate = (
+                GateStatus.BLOCKED
+                if explicit_hard_blocks.intersection(reasons)
+                else GateStatus.UNKNOWN
+            )
 
         config = strategy_config
         accumulation = (
