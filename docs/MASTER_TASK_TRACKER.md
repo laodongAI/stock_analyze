@@ -1981,3 +1981,18 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 6. 用户已纠正持仓比例不存在重复乘 100 问题；仅核对单位契约，不重开该错误诊断。
 
 **本轮文档提交：** f5b01b5dc3deeb54a7252f04126d280eb80ee1c4（新增规格文件；本任务跟踪增补随本次提交后的下一次文档提交记录）。未运行 pytest、前端 build、GitHub Actions；未执行 DDL、迁移或数据库切换。
+
+
+## 2026-12-28 RISK-P0-02/03 源码审计结果（静态审查，待本地证据）
+
+详见 `docs/RISK_P0_PROVIDER_CALENDAR_AUDIT.md`。本轮确认：
+
+- `v1_market_ticks.py::append_market_tick()` 使用本地 `datetime.now()` 生成 market_tick.ts；当前该列不是 exchange_ts，历史值禁止回填/重解释为交易所事件时间。
+- `bonds.py::fetch_comparison()` 主链 EastMoney 字段映射未保留已核实事件时间；Sina/Tencent quotes 标准化输出同样没有 event timestamp。Provider 是否有可用原始字段必须由本机原始响应只读采样确认。
+- `market_data_health.py` 的 last_success_at/last_received_at 是请求/接收侧本地时间，latency_ms 是请求耗时，不是 exchange→ingest lag。
+- `trading_calendar.py` 目前是单一 Asia/Shanghai、周末+节假日集合和粗粒度 09:30–11:30/13:00–15:00；`TradingCalendarLoader` 加载失败时退化为按周末判断，工作日节假日可能被误判，不能作为风控 session fail-closed 服务。
+- `risk_advisor.py` 使用固定 180 秒 `fresh()`；V2 mark/as_of 直接来自 market_tick.ts，因此当前会把本地入库时间用于行情新鲜度判断。
+
+**本轮结论：** RISK-P0-02/03 仍为进行中；已确认语义缺口，尚未取得本机 Provider 原始响应/数据库 schema/运行时日历证据。不能直接加 exchange_ts 列、执行 DDL 或用固定 TTL 修补。下一工作包为 RISK-P0-02A：用户本机只读采样 EastMoney/Sina/Tencent 原始时间字段和 market_tick schema；确认 Provider 能力后再冻结字段映射。交易日历实现改造排在 Provider 能力契约之后。
+
+**本轮审计提交：** ab738f79fb84073aa66d9917afdf3d10648e3221。未运行 pytest/build/Actions，未执行 DDL、迁移或在线数据库写入。
