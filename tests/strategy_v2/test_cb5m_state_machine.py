@@ -210,3 +210,24 @@ def test_retest_confirmation_expires_while_risk_gate_is_unavailable():
     )
     assert result.state.phase is CB5MPhase.EXPIRED
     assert result.reason_code == "RISK_GATE_WAIT_TIMEOUT"
+
+
+
+def test_terminal_candidate_can_only_reenter_with_a_new_valid_accumulation():
+    terminal = CB5MState(
+        "cb5m.accumulation_breakout", 1, "113712",
+        phase=CB5MPhase.INVALIDATED, entered_bar_index=2,
+        last_bar_index=2, last_bar_timestamp=START + timedelta(minutes=5),
+        invalidation_price=94.0,
+    )
+    no_reentry = advance_cb5m_state(terminal, observation(3, accumulation=False))
+    assert no_reentry.state.phase is CB5MPhase.INVALIDATED
+
+    reentry = advance_cb5m_state(terminal, observation(
+        3, accumulation=True, platform_high=99.0, platform_low=95.0,
+        invalidation_price=93.0,
+    ))
+    assert reentry.state.phase is CB5MPhase.WATCH_ACCUMULATION
+    assert reentry.reason_code == "NEW_ACCUMULATION_CYCLE"
+    assert reentry.state.breakout_low is None
+    assert reentry.state.trigger_bar_index is None
