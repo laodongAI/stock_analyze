@@ -2680,3 +2680,11 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 该证据只代表上述定向 pytest 通过；不代表全量 pytest、前端 build、真实 API/浏览器、真实数据覆盖或 Shadow Gate 验收通过。
 - 第二批 15m 仍为只读诊断，第三批 Shadow 仍不得 PASS；四个安全开关继续保持 false，未改变真实订单路径。
 - 下一步：用户本机执行 `cd E:\\stock-analysis\\frontend; npm run build` 并回传完整结果；随后继续 CB5M Shadow 面板/API 本机联调和真实 Provider/交易日历证据核验。
+
+
+### 本机前端构建记录（2026-12-28，main）
+
+- 用户在 Windows 本机 `E:\\stock-analysis\\frontend` 执行 `npm run build`，输出 `✓ built in 15.54s`，构建成功。
+- 与本节前述 71 项定向 pytest 通过结果合并看，第二批 15m 诊断与第三批 CB5M Shadow 统计的当前定向后端测试和前端生产构建均通过。
+- 尚未证明真实服务/API 联调、登录态浏览器冒烟、真实 Provider/交易日历可信度、历史 Shadow 样本门槛或 Shadow Gate PASS；不能据此启用策略评估、信号资格或执行。
+- 下一步：进行本机只读 API 与 Shadow 面板联调，重点核对两池隔离、Gate 明细/UNKNOWN 降级、无可信 exchange_ts 不得绿灯、旧 `/advance` 返回 410、GET evidence/gate 不写数据，以及 15m 卡片不出现 ALLOW/买入入口。联调只读，不触发真实委托。
