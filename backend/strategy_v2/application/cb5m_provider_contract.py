@@ -67,10 +67,16 @@ class TrustedCB5MBar:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"BAR_{field.upper()}_INVALID")
             numbers[field] = float(value)
+        exchange_ts = _utc_timestamp(row.get("exchange_ts"), "exchange_ts")
+        ingested_ts = _utc_timestamp(row.get("ingested_ts"), "ingested_ts")
+        if ingested_ts < exchange_ts:
+            raise ValueError("INGEST_BEFORE_EXCHANGE_EVENT")
+        if any(value <= 0 for value in numbers.values()):
+            raise ValueError("BAR_NUMERIC_FIELDS_MUST_BE_POSITIVE")
         return cls(
             symbol=row["symbol"],
-            exchange_ts=_utc_timestamp(row.get("exchange_ts"), "exchange_ts"),
-            ingested_ts=_utc_timestamp(row.get("ingested_ts"), "ingested_ts"),
+            exchange_ts=exchange_ts,
+            ingested_ts=ingested_ts,
             source_provider=row["source_provider"],
             source_batch_id=row["source_batch_id"],
             provider_contract_version=row["provider_contract_version"],
