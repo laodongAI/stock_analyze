@@ -90,6 +90,72 @@ async def watch_quote(socket: WebSocket, code: str = Path(pattern=r"^[0-9]{6}$")
         await socket.close(code=1011)
 
 
+class T0SellPositionDTO(BaseModel):
+    code: str
+    quantity: int
+    available_quantity: int | None = None
+    frozen_quantity: int | None = None
+    cost_price: float | None = None
+    mark_price: float | None = None
+    weight_pct: float | None = None
+    unrealized_pnl_amount: float | None = None
+    unrealized_pnl_pct: float | None = None
+    stop_price: float | None = None
+    stop_distance_pct: float | None = None
+    best_bid: float | None = None
+    best_ask: float | None = None
+    quote_ts: str | None = None
+    trading_status: str | None = None
+    market_phase: str | None = None
+    redemption_status: str | None = None
+    last_trade_date: str | None = None
+    redemption_date: str | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+
+
+class T0SellRiskDTO(BaseModel):
+    assessment_id: str
+    account_id: str
+    ledger_type: Ledger
+    as_of: str
+    data_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"]
+    reason_codes: list[str] = Field(default_factory=list)
+    positions: list[T0SellPositionDTO] = Field(default_factory=list)
+
+
+class EntryGate15mDTO(BaseModel):
+    assessment_id: str
+    as_of: str
+    rule_version: str | None = None
+    data_status: Literal["COMPLETE", "PARTIAL", "UNKNOWN"] = "UNKNOWN"
+    decision: Literal["ALLOW", "BLOCK", "UNKNOWN"] = "UNKNOWN"
+    reason_codes: list[str] = Field(default_factory=lambda: ["15M_FEATURE_GATE_NOT_CONNECTED"])
+    bar_timestamp: str | None = None
+    time_semantics: str | None = None
+    provider: str | None = None
+    source_batch_id: str | None = None
+    freshness_status: str | None = None
+    ohlcv: dict[str, float | None] = Field(default_factory=dict)
+    indicators: dict[str, float | str | None] = Field(default_factory=dict)
+    market_context: dict[str, str | float | None] = Field(default_factory=dict)
+    bond_risk: dict[str, str | float | None] = Field(default_factory=dict)
+    account_risk: dict[str, float | str | None] = Field(default_factory=dict)
+    evidence_ids: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=lambda: [
+        "15m_completed_bar", "time_semantics", "provider_contract",
+        "MACD", "KDJ", "volume_confirmation", "underlying_linkage",
+        "premium_rate", "call_status", "liquidity", "risk_budget",
+    ])
+
+
+class RiskReadOnlyCardsDTO(BaseModel):
+    t0_sell_risk: T0SellRiskDTO
+    entry_gate_15m: EntryGate15mDTO
+    read_only: Literal[True] = True
+    order_submission: Literal[False] = False
+    automatic_sell: Literal[False] = False
+
+
 class ManualBuy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ledger_type: Literal["manual_paper"]
@@ -153,6 +219,69 @@ def report(service, ledger, key, intent=None):
 @bp.get("/accounts/{ledger_type}/{account_id}/assessment")
 def assessment(ledger_type: Ledger, account_id: str, service=Depends(get_risk_advisor)):
     return report(service, ledger_type, account_id)
+\n@bp.get("/accounts/{ledger_type}/{account_id}/read-only-cards",
+        response_model=RiskReadOnlyCardsDTO)
+def read_only_risk_cards(ledger_type: Ledger, account_id: str,
+                         service=Depends(get_risk_advisor)):
+    """Read-only T+0 exit diagnostics and 15m entry-gate contract; never places orders."""
+    assessed = report(service, ledger_type, account_id)
+    if not isinstance(assessed, dict) or "positions" not in assessed:
+        return assessed
+
+    missing_sell: set[str] = set()
+    position_rows = []
+    for position in assessed.get("positions") or []:
+        code = position["code"]
+        market = (assessed.get("market") or {}).get(code) or {}
+        tick = market.get("tick") or {}
+        events = market.get("events") or []
+        redemption = next((event for event in events
+                           if event.get("event_type") == "redeem"), None)
+        available = position.get("available")
+        quantity = int(position["quantity"])
+        row_missing = []
+        if available is None:
+            row_missing.append("available_quantity")
+        if position.get("mark") is None:
+            row_missing.append("mark_price")
+        if not tick.get("best_bid") or not tick.get("best_ask"):
+            row_missing.append("two_sided_quote")
+        if not position.get("stops"):
+            row_missing.append("verified_stop_protection")
+        missing_sell.update(row_missing)
+        position_rows.append(T0SellPositionDTO(
+            code=code, quantity=quantity, available_quantity=available,
+            frozen_quantity=(quantity - int(available)) if available is not None else None,
+            cost_price=position.get("cost"), mark_price=position.get("mark"),
+            weight_pct=position.get("weight_pct"),
+            unrealized_pnl_amount=position.get("unrealized_pnl_amount"),
+            unrealized_pnl_pct=position.get("unrealized_pnl_pct"),
+            stop_price=max(position.get("stops") or []) if position.get("stops") else None,
+            stop_distance_pct=position.get("stop_distance_pct"),
+            best_bid=tick.get("best_bid"), best_ask=tick.get("best_ask"),
+            quote_ts=tick.get("ts"), trading_status=tick.get("trading_status"),
+            market_phase=tick.get("market_phase"),
+            redemption_status=redemption.get("event_status") if redemption else None,
+            last_trade_date=redemption.get("last_trade_date") if redemption else None,
+            redemption_date=redemption.get("redemption_date") if redemption else None,
+            reason_codes=row_missing,
+        ))
+
+    if not position_rows:
+        missing_sell.add("position_snapshot_empty")
+    sell = T0SellRiskDTO(
+        assessment_id=assessed["assessment_id"], account_id=account_id,
+        ledger_type=ledger_type, as_of=assessed["as_of"],
+        data_status="PARTIAL" if missing_sell else "COMPLETE",
+        reason_codes=sorted(missing_sell), positions=position_rows,
+    )
+    entry = EntryGate15mDTO(
+        assessment_id=assessed["assessment_id"], as_of=assessed["as_of"],
+        reason_codes=["15M_FEATURE_GATE_NOT_CONNECTED"],
+    )
+    return RiskReadOnlyCardsDTO(t0_sell_risk=sell, entry_gate_15m=entry).model_dump()
+
+
 
 
 @bp.post("/assessments/orders")
