@@ -517,6 +517,7 @@ def test_shadow_gate_calculates_net_economics_from_linked_synthetic_fills():
         },
         {
             "event_id": "evaluation-1", "event_type": "EVALUATION",
+            "strategy_version": "v1",
             "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
             "payload": {
                 "completed": True, "round_trip_executable": True,
@@ -570,6 +571,7 @@ def test_shadow_gate_ignores_unpaired_or_cross_pool_synthetic_exit():
         },
         {
             "event_id": "evaluation-2", "event_type": "EVALUATION",
+            "strategy_version": "v1",
             "signal_id": "signal-2", "pool_tier": "LINKAGE_CORE",
             "payload": {"completed": True, "round_trip_executable": True,
                        "paired_entry_event_id": "entry-2", "paired_exit_event_id": "exit-2",
