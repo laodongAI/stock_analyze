@@ -39,6 +39,19 @@ class CB5MScanReadinessService:
         return {"status": status, "reason_code": reason_code, **fields}
 
     @staticmethod
+    def _failure(exc: Exception) -> dict[str, Any]:
+        reason = str(exc).strip() or exc.__class__.__name__
+        if reason in {"BOND_5M_BAR_STALE", "RISK_SNAPSHOT_STALE_OR_FUTURE"}:
+            status = "STALE_ALERT"
+        elif reason == "OUTSIDE_TRADING_SESSION":
+            status = "CLOSED"
+        elif reason.startswith("SERVER_RISK_GATE_"):
+            status = "BLOCKED"
+        else:
+            status = "UNKNOWN"
+        return {"status": status, "reason_code": reason}
+
+    @staticmethod
     def _mapping(value: Any) -> Mapping[str, Any]:
         if isinstance(value, Mapping):
             return value
@@ -149,8 +162,7 @@ class CB5MScanReadinessService:
                 source_batch_ids=sorted({bar.source_batch_id for bar in bars}),
             ), bars
         except Exception as exc:
-            reason = str(exc).strip() or exc.__class__.__name__
-            return self._component("UNKNOWN", reason), []
+            return self._failure(exc), []
 
     def _inspect_risk(
         self, provider: Any, bond_code: str, now: datetime,
@@ -185,8 +197,7 @@ class CB5MScanReadinessService:
                 source_evidence_ids=list(snapshot.source_evidence_ids),
             )
         except Exception as exc:
-            reason = str(exc).strip() or exc.__class__.__name__
-            return self._component("UNKNOWN", reason)
+            return self._failure(exc)
 
     def _inspect_calendar(self, now: datetime) -> dict[str, Any]:
         if self._calendar_resolver is None:
@@ -209,8 +220,7 @@ class CB5MScanReadinessService:
                 trading_day=str(result["trading_day"]),
             )
         except Exception as exc:
-            reason = str(exc).strip() or exc.__class__.__name__
-            return self._component("UNKNOWN", reason)
+            return self._failure(exc)
 
     def _inspect_mapping(self, bond_code: str) -> dict[str, Any]:
         if self._instrument_mapper is None:
@@ -232,8 +242,7 @@ class CB5MScanReadinessService:
                 evidence_id=result["evidence_id"],
             )
         except Exception as exc:
-            reason = str(exc).strip() or exc.__class__.__name__
-            return self._component("UNKNOWN", reason)
+            return self._failure(exc)
 
 
 __all__ = ["CB5MScanReadinessService"]
