@@ -2659,3 +2659,10 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `feature_evaluation_wired=false`、`live_signal_eligible=false`、`execution_authorized=false`、`order_submission=false`。
 - 未改真实订单路径；未启用自动买卖；未执行数据库 DDL、迁移或策略数据导入。
 - 本轮未运行 pytest、npm build 或 GitHub Actions。上述代码和测试需用户本机复测；未通过前不标记第二、第三批验收完成。
+
+
+**本轮主干提交索引（均已直接提交 main，测试未运行）：**
+- 15m：`8a370251ee1716b0786842c7f7ca0648f65f0a2d`（只读指标诊断器）、`c61e2e59ac9ec6e30e2cd5c372f17dade19388f2`（只读 API）、`21016ff3a9f50086e5fb3c935aa44f983d1ecbf9`（前端 API client）、`ed49e5581c5847064e7a6162ec977cc1401eefaf`（卡片代码查询）、`444a50e4e71b5717dae6ddc82284f99f9cfe5503`、`eb1552d6710e442add2a6b56cd93dd76252f681e`（单元/路由降级测试）。
+- Shadow：`de70c733c547bf26ccf564cc7d979993e8922e67`、`27c4528b0807fd424b36d68055b0eb2f9e5a85d7`（统计口径硬化）、`72694158be70e8e66676a305422da844f20566a8`、`f3e4510956f98589b45c3917ba6451f9ba173ead`、`e35ab811465c5df09e25e306fb620d9f138c9130`（回归覆盖）、`36f61f40a1d89e0b68855c46a43da2c39801a21c`、`effeddc072af13c922a80686594afb0f2c552bbc`、`0862e929571cb9391275e19766bfb2ad7eaed03f`、`4af239fbc0fbb8d891d3ffce8eadca101d4c3c0a`（前端统计字段与展示）。
+- 第一批补充硬化：`eeadea80c4d2637685a73a2b4b72af452b803e8e`、`ac203d671bc8931f8d856b2dc264a104317d8957`、`41e66fee580bdff3857c6912997f4a0801899c16`（仅统计有效卖单冻结、按实际表结构检查可选列/表）、`f96d0f27e4664f9f8b5b6606f699b4b9427b0f8c`（旧表结构回归测试）。
+- 任务跟踪：`e7ee7f24a971514030def61d6c86e5f47c319b2a`。
