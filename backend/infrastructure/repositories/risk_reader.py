@@ -86,10 +86,8 @@ class RiskReader:
                     order["reserved_quantity"] or 0
                 )
         for position in positions:
-            reserved = sell_reserved.get(position["code"])
-            position["available"] = (
-                max(0, int(position["quantity"]) - reserved) if reserved is not None else None
-            )
+            reserved = sell_reserved.get(position["code"], 0)
+            position["available"] = max(0, int(position["quantity"]) - reserved)
             position["frozen_quantity"] = (
                 int(position["quantity"]) - position["available"]
                 if position["available"] is not None else None
