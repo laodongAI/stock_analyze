@@ -152,7 +152,10 @@ class CB5MScanReadinessService:
             return self._component("UNKNOWN", "RISK_CANNOT_BE_ASSESSED_WITHOUT_TRUSTED_BARS")
         try:
             raw = provider.load_risk_snapshot(symbol=bond_code, as_of=now)
-            snapshot = TrustedCB5MRiskSnapshot.from_mapping(self._mapping(raw))
+            snapshot = (
+                raw if isinstance(raw, TrustedCB5MRiskSnapshot)
+                else TrustedCB5MRiskSnapshot.from_mapping(self._mapping(raw))
+            )
             if (
                 snapshot.provider_contract_version != provider_health.get("contract_version")
                 or snapshot.provider_evidence_id != provider_health.get("evidence_id")
