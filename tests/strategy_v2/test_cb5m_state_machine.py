@@ -15,10 +15,12 @@ START = datetime(2026, 12, 28, 1, 35, tzinfo=timezone.utc)
 
 
 def observation(index, **values):
+    fields = {"close": 101.0, "high": 102.0, "low": 100.0}
+    fields.update(values)
     return CB5MObservation(
         bar_timestamp=START + timedelta(minutes=5 * (index - 1)),
         bar_index=index, completed=True, quality=ObservationQuality.VALID,
-        close=101.0, high=102.0, low=100.0, **values,
+        **fields,
     )
 
 
