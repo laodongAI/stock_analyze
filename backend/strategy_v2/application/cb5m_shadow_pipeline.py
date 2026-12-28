@@ -56,27 +56,51 @@ class CB5MShadowPipeline:
         )
 
     def append_window_evaluation(
-        self, *, signal_id: str, pool_tier: str, strategy_version: str,
+        self, *, identity: CB5MState, signal_id: str, pool_tier: str,
         entry_price: float, breakout_bar_low: float,
         bars_after_trigger: Sequence[Mapping[str, Any]],
         source_batch_id: str | None, trigger_exchange_ts: datetime | None,
-        required_bars: int = 6,
     ) -> dict[str, Any]:
-        """Append fixed-window evaluation evidence; never mutate the signal event."""
+        """Append an evaluation using thresholds from the exact imported strategy version."""
+        config, content_hash = self._state_service.get_strategy_config(identity)
+        configured = (
+            config.false_breakout_window_bars,
+            config.false_breakout_min_mfe_pct,
+            config.false_breakout_volume_contraction_ratio,
+            config.false_breakout_price_stall_max_pct,
+            config.false_breakout_underlying_weak_max_pct,
+        )
+        if any(value is None for value in configured):
+            raise ValueError("versioned_false_breakout_parameters_missing_reimport_strategy_asset")
+        if pool_tier not in {"LINKAGE_CORE", "SPECULATIVE_GAMBLE"}:
+            raise ValueError("invalid_pool_tier")
+        signal_events = self._ledger.list_events(signal_id=signal_id, limit=50)
+        if not any(
+            row["event_type"] == "SIGNAL" and row["pool_tier"] == pool_tier
+            for row in signal_events
+        ):
+            raise ValueError("shadow_signal_event_not_found_for_evaluation")
+        required_bars = int(config.false_breakout_window_bars)
         result = evaluate_trigger_window(
             signal_id=signal_id, entry_price=entry_price,
             breakout_bar_low=breakout_bar_low,
-            bars_after_trigger=bars_after_trigger, required_bars=required_bars,
+            bars_after_trigger=bars_after_trigger,
+            required_bars=required_bars,
+            minimum_mfe_pct=float(config.false_breakout_min_mfe_pct),
+            volume_contraction_ratio=float(config.false_breakout_volume_contraction_ratio),
+            price_stall_max_pct=float(config.false_breakout_price_stall_max_pct),
+            underlying_weak_max_pct=float(config.false_breakout_underlying_weak_max_pct),
         )
         event_id = f"evaluation:{signal_id}:{required_bars}bars"
         written = self._ledger.append_event(
             event_id=event_id, event_type="EVALUATION",
             signal_id=signal_id, pool_tier=pool_tier,
-            strategy_version=strategy_version,
+            strategy_version=f"{identity.strategy_version}:{content_hash}",
             source_batch_id=source_batch_id, exchange_ts=trigger_exchange_ts,
             payload={
                 **asdict(result),
                 "window_minutes": required_bars * 5,
+                "strategy_content_hash": content_hash,
                 "execution_authorized_snapshot": False,
             },
         )
