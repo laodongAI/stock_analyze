@@ -43,14 +43,14 @@ const probeTimeSemantics = computed(() => {
 });
 
 function statusType(status?: string): "success" | "warning" | "danger" | "info" {
-  if (status === "PASS" || status === "FRESH" || status === "FULL") return "success";
-  if (status === "BLOCKED" || status === "FAILED" || status === "STALE_ALERT") return "danger";
+  if (status === "PASS" || status === "VERIFIED" || status === "FRESH" || status === "FULL") return "success";
+  if (status === "BLOCKED" || status === "FAILED" || status === "STALE_ALERT" || status === "NOT_WIRED") return "danger";
   if (status === "PARTIAL" || status === "PENDING" || status === "PENDING_OR_BLOCKED") return "warning";
   return "info";
 }
 function statusLabel(status?: string): string {
   const labels: Record<string, string> = {
-    PASS: "通过", BLOCKED: "阻断", UNKNOWN: "未知", PARTIAL: "部分数据",
+    PASS: "通过", VERIFIED: "Provider 契约已登记", NOT_WIRED: "盘中扫描未接线", BLOCKED: "阻断", UNKNOWN: "未知", PARTIAL: "部分数据",
     PENDING: "待完成", PENDING_OR_BLOCKED: "未通过 / 待补证据",
     FRESH: "新鲜", STALE_ALERT: "行情过期", REPLAY_STUCK: "回放停滞",
     FULL: "完整", LEGACY_INGEST_ONLY: "旧数据仅供离线参考", LEGACY_BAR_TIME_ONLY: "旧 Bar 时间标签（非交易所事件时间）",
