@@ -73,10 +73,27 @@ class RiskReader:
         positions = rows(db, """SELECT code,quantity,average_cost cost,last_price mark,updated_at as_of
             FROM fusion_manual_position WHERE account_id=? AND quantity<>0 ORDER BY code""", key)
         orders = rows(db, """SELECT code,side,limit_price,stop_price,requested_quantity,filled_quantity,
-            requested_quantity-filled_quantity remaining,reserved_cash,status,updated_at
+            requested_quantity-filled_quantity remaining,reserved_cash,reserved_quantity,status,updated_at
             FROM fusion_manual_order WHERE account_id=? AND
             (status IS NULL OR status NOT IN ('filled','cancelled','expired','rejected')
              OR reserved_cash IS NULL OR ABS(reserved_cash)>0.000001) ORDER BY created_at""", key)
+        # Manual-paper sell reservations are the source for derived available quantity.
+        # A missing reservation value is not silently interpreted as zero.
+        sell_reserved = {}
+        for order in orders:
+            if order.get("side") == "SELL" and order.get("reserved_quantity") is not None:
+                sell_reserved[order["code"]] = sell_reserved.get(order["code"], 0) + int(
+                    order["reserved_quantity"] or 0
+                )
+        for position in positions:
+            reserved = sell_reserved.get(position["code"])
+            position["available"] = (
+                max(0, int(position["quantity"]) - reserved) if reserved is not None else None
+            )
+            position["frozen_quantity"] = (
+                int(position["quantity"]) - position["available"]
+                if position["available"] is not None else None
+            )
         stops = {}
         for row in db.execute("""SELECT s.code,s.status,s.requested_quantity,s.filled_quantity,
                 s.stop_price,o.limit_price,o.filled_quantity
@@ -120,9 +137,14 @@ class RiskReader:
         ):
             try:
                 with snapshot(path) as db:
-                    if section == "tick" and any(r[1] == "chg_pct" for r in db.execute(
-                            "PRAGMA table_info(market_tick)")):
-                        sql = sql.replace("ts,price", "ts,chg_pct,price")
+                    if section == "tick":
+                        tick_columns = {r[1] for r in db.execute("PRAGMA table_info(market_tick)")}
+                        optional_tick_fields = (
+                            "chg_pct", "best_bid_size", "best_ask_size", "available_notional",
+                        )
+                        present = [field for field in optional_tick_fields if field in tick_columns]
+                        if present:
+                            sql = sql.replace("ts,price", "ts," + ",".join(present) + ",price")
                     if section == "profile" and any(r[1] == "industry" for r in db.execute("PRAGMA table_info(bond_profile)")):
                         sql = sql.replace("name,stock_code,expire_date", "name,stock_code,industry,expire_date")
                     if section == "events" and any(r[1] == "raw_json" for r in db.execute(
