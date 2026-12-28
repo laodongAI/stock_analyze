@@ -244,6 +244,7 @@ onMounted(() => { void refreshOverview(); });
           <div class="kv"><span>STRUCT 结构失效</span><b>{{ activeGate.false_breakout_counts?.STRUCT ?? 0 }}</b></div>
           <div class="kv"><span>FADE 冲高回落</span><b>{{ activeGate.false_breakout_counts?.FADE ?? 0 }}</b></div>
           <div class="kv"><span>NO_FOLLOW 未跟随</span><b>{{ activeGate.false_breakout_counts?.NO_FOLLOW ?? 0 }}</b></div>
+          <div class="kv"><span>未分类评估</span><b>{{ activeGate.false_breakout_unclassified_count ?? "未知" }}</b></div>
         </div>
         <div class="analytics-card"><h3>MFE / MAE · 30分钟</h3>
           <div class="kv"><span>MFE P25 / P50</span><b>{{ numberText(activeGate.mfe_30m_p25_pct) }}% / {{ numberText(activeGate.mfe_30m_p50_pct) }}%</b></div>
