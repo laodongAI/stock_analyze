@@ -45,6 +45,10 @@ class CB5MShadowService:
         config = CB5MConfig.from_mapping(metadata.get("cb5m_config"))
         return config, str(version["content_hash"])
 
+    def get_strategy_config(self, identity: CB5MState) -> tuple[CB5MConfig, str]:
+        """Expose the immutable imported config to trusted server-side evaluators."""
+        return self._load_strategy_config(identity)
+
     def get_state(self, identity: CB5MState) -> tuple[CB5MState, int]:
         stored, revision = self._repository.load(identity)
         return (stored or identity), revision
