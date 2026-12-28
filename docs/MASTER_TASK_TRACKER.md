@@ -1900,3 +1900,11 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 7. 当前若行情/账户/持仓/委托数据缺失，部分 API 字段使用 null，页面部分位置显示“未知/—”；但尚未证明所有指标和聚合路径都区分真实 0 与缺失，RISK-ACC-11 保持部分完成。
 
 **当前推进判断：** 先继续审计 `market_tick` 的时间戳写入和 Provider 原始字段，再决定 RISK-ACC-02/03 的安全实现；不能在缺少 event_time 的情况下仅通过调大 TTL 来消除休市报警。以上均为远端源码静态核查，不代表用户本机运行状态。
+
+
+**2026-12-28 RISK-ACC-02/03 时间戳写入语义核实：**
+
+- 已检查 `backend/infrastructure/persistence/repositories/v1_market_ticks.py`：`append_market_tick()` 在写入时使用 `datetime.now()` 生成 `market_tick.ts`，该列是本地入库/采集轮次时间；当前保存字段没有独立 Provider 行情事件时间（event_time）、接收时间（received_at）或源修订号。
+- 因此 `market_tick.ts` 不能直接当作交易所报价时间；休市时若重新抓取旧行情并以当前时间入库，180 秒 TTL 会把旧行情误认为新行情。反过来，单纯把 TTL 放宽也无法判断盘中旧行情是否被重复刷新。
+- 当前 `fetch_comparison()` 请求字段和 V1 MarketTick Repository 均未建立可验证的源事件时间契约。RISK-ACC-02/03 的正确实现前置为：先核对 Provider 是否能提供原始行情时间/修订字段；若不能，需在 P0-05/P0-06 审计及契约冻结后评估向后兼容的数据结构迁移，不能在本轮绕过 DDL 门禁。
+- 在此之前保持 fail-closed：交易时段旧数据继续阻断依赖行情的评估；非交易时段不能仅凭 `ts` 新鲜就显示行情健康。应明确标注“源行情时间未验证”，而不是伪造休市静默通过。
