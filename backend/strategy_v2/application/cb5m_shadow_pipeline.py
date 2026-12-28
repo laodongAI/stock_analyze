@@ -146,6 +146,7 @@ class CB5MShadowPipeline:
                     payload={
                         **asdict(exit_execution),
                         "execution_leg": "EXIT",
+                        "minimum_notional": float(entry["minimum_notional"]),
                         "paired_entry_event_id": entry_event["event_id"],
                         "quote_snapshot": {
                             "best_bid": final_bar.get("best_bid"),
@@ -188,6 +189,7 @@ class CB5MShadowPipeline:
                 "round_trip_reason": round_trip_reason,
                 "round_trip_fee_bps": round_trip_fee_bps,
                 "net_return_after_costs_pct": net_return_after_costs_pct,
+                "paired_entry_event_id": entry_event["event_id"] if entry_event else None,
                 "paired_exit_event_id": (
                     f"synthetic-exit:{signal_id}:{required_bars}bars"
                     if exit_event_written else None
