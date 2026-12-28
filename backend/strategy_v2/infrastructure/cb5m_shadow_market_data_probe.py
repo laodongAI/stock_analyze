@@ -1,7 +1,6 @@
 """Read-only probe for legacy V1 5m bars; never upgrades bar time to exchange time."""
 from __future__ import annotations
 
-from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
