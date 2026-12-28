@@ -1036,11 +1036,14 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
         if not isinstance(stamp_value, str) or not stamp_value.strip():
             raise ValueError("observation.bar_timestamp 必须是带时区的 ISO 时间")
         stamp = datetime.fromisoformat(stamp_value.replace("Z", "+00:00"))
+        contract_status = payload.get("data_contract_status", "UNVERIFIED")
+        requested_quality = ObservationQuality(observation_data.get("quality", "UNKNOWN"))
+        effective_quality = requested_quality if contract_status == "VERIFIED" else ObservationQuality.UNKNOWN
         observation = CB5MObservation(
             bar_timestamp=stamp,
             bar_index=observation_data.get("bar_index"),
             completed=observation_data.get("completed"),
-            quality=ObservationQuality(observation_data.get("quality", "UNKNOWN")),
+            quality=effective_quality,
             accumulation=observation_data.get("accumulation"),
             breakout=observation_data.get("breakout"),
             stock_confirm=observation_data.get("stock_confirm"),
@@ -1070,10 +1073,14 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
             event_metadata={
                 "mode": "SHADOW", "source": payload.get("source", "external_replay"),
                 "data_contract": payload.get("data_contract", "UNVERIFIED"),
+                "data_contract_status": contract_status,
+                "requested_quality": requested_quality.value,
+                "effective_quality": effective_quality.value,
             },
         )
         return {
             "ok": True, "mode": "SHADOW", "order_submission": False,
+            "data_contract_status": contract_status,
             "persisted": result.persisted, "revision": result.revision,
             "state": _cb5m_state_payload(result.state),
             "transition": {
