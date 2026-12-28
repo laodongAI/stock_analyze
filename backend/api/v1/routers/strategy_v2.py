@@ -1017,7 +1017,7 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
     """Advance one externally validated completed 5m observation in shadow-only mode."""
     from datetime import datetime
     from backend.strategy_v2.domain.cb5m_state_machine import (
-        CB5MConfig, CB5MObservation, CB5MState, GateStatus, ObservationQuality,
+        CB5MObservation, CB5MState, GateStatus, ObservationQuality,
     )
     from backend.strategy_v2.application.cb5m_shadow_service import CB5MStateConflict
     from app.strategy_v2_composition import cb5m_shadow_service
@@ -1057,23 +1057,13 @@ def advance_cb5m_shadow_observation(payload: dict[str, Any] = Body(...)) -> dict
             platform_low=observation_data.get("platform_low"),
             invalidation_price=observation_data.get("invalidation_price"),
         )
-        config_data = payload.get("config") or {}
-        if not isinstance(config_data, dict):
-            raise ValueError("config 必须是对象")
-        config = CB5MConfig(
-            accumulation_max_bars=config_data.get("accumulation_max_bars", 48),
-            breakout_max_bars=config_data.get("breakout_max_bars", 3),
-            pullback_max_bars=config_data.get("pullback_max_bars", 3),
-            trigger_max_bars=config_data.get("trigger_max_bars", 3),
-            require_retest=config_data.get("require_retest", True),
-            stop_on_breakout_low=config_data.get("stop_on_breakout_low", True),
-        )
         result = cb5m_shadow_service().advance(
-            identity, observation, config=config,
+            identity, observation,
             event_metadata={
                 "mode": "SHADOW", "source": payload.get("source", "external_replay"),
                 "data_contract": payload.get("data_contract", "UNVERIFIED"),
                 "data_contract_status": contract_status,
+            "strategy_content_hash": result.strategy_content_hash,
                 "requested_quality": requested_quality.value,
                 "effective_quality": effective_quality.value,
             },
