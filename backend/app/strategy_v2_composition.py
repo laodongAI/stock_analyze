@@ -338,6 +338,25 @@ def cb5m_shadow_service() -> Any:
     from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
     return CB5MShadowService(cb5m_state_repository(), strategy_repository())
 
+def cb5m_shadow_ledger() -> Any:
+    from backend.strategy_v2.infrastructure.cb5m_shadow_ledger import CB5MShadowLedger
+    return CB5MShadowLedger(strategy_database_path())
+
+
+def cb5m_shadow_market_data_probe() -> Any:
+    from backend.strategy_v2.infrastructure.v1_market_data_adapter import V1SQLiteMarketDataAdapter
+    from backend.strategy_v2.infrastructure.cb5m_shadow_market_data_probe import CB5MShadowMarketDataProbe
+    return CB5MShadowMarketDataProbe(
+        V1SQLiteMarketDataAdapter(market_database_path(), minute_label="close")
+    )
+
+
+def cb5m_shadow_pipeline() -> Any:
+    from backend.strategy_v2.application.cb5m_shadow_pipeline import CB5MShadowPipeline
+    return CB5MShadowPipeline(cb5m_shadow_service(), cb5m_shadow_ledger())
+
+
+
 
 
 def review_parity_service() -> Any:
@@ -371,6 +390,6 @@ __all__ = [
     "native_review_calculation_service", "native_review_context_builder",
     "candidate_universe_snapshot_builder", "market_snapshot_repository", "point_in_time_bond_metadata_resolver", "v1_paper_context_builder",
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
-    "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
+    "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",\n    "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
     "review_parity_service", "strategy_evidence_query_service",
 ]
