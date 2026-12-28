@@ -229,6 +229,34 @@ def test_risk_dimensions_aggregate_bond_exposure_by_stock_and_industry():
     assert report["risk_dimensions"]["industry"]["coverage_pct"] == 100
 
 
+def test_risk_dimensions_missing_underlying_mapping_stays_partial():
+    from application.services.risk_advisor import RiskAdvisor
+
+    stamp = datetime.now(timezone(timedelta(hours=8))).isoformat()
+
+    class Reader:
+        def read(self, ledger, key, target=None):
+            return {
+                "account": {"ts": stamp, "total": 1000, "avail": 900,
+                            "market_value": 100, "day_pnl": 0},
+                "positions": [{"code": "123009", "quantity": 10, "cost": 9,
+                               "mark": 10, "as_of": stamp}],
+                "orders": [],
+                "market": {"123009": {
+                    "tick": {"ts": stamp, "price": 10, "trading_status": "trading",
+                             "market_phase": "continuous", "best_bid": 9.99, "best_ask": 10.01},
+                    "profile": None, "events": [],
+                }},
+            }
+
+    report = RiskAdvisor(Reader(), 0.0001, 0.0001).assess("live_account", "eastmoney")
+    assert report["risk_dimensions"]["stock"]["status"] == "PARTIAL"
+    assert report["risk_dimensions"]["industry"]["status"] == "PARTIAL"
+    assert report["risk_dimensions"]["stock"]["coverage_pct"] == 0
+    assert report["risk_dimensions"]["industry"]["coverage_pct"] == 0
+    assert "UNDERLYING_MAPPING" in {row["rule_id"] for row in report["rule_results"]}
+
+
 def test_freshness_assumes_china_time_and_rejects_future():
     now = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
     assert fresh("2026-01-01 09:57:00", now)
