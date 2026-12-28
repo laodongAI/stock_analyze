@@ -2004,3 +2004,33 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - 上述仅是源码线索，不代表时间语义、时区、精度和逐标的粒度已经验证。不能据此将任何字段直接写入 exchange_ts。
 - docs/RISK_P0_PROVIDER_CALENDAR_AUDIT.md 已增加候选字段矩阵和证据限制。下一步仍需用户本机只读采样真实原始响应，验证日期/时间格式、时区、更新语义、逐标的粒度及 Provider 版本。
 - 当前没有用户回传的本机 market_tick schema/样本和 Provider 原始响应；因此 RISK-P0-02A 状态保持“待本机只读采样”，未修改业务代码、未执行 DDL/迁移，未运行 pytest/build/Actions。
+
+
+## 2026-12-28 可转债 5 分钟蓄势—起爆策略 V1 纳入主线
+
+需求规格：`docs/CB_5M_ACCUMULATION_BREAKOUT_STRATEGY_V1.md`。
+策略定位：V2 统一节点/FeatureSpec/回测引擎中的研究策略；第一阶段只做研究、选股、预警和回测，不接实盘自动下单。
+策略家族：A 股债联动突破、B 高弹性动量、C 超跌反转/蓄势；共用节点和数据契约，分开参数、信号门槛与风险预算。
+
+| ID | 任务 | 状态 | 验收标准 | 依赖/下一步 |
+|---|---|---|---|---|
+| CB5M-01 | 5 分钟策略需求与边界冻结 | 已完成（规格提交） | 三类策略、信号状态机、FeatureSpec、单位/预热/缺失语义、风险边界、回测与 OOS 验收均有版本化文档 | 提交 `520be3272aa15cac5a88983c7ad47389caf0d104`；规格为 RESEARCH_ONLY |
+| CB5M-02 | Provider/Bar 时间语义和 5m 数据集审计 | 阻塞 | 取得本机 Provider 原始事件时间、market_tick schema、5m/15m Bar 完成状态/时间戳/来源/缺口证据；历史数据不得伪造 exchange_ts | 依赖 RISK-P0-02A 用户回传采样；P1-04 跨资产对齐 |
+| CB5M-03 | 现有节点与 FeatureSpec 能力映射 | 未开始 | 对每个所需节点映射现有 feature_id/实现/单位/预热/来源/质量状态；列出缺失和重复实现；不得另建 MACD/KDJ 口径 | 依赖 P1-05 节点契约审计 |
+| CB5M-04 | 三套策略文件化定义与版本导入 | 未开始 | 以版本化数据文件定义参数、条件、风险策略；schema/hash/dry-run/idempotency/receipt；DB 为运行时权威，不手改 DB | 依赖 CB5M-02/03、现有 strategy_file_import |
+| CB5M-05 | 蓄势/突破/回踩/二次上攻状态机 | 未开始 | 使用已完成 Bar；状态转换可重放、幂等；平台窗口排除当前 Bar；forming Bar 不触发正式信号 | 依赖 CB5M-03/04 |
+| CB5M-06 | 风险中心评估接入 | 未开始 | 行情质量、债券条款、流动性、账户/组合、委托和执行状态独立给出证据；诊断不冒充全入口交易拦截 | 依赖 P4-01/P4-03/P4-04；先只读评估 |
+| CB5M-07 | 独立 scalar reference 与同输入正确性回归 | 未开始 | 独立 runtime/数据库；对照信号、订单、Fill、费用、FIFO、报告和证据；防未来数据及异常 Bar 用例通过 | 依赖 CB5M-05、现有 scalar reference 前置任务 |
+| CB5M-08 | 历史 OOS / walk-forward 回测 | 未开始 | 至少 3–6 个月真实 5m 数据；时间序列切分；成本/滑点/参与率；报告收益、回撤、MFE/MAE、假突破率、回踩成功率、分组表现和置信度 | 依赖 CB5M-02/05/07；不得用 fixture 结果冒充真实历史表现 |
+| CB5M-09 | 选股/预警工作台 | 未开始 | 蓄势池、突破观察、回踩确认、失效/过期；显示证据、数据质量、风险标签；信号与成交分离 | 依赖 CB5M-05/06/08 |
+| CB5M-10 | 发布等级评审 | 未开始 | 按 RESEARCH_ONLY → ALERT_ONLY → PAPER_ELIGIBLE → LIVE_REVIEW_REQUIRED 分级；OOS/风险/账本证据不满足不升级 | 依赖全部前置任务和用户审批 |
+
+**策略规格中的关键修正：**
+- MACD 绿柱收敛必须满足 hist<0 且向零轴递增；零轴距离用 abs(hist/close)，不能使用带符号的单边比较。
+- 平台高点只取当前信号 Bar 之前的数据；量能基准排除当前 Bar。
+- 强赎进度必须由具体募集说明书条款、有效转股价、交易日观察窗口和正式公告计算，不能用通用 COUNT(close/convert_price>1.3,30) 替代。
+- 成交量单位、来源和每 Bar 语义不可信时输出 UNKNOWN；未完成 Bar 不生成正式回测信号。
+- 突破信号在 Bar 完成后产生，成交遵循现有 NextBarExecutionModel；不能用信号 Bar 收盘价假设成交。
+- 固定 0.5% 止损、1.5% 止盈、价格/成交额/规模过滤均仅作参数研究，不作为未经验证的默认实盘阈值。
+
+**当前执行门禁：** 用户此前已确认 P0 数据可信度优先；RISK-P0-02A 尚待本机只读 Provider 原始响应和 market_tick schema。故本次只建立策略规格和任务跟踪，不改业务代码、不建表/DDL、不运行 pytest/build/Actions，也不声称已经完成真实历史回测。收到本机采样证据并通过时间契约审查后，按 CB5M-02 → CB5M-03 顺序继续。
