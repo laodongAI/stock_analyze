@@ -34,7 +34,7 @@ class CB5MTradingCalendarResolver:
                 raise ValueError("CALENDAR_EVIDENCE_SHAPE_INVALID")
             required = ("calendar_version", "evidence_id", "published_at",
                         "valid_for_date", "trading_day", "is_trading_day", "sessions")
-            if any(snapshot.get(key) is None for key in required):
+            if any(snapshot.get(key) is None or (isinstance(snapshot.get(key), str) and not snapshot[key].strip()) for key in required):
                 raise ValueError("CALENDAR_EVIDENCE_INCOMPLETE")
             published = datetime.fromisoformat(str(snapshot["published_at"]).replace("Z", "+00:00"))
             if published.tzinfo is None or published.utcoffset() is None:
@@ -70,6 +70,9 @@ class CB5MTradingCalendarResolver:
                 if start >= end:
                     raise ValueError("CALENDAR_SESSION_RANGE_INVALID")
                 parsed.append((start, end, state))
+            states = {item[2] for item in parsed}
+            if not {"MORNING_SESSION", "LUNCH_BREAK", "AFTERNOON_SESSION"}.issubset(states):
+                raise ValueError("CALENDAR_REQUIRED_SESSION_SEMANTICS_MISSING")
             parsed.sort(key=lambda item: item[0])
             if any(parsed[i][1] > parsed[i + 1][0] for i in range(len(parsed) - 1)):
                 raise ValueError("CALENDAR_SESSION_OVERLAP")
