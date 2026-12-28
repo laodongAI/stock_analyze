@@ -17,6 +17,9 @@ from backend.strategy_v2.domain.cb5m_state_machine import (
     CB5MObservation, GateStatus, ObservationQuality,
 )
 from backend.domains.market.volume_provenance import validate_minute_volume_metadata
+from backend.strategy_v2.application.cb5m_provider_contract import (
+    TrustedCB5MBar, TrustedCB5MRiskSnapshot,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _ALLOWED_SESSIONS = {"MORNING_SESSION", "AFTERNOON_SESSION"}
@@ -121,8 +124,7 @@ def evaluate_cb5m_features(
                 raise ValueError("BAR_FIELDS_MISSING:" + ",".join(sorted(missing)))
             if bar.get("completed") is not True:
                 raise ValueError("BAR_INCOMPLETE")
-            if bar.get("time_semantics") != "EXCHANGE_EVENT":
-                raise ValueError("BAR_TIME_SEMANTICS_UNVERIFIED")
+            TrustedCB5MBar.from_mapping(bar)
             volume_contract = validate_minute_volume_metadata({
                 "volume_source": bar.get("volume_source"),
                 "volume_unit": bar.get("volume_unit"),
@@ -192,6 +194,7 @@ def evaluate_cb5m_features(
             for required in ("exchange_ts", "ingested_ts", "source_provider", "source_batch_id", "time_semantics", "open", "close"):
                 if row.get(required) in (None, ""):
                     raise ValueError("UNDERLYING_BAR_CONTRACT_INCOMPLETE:" + required)
+            TrustedCB5MBar.from_mapping({**row, "symbol": row.get("symbol") or underlying_code})
             stock_event_ts = _timestamp(row["exchange_ts"], "stock_exchange_ts")
             stock_ingested_ts = _timestamp(row["ingested_ts"], "ingested_ts")
             if stock_ingested_ts < stock_event_ts:
@@ -234,7 +237,13 @@ def evaluate_cb5m_features(
         elif pool_tier == "LINKAGE_CORE" and premium_pct > 30:
             reasons.append("PREMIUM_OUTSIDE_CORE_POOL")
 
-        gate_status = risk_assessment.get("status")
+        risk_snapshot = TrustedCB5MRiskSnapshot.from_mapping(risk_assessment)
+        risk_age = (now_utc.astimezone(ZoneInfo("UTC")) - risk_snapshot.as_of_exchange_ts).total_seconds()
+        if risk_age < -2 or risk_age > max_event_age_seconds:
+            raise ValueError("RISK_SNAPSHOT_STALE_OR_FUTURE")
+        if risk_snapshot.as_of_exchange_ts > event_ts:
+            raise ValueError("RISK_SNAPSHOT_AFTER_BAR_AS_OF")
+        gate_status = risk_snapshot.status
         if gate_status != "PASS":
             reasons.append("SERVER_RISK_GATE_" + str(gate_status or "UNKNOWN"))
         if not str(risk_assessment.get("assessment_id") or "").strip():
