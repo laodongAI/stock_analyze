@@ -49,7 +49,7 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             row for row in signals
             if bool((row.get("payload") or {}).get("triggered"))
         ]
-        stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in signals]
+        stamps = [_parse_exchange_ts(row.get("exchange_ts")) for row in triggered]
         dated = [stamp for stamp in stamps if stamp is not None]
         trading_days = {stamp.date().isoformat() for stamp in dated}
         morning = any(
