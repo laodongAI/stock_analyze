@@ -176,6 +176,9 @@ def advance_cb5m_state(
     phase = state.phase
     elapsed = 0 if state.entered_bar_index is None else observation.bar_index - state.entered_bar_index
     if phase is CB5MPhase.NONE:
+        if observation.accumulation is None:
+            next_state = _cursor(state, observation, reason_code="ACCUMULATION_CONDITION_UNKNOWN")
+            return CB5MTransition(next_state, next_state != state, "UNKNOWN", "ACCUMULATION_CONDITION_UNKNOWN")
         if observation.accumulation is True:
             if observation.platform_high is None or observation.platform_low is None or observation.invalidation_price is None:
                 next_state = _cursor(state, observation, reason_code="ACCUMULATION_STRUCTURE_MISSING")
@@ -254,6 +257,10 @@ def advance_cb5m_state(
         return CB5MTransition(next_state, next_state != state, "UNKNOWN", "WAITING_RETEST")
 
     if phase is CB5MPhase.RETEST_CONFIRMED:
+        if elapsed > config.trigger_max_bars:
+            next_state = _cursor(state, observation, phase=CB5MPhase.EXPIRED,
+                                 reason_code="RISK_GATE_WAIT_TIMEOUT")
+            return CB5MTransition(next_state, True, "ADVANCED", "RISK_GATE_WAIT_TIMEOUT")
         if observation.risk_gate is GateStatus.UNKNOWN:
             next_state = _cursor(state, observation, reason_code="RISK_GATE_UNKNOWN")
             return CB5MTransition(next_state, next_state != state, "UNKNOWN", "RISK_GATE_UNKNOWN")
@@ -284,6 +291,9 @@ def advance_cb5m_state(
             next_state = _cursor(state, observation, phase=CB5MPhase.EXPIRED,
                                  reason_code="TRIGGER_TIMEOUT")
             return CB5MTransition(next_state, True, "ADVANCED", "TRIGGER_TIMEOUT")
+        if observation.exit_signal is None:
+            next_state = _cursor(state, observation, reason_code="EXIT_CONDITION_UNKNOWN")
+            return CB5MTransition(next_state, next_state != state, "UNKNOWN", "EXIT_CONDITION_UNKNOWN")
         next_state = _cursor(state, observation, reason_code="EXIT_WATCHING")
         return CB5MTransition(next_state, next_state != state, "NOOP", "EXIT_WATCHING")
 
