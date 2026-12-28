@@ -2071,3 +2071,14 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - Sina hq_str 的公开解析示例将字段 [30]/[31] 组合为日期和时间；另一份非官方字段说明将其标为日期/时间。当前只能确认格式与本次样本一致，尚无权威契约证明其代表交易所逐笔事件时间。
 - 当前证据等级：字段位置/格式有多来源交叉印证；时间语义和时区仍未认证。保守契约仍为 raw_provider_timestamp，不得直接映射 exchange_ts。
 - 盘中采样必须补齐，建议同一交易日分时段重复采样，并与接收时间、报价/成交量变化一起记录。若字段 [30] 只是快照更新时间，应单独建模为 source_snapshot_ts/provider_update_ts；不能冒充 exchange_ts。
+
+
+### RISK-P0-02A EastMoney 原始快照字段诊断工具
+
+- 新增只读脚本：`scripts/diagnostics/sample_eastmoney_snapshot_raw.py`，提交 `b5683a6ad39ff6ae62ee697814611a352afd7224`。
+- 使用项目现有 `eastmoney.em_get_json`、`EM_LIST_HOSTS`、`EAST_LIST` 和 source_guard/镜像降级机制；请求单券 `ulist.np/get` 原始 JSON。
+- 请求常规行情字段及 f48-f60、f86-f90、f124-f150 候选元数据字段，原样打印返回行；不对 fNN 字段命名或解释，不改正式 quotes() 字段映射。
+- 不写数据库、不改交易/风控状态。异常会以 JSON 记录，不吞掉错误原因。
+- 本机执行：`python scripts/diagnostics/sample_eastmoney_snapshot_raw.py --code 113712`。
+- 外部第三方字段映射仅提示可能存在“更新时间戳”，不是官方契约；实际 fNN 编号和语义必须以本次原始响应及后续验证为准。
+- 当前状态仍为部分完成：待用户本机执行 EastMoney 原始采样，并在正常交易时段做 Sina/Tencent/EastMoney 同标的连续采样。任何字段均不得在语义、时区、精度和更新行为未验证前映射为 exchange_ts。
