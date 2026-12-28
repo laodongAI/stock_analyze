@@ -160,3 +160,122 @@ def test_v1_profile_mapping_history_adapter_reads_observed_rows_read_only(tmp_pa
         assert connection.execute(
             "SELECT COUNT(*) FROM bond_profile_history"
         ).fetchone()[0] == 1
+
+
+
+def test_mapping_universe_snapshot_adapter_cross_checks_profile_history(tmp_path):
+    import json
+    import sqlite3
+    from backend.strategy_v2.infrastructure.v1_bond_profile_mapping_history import (
+        V1BondUniverseSnapshotMappingHistoryAdapter,
+    )
+
+    db_path = tmp_path / "market.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""CREATE TABLE bond_profile_history(
+            id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, source TEXT,
+            profile_json TEXT, change_fields_json TEXT, fingerprint TEXT
+        )""")
+        connection.execute("""CREATE TABLE universe_snapshot_history(
+            snapshot_date TEXT PRIMARY KEY, snapshot_id TEXT, captured_at TEXT,
+            member_count INTEGER, content_sha256 TEXT, schema_version INTEGER
+        )""")
+        connection.execute("""CREATE TABLE universe_member_snapshot(
+            snapshot_date TEXT, code TEXT, name TEXT, stock_code TEXT,
+            stock_name TEXT, industry TEXT, convert_price REAL, observed_at TEXT
+        )""")
+        connection.execute(
+            "INSERT INTO bond_profile_history VALUES(1,?,?,?,?,?,?)",
+            ("123456", "2026-12-27T10:00:00+08:00", "eastmoney_profile_sync",
+             json.dumps({"stock_code": "600000"}), '["stock_code"]', "fp-1"),
+        )
+        connection.execute(
+            "INSERT INTO universe_snapshot_history VALUES(?,?,?,?,?,1)",
+            ("2026-12-27", "snapshot-1", "2026-12-27T10:00:00+08:00", 1, "sha-1"),
+        )
+        connection.execute(
+            "INSERT INTO universe_member_snapshot VALUES(?,?,?,?,?,?,?,?)",
+            ("2026-12-27", "123456", "甲转债", "000001", "平安银行",
+             "银行", 100.0, "2026-12-27T10:00:00+08:00"),
+        )
+
+    adapter = V1BondUniverseSnapshotMappingHistoryAdapter(str(db_path))
+    rows = adapter.get_history(bond_code="123456")
+    assert {row["evidence_source"] for row in rows} == {
+        "bond_profile_history", "universe_member_snapshot", "cross_source_check",
+    }
+    result = CB5MBondUnderlyingResolver(adapter).resolve_underlying(
+        bond_code="123456", as_of=AS_OF,
+    )
+    assert result["status"] == "UNKNOWN"
+    assert result["reason_code"] == "BOND_MAPPING_CROSS_SOURCE_CONFLICT"
+
+
+def test_official_calendar_file_adapter_refuses_incomplete_interim_audit(tmp_path):
+    import json
+    import pytest
+    from backend.strategy_v2.infrastructure.official_cb5m_calendar_file_adapter import (
+        OfficialCB5MCalendarFileAdapter,
+    )
+
+    path = tmp_path / "calendar.json"
+    path.write_text(json.dumps({
+        "schema_version": 1,
+        "calendar_version": "calendar-2026-v1",
+        "published_date": "2025-12-22",
+        "supported_from": "2026-01-01",
+        "supported_to": "2026-12-31",
+        "holiday_ranges": [],
+        "annual_schedule_evidence": [{
+            "exchange": "SSE", "document_id": "annual-notice",
+            "url": "https://example.com/annual",
+        }],
+        "session_rule_evidence": {
+            "SSE": {"document_id": "rule", "url": "https://example.com/rule",
+                    "sessions": [{"start": "09:30", "end": "11:30", "state": "MORNING_SESSION"},
+                                 {"start": "11:30", "end": "13:00", "state": "LUNCH_BREAK"},
+                                 {"start": "13:00", "end": "15:00", "state": "AFTERNOON_SESSION"}]}
+        },
+        "interim_closure_audit_status": "NOT_EXHAUSTIVE",
+    }), encoding="utf-8")
+    adapter = OfficialCB5MCalendarFileAdapter(path, exchange="SSE")
+    with pytest.raises(ValueError, match="CALENDAR_INTERIM_NOTICE_AUDIT_INCOMPLETE"):
+        adapter.fetch_calendar_evidence(as_of=AS_OF)
+
+
+def test_official_calendar_file_adapter_returns_exchange_specific_rule_evidence(tmp_path):
+    import json
+    from backend.strategy_v2.application.cb5m_trading_calendar_resolver import (
+        CB5MTradingCalendarResolver,
+    )
+    from backend.strategy_v2.infrastructure.official_cb5m_calendar_file_adapter import (
+        OfficialCB5MCalendarFileAdapter,
+    )
+
+    path = tmp_path / "calendar.json"
+    path.write_text(json.dumps({
+        "schema_version": 1,
+        "calendar_version": "calendar-2026-v1",
+        "published_date": "2025-12-22",
+        "supported_from": "2026-01-01",
+        "supported_to": "2026-12-31",
+        "holiday_ranges": [],
+        "annual_schedule_evidence": [{
+            "exchange": "SSE", "document_id": "annual-notice",
+            "url": "https://example.com/annual",
+        }],
+        "session_rule_evidence": {
+            "SSE": {"document_id": "rule", "url": "https://example.com/rule",
+                    "sessions": [{"start": "09:15", "end": "09:25", "state": "PRE_OPEN_AUCTION"},
+                                 {"start": "09:30", "end": "11:30", "state": "MORNING_SESSION"},
+                                 {"start": "11:30", "end": "13:00", "state": "LUNCH_BREAK"},
+                                 {"start": "13:00", "end": "15:00", "state": "AFTERNOON_SESSION"},
+                                 {"start": "15:00", "end": "23:59", "state": "AFTER_HOURS"}]}
+        },
+        "interim_closure_audit_status": "COMPLETE",
+    }), encoding="utf-8")
+    source = OfficialCB5MCalendarFileAdapter(path, exchange="SSE")
+    result = CB5MTradingCalendarResolver(source).resolve_session(as_of=AS_OF)
+    assert result["status"] == "VERIFIED"
+    assert result["calendar_version"] == "calendar-2026-v1"
+    assert result["session_state"] == "MORNING_SESSION"
