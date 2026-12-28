@@ -136,7 +136,19 @@ class CB5MScanReadinessService:
         provider_health: Mapping[str, Any],
     ) -> tuple[dict[str, Any], list[TrustedCB5MBar]]:
         try:
-            raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
+            candidate_pair: Mapping[str, Any] = {}
+            if str(provider_health.get("status") or "UNKNOWN") != "VERIFIED":
+                mapping_result = (
+                    self._mapping(self._instrument_mapper.resolve_underlying(bond_code=bond_code, as_of=now))
+                    if self._instrument_mapper is not None else {}
+                )
+                underlying = mapping_result.get("underlying_code") or mapping_result.get("observed_underlying_code")
+                candidate_pair = provider.load_bond_stock_bars(
+                    bond_code=bond_code, underlying_code=underlying, limit=24,
+                )
+                raw_bars = candidate_pair.get("bond_bars") or []
+            else:
+                raw_bars = provider.load_completed_bars(symbol=bond_code, timeframe="5m", limit=24)
             if not isinstance(raw_bars, Sequence) or isinstance(raw_bars, (str, bytes)):
                 raise ValueError("PROVIDER_BARS_SHAPE_INVALID")
             candidate = str(provider_health.get("status") or "UNKNOWN") != "VERIFIED"
@@ -164,18 +176,28 @@ class CB5MScanReadinessService:
                     raise ValueError("BOND_BAR_INGEST_TIME_ORDER_INVALID")
                 if not self._valid_session_segmented_window(times):
                     raise ValueError("BOND_5M_BAR_GAP_OR_SESSION_BREAK")
-                paired = provider.load_bond_stock_bars(
-                    bond_code=bond_code, underlying_code=None, limit=24,
-                )
-                stock_bars = list(paired.get("stock_bars") or [])
-                by_time = {self._candidate_ts(row.get("exchange_ts")): row for row in stock_bars}
-                if any(stamp not in by_time for stamp in times):
-                    raise ValueError("UNDERLYING_5M_BAR_NOT_TIME_ALIGNED")
-                if any(
-                    (now - self._candidate_ts(by_time[stamp].get("exchange_ts"))).total_seconds()
-                    > self._max_bar_age_seconds for stamp in times[-1:]
-                ):
-                    raise ValueError("UNDERLYING_5M_BAR_STALE")
+                stock_bars = list(candidate_pair.get("stock_bars") or [])
+                if len(stock_bars) != len(bars):
+                    raise ValueError("UNDERLYING_5M_WINDOW_INCOMPLETE")
+                for bond_row, stock_row in zip(bars, stock_bars):
+                    stock_ts = self._candidate_ts(stock_row.get("exchange_ts"))
+                    if stock_ts != self._candidate_ts(bond_row.get("exchange_ts")):
+                        raise ValueError("UNDERLYING_5M_BAR_NOT_TIME_ALIGNED")
+                    if stock_row.get("time_semantics") != "VENDOR_BAR_END_CANDIDATE":
+                        raise ValueError("UNDERLYING_TIME_SEMANTICS_UNVERIFIED")
+                    if stock_row.get("source_provider") != provider_health.get("provider_id"):
+                        raise ValueError("UNDERLYING_PROVIDER_IDENTITY_MISMATCH")
+                    if stock_row.get("completed") is not True:
+                        raise ValueError("UNDERLYING_BAR_INCOMPLETE")
+                    stock_ingested = self._candidate_ts(stock_row.get("ingested_ts"))
+                    if stock_ingested < stock_ts:
+                        raise ValueError("UNDERLYING_INGEST_BEFORE_EVENT")
+                    stock_age = (now - stock_ts).total_seconds()
+                    if stock_age < 0 or stock_age > self._max_bar_age_seconds:
+                        raise ValueError("UNDERLYING_5M_BAR_STALE")
+                stock_times = [self._candidate_ts(row.get("exchange_ts")) for row in stock_bars]
+                if not self._valid_session_segmented_window(stock_times):
+                    raise ValueError("UNDERLYING_5M_BAR_GAP_OR_SESSION_BREAK")
                 return self._component(
                     "UNKNOWN", "VENDOR_BAR_END_CANDIDATE_UNVERIFIED",
                     bar_count=len(bars), latest_exchange_ts=times[-1].isoformat(),
@@ -323,6 +345,9 @@ class CB5MScanReadinessService:
                 return self._component(
                     str(result.get("status") or "UNKNOWN"),
                     str(result.get("reason_code") or "BOND_UNDERLYING_MAPPING_UNVERIFIED"),
+                    observed_underlying_code=result.get("observed_underlying_code"),
+                    observed_at=result.get("observed_at"),
+                    temporal_quality=result.get("temporal_quality"),
                 )
             required = ("bond_code", "underlying_code", "mapping_version", "evidence_id")
             underlying = result.get("underlying_code")

@@ -1051,18 +1051,15 @@ def scan_cb5m_shadow_from_server(
         scan_readiness = cb5m_scan_readiness_service().inspect(
             bond_code=symbol, as_of=now,
         )
-        mapping = cb5m_scan_readiness_service()._mapping(
-            cb5m_scan_readiness_service()._instrument_mapper.resolve_underlying(
-                bond_code=symbol, as_of=now,
-            )
-        )
+        readiness_service = cb5m_scan_readiness_service()
+        scan_readiness = readiness_service.inspect(bond_code=symbol, as_of=now)
+        mapping = scan_readiness.get("components", {}).get("instrument_mapping", {})
         underlying_code = (
             mapping.get("underlying_code") or mapping.get("observed_underlying_code")
         )
         paired = cb5m_market_data_provider().load_bond_stock_bars(
             bond_code=symbol, underlying_code=underlying_code, limit=24,
         ) if underlying_code else {"bond_bars": [], "stock_bars": [], "source_batch_id": None}
-        scan_readiness = cb5m_scan_readiness_service().inspect(bond_code=symbol, as_of=now)
         result = cb5m_shadow_pipeline().advance(
             identity=identity, bond_bars=paired.get("bond_bars") or (),
             stock_bars=paired.get("stock_bars") or (),
