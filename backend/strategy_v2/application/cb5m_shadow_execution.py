@@ -109,7 +109,7 @@ def evaluate_trigger_window(
     mfe = (max(highs) / entry - 1.0) * 100.0
     mae = (min(lows) / entry - 1.0) * 100.0
     ret_15 = (closes[min(2, len(closes)-1)] / entry - 1.0) * 100.0
-    ret_30 = (closes[-1] / entry - 1.0) * 100.0
+    ret_30 = (closes[-1] / entry - 1.0) * 100.0 if required_bars == 6 else None
     struct = min(lows) < brk_low
     first_two_avg = fmean(volumes[:2])
     last_two_avg = fmean(volumes[-2:])
@@ -119,7 +119,7 @@ def evaluate_trigger_window(
                      for row in bars[-2:])
     no_follow = (last_two_avg <= first_two_avg * volume_contraction_ratio
                  and price_stalled and stock_weak)
-    fade = mfe > 0 and mfe < minimum_mfe_pct and ret_30 < 0
+    fade = (required_bars == 6 and mfe > 0 and mfe < minimum_mfe_pct\n            and ret_30 is not None and ret_30 < 0)
     false_type = "STRUCT" if struct else "NO_FOLLOW" if no_follow else "FADE" if fade else "NONE"
     return CB5MWindowEvaluation(signal_id, len(bars), mfe, mae, ret_15, ret_30,
                                 false_type, True)
