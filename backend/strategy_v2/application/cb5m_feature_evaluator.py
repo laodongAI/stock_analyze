@@ -136,6 +136,8 @@ def evaluate_cb5m_features(
         ingested = [_timestamp(row["ingested_ts"], "ingested_ts") for row in bars]
         if any(b <= a for a, b in zip(times, times[1:])):
             raise ValueError("BOND_BAR_TIME_NOT_STRICTLY_INCREASING")
+        if any(b < a for a, b in zip(ingested, ingested[1:])):
+            raise ValueError("BOND_BAR_INGEST_TIME_OUT_OF_ORDER")
         if len({row["source_batch_id"] for row in bars}) != 1:
             raise ValueError("SOURCE_BATCH_MISMATCH")
         if len({row["source_provider"] for row in bars}) != 1:
@@ -153,6 +155,8 @@ def evaluate_cb5m_features(
         ingest_lag = (ingest_ts - event_ts).total_seconds()
         if ingest_lag < 0:
             raise ValueError("INGEST_BEFORE_EXCHANGE_EVENT")
+        if ingest_ts.astimezone(ZoneInfo("UTC")) > now_utc.astimezone(ZoneInfo("UTC")):
+            raise ValueError("FUTURE_INGEST_TIMESTAMP")
         features["ingest_lag_seconds"] = ingest_lag
         if event_ts.astimezone(_SHANGHAI).date() != now_utc.astimezone(_SHANGHAI).date():
             raise ValueError("BAR_NOT_CURRENT_SESSION_DATE")
@@ -219,11 +223,11 @@ def evaluate_cb5m_features(
             reasons.append("ST_DELIST_RISK")
         if call_status is None:
             reasons.append("CALL_STATUS_UNKNOWN")
-        elif call_status in {"ANNOUNCED_CALL", "SUSPENDED"}:
+        elif call_status in {"ANNOUNCED_CALL", "CALL_NEAR_THRESHOLD", "SUSPENDED"}:
             reasons.append("CALL_RISK")
         if liquidity_gate is None:
             reasons.append("LIQUIDITY_GATE_UNKNOWN")
-        elif liquidity_gate not in {"PASS", "WARN_THIN"}:
+        elif liquidity_gate != "PASS":
             reasons.append("LIQUIDITY_BLOCKED")
         if premium_pct is None:
             reasons.append("PREMIUM_UNKNOWN")
