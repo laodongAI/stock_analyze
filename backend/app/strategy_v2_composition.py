@@ -363,6 +363,16 @@ def cb5m_provider_registry() -> Any:
     return _cb5m_provider_registry_instance
 
 
+def cb5m_scan_readiness_service() -> Any:
+    """Compose CB5M prerequisites; calendar and mapping remain UNKNOWN until certified ports exist."""
+    from backend.strategy_v2.application.cb5m_scan_readiness import CB5MScanReadinessService
+    return CB5MScanReadinessService(
+        provider_registry=cb5m_provider_registry(),
+        calendar_resolver=None,
+        instrument_mapper=None,
+    )
+
+
 def cb5m_replay_task_repository() -> Any:
     from backend.strategy_v2.infrastructure.cb5m_replay_task_repository import CB5MReplayTaskRepository
     return CB5MReplayTaskRepository(strategy_database_path())
@@ -416,6 +426,6 @@ __all__ = [
     "realtime_paper_adapter", "paper_decision_service", "paper_worker_repository",
     "paper_worker_processor", "paper_worker", "cb5m_state_repository", "cb5m_shadow_service",
     "cb5m_shadow_ledger", "cb5m_shadow_market_data_probe", "cb5m_shadow_pipeline",
-    "cb5m_replay_task_repository", "cb5m_replay_scheduler", "cb5m_provider_registry",
+    "cb5m_replay_task_repository", "cb5m_replay_scheduler", "cb5m_provider_registry", "cb5m_scan_readiness_service",
     "review_parity_service", "strategy_evidence_query_service",
 ]
