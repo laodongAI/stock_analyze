@@ -4,11 +4,38 @@ import pytest
 
 from backend.strategy_v2.domain.cb5m_state_machine import (
     CB5MConfig, CB5MObservation, CB5MPhase, CB5MState, GateStatus,
-    ObservationQuality, advance_cb5m_state,
+    ObservationQuality, advance_cb5m_state as _advance_cb5m_state,
 )
 from backend.strategy_v2.infrastructure.cb5m_state_repository import (
     CB5MStateConflict, SQLiteCB5MStateRepository,
 )
+
+
+
+def _config(**overrides):
+    values = {
+        "accumulation_window_bars": 24,
+        "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06,
+        "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80,
+        "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3,
+        "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01,
+        "trigger_max_bars": 3,
+        "require_retest": True,
+        "require_stock_confirmation": True,
+        "stop_on_breakout_low": True,
+        "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+    }
+    values.update(overrides)
+    return CB5MConfig.from_mapping(values)
+
+
+def advance_cb5m_state(state, observation, config=None):
+    return _advance_cb5m_state(state, observation, config or _config())
 
 
 START = datetime(2026, 12, 28, 1, 35, tzinfo=timezone.utc)
@@ -26,7 +53,7 @@ def observation(index, **values):
 
 def test_accumulation_breakout_retest_trigger_and_exit_lifecycle():
     state = CB5MState("cb5m.accumulation_breakout", 1, "113712")
-    config = CB5MConfig(require_retest=True)
+    config = _config()
 
     entered = advance_cb5m_state(state, observation(
         1, accumulation=True, platform_high=100.0, platform_low=96.0,
@@ -121,7 +148,7 @@ def test_accumulation_and_pullback_timeouts_expire_candidate():
     ))
     expired = advance_cb5m_state(
         entered.state, observation(50, breakout=False),
-        CB5MConfig(accumulation_max_bars=10),
+        _config(accumulation_max_bars=24),
     )
     assert expired.state.phase is CB5MPhase.EXPIRED
     assert expired.reason_code == "ACCUMULATION_TIMEOUT"
@@ -206,7 +233,7 @@ def test_retest_confirmation_expires_while_risk_gate_is_unavailable():
     )
     result = advance_cb5m_state(
         state, observation(9, risk_gate=GateStatus.PASS),
-        CB5MConfig(trigger_max_bars=3),
+        _config(trigger_max_bars=3),
     )
     assert result.state.phase is CB5MPhase.EXPIRED
     assert result.reason_code == "RISK_GATE_WAIT_TIMEOUT"
