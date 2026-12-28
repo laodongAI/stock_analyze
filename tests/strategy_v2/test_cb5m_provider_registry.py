@@ -45,7 +45,7 @@ def test_registry_rejects_unverified_provider():
 
     with pytest.raises(ValueError, match="contract_not_verified"):
         registry.register_verified(
-            provider=Unverified(), provider_id="vendor",
+            provider=Unverified(), provider_id="reviewed-vendor",
             contract_version="vendor-contract-v1", evidence_id="reviewed-evidence-1",
         )
     assert registry.health()["status"] == "UNKNOWN"
@@ -55,7 +55,7 @@ def test_registry_requires_matching_contract_and_evidence():
     registry = _approved_registry()
     with pytest.raises(ValueError, match="approval_evidence_mismatch"):
         registry.register_verified(
-            provider=_Provider(), provider_id="vendor",
+            provider=_Provider(), provider_id="reviewed-vendor",
             contract_version="vendor-contract-v2", evidence_id="reviewed-evidence-1",
         )
     with pytest.raises(ValueError, match="approval_evidence_mismatch"):
