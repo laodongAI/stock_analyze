@@ -2603,3 +2603,17 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 新增测试覆盖 V1 历史快照只读读取、无时区标记、观测历史 PARTIAL。未运行测试。
 
 补充提交：01139e4369f62a9fa93f14f79b9f251d4fcd9586、0576d5871027d88865a08f96a6c3ee77aa545dea、9cf89614d7a3d423ada1995283af55250a1d2e79、1e90977876f0f6683568a720ac47d2831be7d71e、b69f9b22ce29904e8cf570633452a1ac2da7ad9c、a3820e6cf3b6c18796b9064e8f6c5b504908fdc9、c4fba7cadda84111c1250f918efdcd94fa282d29、8c44697f33bc0fb749fa382463cc84f7007e81cb。
+
+
+### CB5M 本机首轮验证反馈与修复（2026-12-28）
+
+用户在本机对 c84eef49 版本执行 `pytest tests/strategy_v2/test_cb5m_scan_readiness.py tests/strategy_v2/test_cb5m_provider_registry.py`：11 passed、2 failed。失败原因分开处理：
+
+1. Scan Readiness 测试桩的 `resolve_underlying` 已要求 `as_of`，但当时拉取版本的服务调用未传递该参数，导致映射组件异常并使总状态 UNKNOWN。后续主干已将扫描时点传入 PIT Resolver；本次复核确认当前 main 包含 `resolve_underlying(bond_code=bond_code, as_of=as_of)`。
+2. Provider registry 测试将未在 approved catalog 的 provider_id 与已登记 provider 的版本/证据不匹配混为一个错误。实现保留两个不同且更精确的错误码；本次更新测试，分别断言 `not_in_approved_contract_catalog` 和 `approval_evidence_mismatch`。
+
+用户在本机执行 `npm run build`，报告 CB5MShadowView.vue 两处 TS 错误：scanResult 可能为 null、模板内 pools.find 参数隐式 any。本次新增 `scanRiskGateResult` 和 `activePoolLabel` 计算属性，并显式声明 `PoolTab` 类型，避免模板中直接解引用可空 ref 和模板内类型推断。
+
+**验证状态：** 上述修复已提交 main，尚未由用户重新拉取验证。助手未运行 pytest / npm build / Actions。
+
+**本次修复提交：** `1641389021b26d47b6e4e37d57a0f37636c0eed7`（前端模板类型）；`da925ca8a2463f7a1e2028107d05e3c8239d3d9a`（Provider registry 测试断言）。
