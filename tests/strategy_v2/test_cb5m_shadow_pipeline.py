@@ -667,3 +667,61 @@ def test_window_evaluation_links_existing_idempotent_synthetic_exit():
     assert result["exit_event_persisted"] is True
     assert evaluation["payload"]["paired_entry_event_id"] == "entry-event"
     assert evaluation["payload"]["paired_exit_event_id"] == "synthetic-exit:signal-3:6bars"
+
+
+def test_shadow_gate_does_not_count_naive_exchange_time_or_missing_filter_coverage():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
+            "source_batch_id": "batch-valid",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "data_completeness": "FULL", "risk_gate_result": "PASS",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+        {
+            "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:05:00",
+            "source_batch_id": "batch-naive",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "data_completeness": "FULL", "risk_gate_result": "PASS"},
+        },
+    ]
+    pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
+    assert pool["triggered_signal_count"] == 2
+    assert pool["valid_triggered_signal_count"] == 1
+    assert pool["audit_traceability_pct"] == 50.0
+    assert pool["hard_filter_coverage_pct"] is None
+    assert "hard_filter_coverage_ge_99pct" in pool["missing_evidence"]
+
+
+def test_shadow_gate_uses_only_completed_evaluations_for_mfe_mae():
+    from backend.strategy_v2.application.cb5m_shadow_gate_evaluator import (
+        evaluate_cb5m_shadow_gate,
+    )
+
+    events = [
+        {
+            "event_type": "SIGNAL", "pool_tier": "LINKAGE_CORE",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
+            "source_batch_id": "batch-1",
+            "payload": {"triggered": True, "freshness_status": "FRESH",
+                        "data_completeness": "FULL", "risk_gate_result": "PASS",
+                        "hard_filter_coverage_pct": 100.0},
+        },
+        {
+            "event_type": "EVALUATION", "pool_tier": "LINKAGE_CORE",
+            "payload": {"completed": False, "mfe_30m_pct": 99.0, "mae_30m_pct": -99.0},
+        },
+        {
+            "event_type": "EVALUATION", "pool_tier": "LINKAGE_CORE",
+            "payload": {"completed": True, "mfe_30m_pct": 2.0, "mae_30m_pct": -1.0},
+        },
+    ]
+    pool = evaluate_cb5m_shadow_gate(events)["pools"]["LINKAGE_CORE"]
+    assert pool["mfe_30m_p50_pct"] == 2.0
+    assert pool["mae_30m_p50_pct"] == -1.0
