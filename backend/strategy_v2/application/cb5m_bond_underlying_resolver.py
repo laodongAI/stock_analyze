@@ -51,7 +51,20 @@ class CB5MBondUnderlyingResolver:
             rows = self._repository.get_history(bond_code=bond_code)
             if not isinstance(rows, (list, tuple)) or not rows:
                 raise ValueError("BOND_MAPPING_HISTORY_NOT_FOUND")
-            # V1 bond_profile_history is a real observed-at history, but it
+            conflict_rows = [row for row in rows if isinstance(row, Mapping)
+                             and row.get("temporal_quality") == "OBSERVATION_CONFLICT"]
+            if conflict_rows:
+                return {
+                    "status": "UNKNOWN",
+                    "reason_code": "BOND_MAPPING_CROSS_SOURCE_CONFLICT",
+                    "bond_code": bond_code,
+                    "conflict_days": sorted({
+                        day for row in conflict_rows
+                        for day in (row.get("conflict_days") or [])
+                    }),
+                }
+            # V1 bond_profile_history and universe membership snapshots are
+            # observed-at evidence only. Neither establishes business validity.
             # does not record business-valid-from/to. Reuse it as historical
             # knowledge evidence without upgrading it to a fully PIT-valid map.
             timezone_unknown_rows = [row for row in rows if isinstance(row, Mapping)
