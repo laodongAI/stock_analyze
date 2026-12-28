@@ -1,7 +1,7 @@
 """Fail-closed registry for authenticated CB5M market-data providers.
 
-No vendor adapter is registered by default. Registration is an explicit
-composition-time action backed by a reviewed provider contract/evidence record;
+Vendor candidates may be registered for Shadow diagnostics, but only adapters
+with an explicitly reviewed contract/evidence record can become VERIFIED;
 HTTP clients cannot register or upgrade providers.
 """
 from __future__ import annotations
@@ -129,9 +129,7 @@ class CB5MProviderRegistry:
                     else "PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE"
                     if configured else "TRUSTED_PROVIDER_NOT_CONFIGURED"
                 ),
-                # The current HTTP scan route still deliberately probes legacy V1 bars.
-                # A verified adapter alone does not authorize live scan until the
-                # route is composed through that adapter and its risk/calendar context.
+                # Even a verified provider does not authorize live signals or orders.
                 live_signal_eligible=False,
                 live_scan_status="NOT_WIRED" if configured else "UNKNOWN",
                 replay_worker_eligible=configured and self._contract_status == "VERIFIED",
