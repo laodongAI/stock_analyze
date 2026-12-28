@@ -2,7 +2,7 @@
 
 > **唯一开发主线：** `main`  
 > **跟踪文件：** `docs/MASTER_TASK_TRACKER.md`  
-> **最近核对基线：** `f12839891e092a4721d3cf40cbd17414f9e72d95`  
+> **最近核对基线：** `bcd559339325ded210d6739b7a0528669821a28e`  
 > **最近更新：** 2026-12-28
 > **风险需求设计：** `docs/RISK_REQUIREMENTS_AND_DESIGN.md`（风险整改的详细需求、架构、API、数据契约、实施顺序和测试验收规格）。  
 **原则：** 本文件是项目任务状态的单一跟踪入口。每次完成、阻塞、发现新问题或调整顺序，都必须同步更新状态、备注、证据和下一步；不能只在聊天中口头更新。
@@ -2166,3 +2166,37 @@ python -m pytest -q tests/strategy_v2/test_scalar_reference_runner.py
 - P0-05：`store.db` 中 `market_tick` 的本机结构和样本已核验；这不等于双库全量 schema、全部写入方、备份/锁/账本及恢复审计完成，P0-05 不得标记已完成。
 - 不新增/修改数据库字段，不做 DDL，不回填历史时间，不改变 180 秒风险阈值。后续若设计双时间戳，应先冻结 Provider/DataQuality 契约和兼容/迁移策略，再另行评审。
 - 本次未运行 pytest、前端 build 或 GitHub Actions。
+
+
+## 2026-12-28 RISK-P0-03 / RISK-P0-04 增量静态审计：Fusion SELL 与 Worker 故障边界
+
+本节核对基线：`bcd559339325ded210d6739b7a0528669821a28e`（main）。仅做远端源码静态审计；没有执行测试、没有访问本机数据库，也没有运行 CI/Actions。
+
+### P0-03：Fusion Paper SELL 路径必须区分“队列撮合”与“直接平仓”
+
+核对文件：`backend/infrastructure/repositories/fusion_paper_ledger.py`、`backend/application/services/fusion_paper_execution.py`、`backend/api/v1/routers/backtest.py`、`backend/application/services/fusion_paper_workers.py`。
+
+- 正常排队 SELL：`enqueue_paper_exit_order()` 使用 `BEGIN IMMEDIATE`，在同一事务内读取持仓、计算其他 SELL 在途占用、预留可卖数量、创建订单并写入订单生命周期事件；并发卖出创建不会基于同一份未锁定持仓重复预留。
+- 正常 SELL Fill：`apply_paper_exit_fill()` 在写事务内重新读取订单和持仓，校验订单剩余量、持仓可卖量及 Bar 顺序；Fill、持仓数量/成本/已实现盈亏、订单累计成交量/状态、订单事件和退出事件在同一事务内提交。并发 SELL Fill 的关键重读位于 `BEGIN IMMEDIATE` 之后。
+- 队列撤单：`cancel_paper_order()` 使用 `BEGIN IMMEDIATE`，订单状态变更与 cancelled 生命周期事件同事务提交；已成交部分保留。
+- **直接平仓旁路：** Router 的 `close_position` → Service `close_position` → Repository `close_paper_position()` 不经过 SELL 委托/Fill 生命周期。该方法先更新持仓为 closed 并 commit，随后另行调用 `record_paper_event()`。若事件写入失败，会留下“持仓已平、退出事件缺失”的账本证据断层。直接开仓 `open_paper_position()` 也先提交持仓，再单独写 entry event。
+- 因此不能把 Fusion Paper 整体笼统判为 SELL 事务不安全：排队 SELL 的预留、Fill 和撤单路径已有事务保护；风险集中在直接开/平仓 API 旁路及其事件原子性。后续需明确这些 API 是仅供人工修复/管理的独立操作，还是应废弃并统一走订单生命周期；若保留，必须把持仓变更和事件写入纳入同一事务，并提供故障注入与并发测试。
+- 既有 P0 证据矩阵还确认：`enqueue_order` 路由可直接创建订单，不强制先调用 `evaluate_candidate`；策略审批校验不等同于完整 EntryDecision 风险评估。Fusion 的各 HTTP 操作彼此没有共享事务或统一 ExecutionGuard。
+
+### P0-04：新增确认的 Worker 生命周期问题
+
+核对文件：`backend/app/worker_supervisor.py`、`backend/app/lifespan.py`、`backend/stock_analysis/em_sync.py`、`backend/application/services/fusion_paper_runtime.py`、`backend/application/services/strategy_set_live_engine.py`、`backend/stock_analysis/data_scope.py`。
+
+1. **Supervisor 启动回滚/停止单点中断（已在第 8、9 节确认）：** rollback tuple 中的 stop 函数在 tuple 构造时立即执行；任一 hook 抛异常会跳过后续 hook，并可能覆盖原始 startup exception。正常 stop 同样未逐 hook 隔离异常，后续 Worker 和 WAL checkpoint 可能不执行。
+2. **EM 持仓自动同步超时丢失线程句柄：** `stop_position_auto_sync()` 设置旧 stop Event 并 join，但不论线程是否退出都把 `_auto_sync_thread` 设为 `None`。若 join 超时且旧线程仍在执行 GUI/OCR 操作，下一次 start 会创建新线程；旧线程虽持有已 set 的旧 Event，但正在进行的同步不会被强制中断，存在短暂并行和 GUI 争用窗口。修复应在确认线程退出后才清空句柄；超时保留句柄并报告 stopping/timeout，禁止重启第二个实例。
+3. **Fusion Runtime 单个阶段异常会跳过本轮后续阶段：** `FusionPaperRuntime._loop()` 把 scan → exits → match_orders → match_manual_orders → degradation → equity snapshot 放在一个 try 中。若 scan 抛异常，本轮退出监控和委托撮合都不会执行；若 exits 抛异常，后续撮合同样跳过。外层只记录内存 `last_error`，按固定 interval 再试，没有按阶段隔离或持久化失败游标。需要将风险降低/退出与新开仓扫描隔离，至少保证 scan 失败不阻止已有仓位退出和在途委托撮合；各阶段独立记录结果和错误。
+4. **Data Scope 的退避相对完整：** `data_scope._scope_loop()` 失败后采用有上限指数退避，并在状态中记录 attempts/successes/failures/next_run_at；停止超时会保留线程引用和 stopping 状态。该实现可作为其他 Worker 设计参考，但状态仍为进程内存，不是跨进程 lease。
+5. **Strategy Set Live 与账本故障耦合：** `RuleSetLiveEngine._loop()` 捕获 tick 异常后继续循环，但 `_sink()` 自身吞掉 Repository 写入异常；`Session` 可能已改变内存订单/持仓/现金后继续运行，而数据库只持久化了部分实体。线程继续运行并不代表账本成功或恢复安全。该项同时属于 P0-03 的成交原子性问题。
+6. **所有权边界：** `lifespan` 只按当前 ASGI 进程调用模块级 Supervisor；当前没有统一持久化 Worker 状态机、跨进程 lease/fencing、checkpoint 和启动前账本/订单/预留对账。不能把模块级单例或线程 alive 当作执行所有权和恢复完成的证明。
+
+### 当前结论与下一步
+
+- P0-03 仍为进行中：已进一步区分 Fusion 排队 SELL 的事务安全路径与直接平仓旁路；Strategy Set Live 的内存先变更、`_sink` 吞异常问题仍是高优先级账本风险；V2 原生 Paper 执行 use case 仍缺失。
+- P0-04 仍为进行中：新增 EM 持仓自动同步超时丢失句柄、Fusion Runtime 阶段异常级联两项明确问题；Supervisor hook 异常隔离仍未实现。
+- 下一步继续完成 Worker 清单（每个 start/stop、stop Event、join timeout、异常/重试、持久化副作用、恢复游标和所有权），并把 P0-03 的 BUY/SELL/CANCEL/partial fill/restart 路径逐入口闭合。随后形成 P0-03/P0-04 统一故障矩阵与修复任务拆分。
+- 本轮没有修改交易逻辑、账本结构、数据库 schema、风险阈值或自动交易开关；没有执行 DDL/迁移；没有运行 pytest、前端 build 或 GitHub Actions。
