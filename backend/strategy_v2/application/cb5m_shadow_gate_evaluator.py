@@ -98,6 +98,10 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             sum(value != "NONE" for value in false_types) * 100.0 / len(false_types)
             if false_types else None
         )
+        false_breakout_counts = {
+            kind: sum(value == kind for value in false_types)
+            for kind in ("STRUCT", "FADE", "NO_FOLLOW")
+        }
         mfe30 = [
             float(row["mfe_30m_pct"]) for row in eval_payloads
             if row.get("mfe_30m_pct") is not None
@@ -135,12 +139,12 @@ def evaluate_cb5m_shadow_gate(events: Sequence[Mapping[str, Any]]) -> dict[str, 
             "stale_leak_cnt": stale_leaks,
             "audit_traceability_pct": traceability_pct,
             "hard_filter_coverage_pct": hard_filter_coverage,
-            "false_breakout_rate_pct": false_breakout_rate,
+            "false_breakout_rate_pct": false_breakout_rate,\n            "false_breakout_counts": false_breakout_counts,
             "mfe_30m_p50_pct": median(mfe30) if mfe30 else None,
             "mfe_30m_p25_pct": _percentile(mfe30, 0.25),
             "mae_30m_p50_pct": median(mae30) if mae30 else None,
             "mae_30m_p90_pct": _percentile(mae30, 0.90),
-            "slippage_adjusted_economics_status": economics_status,
+            "slippage_adjusted_economics_status": economics_status,\n            "slippage_adjusted_win_rate_pct": None,\n            "expectancy_after_costs_pct": None,\n            "round_trip_sample_count": 0,\n            "economics_missing_reason": "PAIRED_SYNTHETIC_EXIT_AND_FILL_EVIDENCE_REQUIRED",
             "gate_checks": gate_checks,
             "missing_evidence": [
                 key for key, value in gate_checks.items() if not value
