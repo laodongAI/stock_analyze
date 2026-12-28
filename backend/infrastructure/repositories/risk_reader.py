@@ -112,7 +112,7 @@ class RiskReader:
         for path, section, sql in (
             (self.market, "tick", """SELECT ts,price,name,trading_status,market_phase,best_bid,best_ask
                 FROM market_tick WHERE code=? ORDER BY ts DESC LIMIT 1"""),
-            (self.store, "profile", """SELECT name,expire_date,updated_at
+            (self.store, "profile", """SELECT name,stock_code,industry,expire_date,updated_at
                 FROM bond_profile WHERE code=?"""),
             (self.store, "events", """SELECT event_type,event_status,announced_date,effective_date,
                 last_trade_date,redemption_date,observed_at,source FROM bond_profile_event_history
