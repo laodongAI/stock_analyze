@@ -187,3 +187,44 @@ def test_scan_readiness_rejects_bar_evidence_from_another_registered_provider():
     assert result["components"]["bars"]["status"] == "UNKNOWN"
     assert result["components"]["bars"]["reason_code"] == "BOND_BAR_PROVIDER_IDENTITY_MISMATCH"
     assert result["execution_authorized"] is False
+
+
+
+def test_scan_readiness_marks_old_completed_bar_as_stale_alert():
+    provider = _Provider()
+    provider.bars[-1]["exchange_ts"] = NOW - timedelta(minutes=10)
+    provider.bars[-1]["ingested_ts"] = NOW - timedelta(minutes=10) + timedelta(seconds=1)
+    service = CB5MScanReadinessService(
+        provider_registry=_registry(provider),
+        calendar_resolver=_Calendar(),
+        instrument_mapper=_Mapper(),
+        clock=lambda: NOW,
+    )
+
+    result = service.inspect(bond_code="123456")
+
+    assert result["components"]["bars"]["status"] == "STALE_ALERT"
+    assert result["components"]["bars"]["reason_code"] == "BOND_5M_BAR_STALE"
+    assert result["live_signal_eligible"] is False
+
+
+def test_scan_readiness_treats_closed_session_as_closed_not_market_data_outage():
+    class ClosedCalendar(_Calendar):
+        def resolve_session(self, *, as_of):
+            result = super().resolve_session(as_of=as_of)
+            result["session_state"] = "CLOSED"
+            return result
+
+    service = CB5MScanReadinessService(
+        provider_registry=_registry(_Provider()),
+        calendar_resolver=ClosedCalendar(),
+        instrument_mapper=_Mapper(),
+        clock=lambda: NOW,
+    )
+
+    result = service.inspect(bond_code="123456")
+
+    assert result["components"]["calendar"]["status"] == "CLOSED"
+    assert result["components"]["calendar"]["reason_code"] == "OUTSIDE_TRADING_SESSION"
+    assert result["status"] == "UNKNOWN"
+    assert result["live_signal_eligible"] is False
