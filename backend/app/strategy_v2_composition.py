@@ -336,7 +336,7 @@ def cb5m_state_repository() -> Any:
 
 def cb5m_shadow_service() -> Any:
     from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
-    return CB5MShadowService(cb5m_state_repository())
+    return CB5MShadowService(cb5m_state_repository(), strategy_repository())
 
 
 
