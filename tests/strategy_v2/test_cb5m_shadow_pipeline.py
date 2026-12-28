@@ -115,3 +115,29 @@ def test_feature_evaluator_does_not_promote_legacy_timestamp_to_exchange_time():
     assert result.observation.risk_gate is GateStatus.UNKNOWN
     assert result.data_completeness == "UNKNOWN"
     assert "BOND_5M_WINDOW_INCOMPLETE" in result.blocked_reasons
+
+def test_legacy_market_data_probe_never_promotes_bar_label_to_exchange_time():
+    from types import SimpleNamespace
+    from backend.strategy_v2.infrastructure.cb5m_shadow_market_data_probe import (
+        CB5MShadowMarketDataProbe,
+    )
+
+    class FakeAdapter:
+        def load(self, **kwargs):
+            return SimpleNamespace(
+                asset="bond", code="123456", timeframe="5m",
+                bars=(SimpleNamespace(timestamp=datetime(2026, 12, 28, 1, 30,
+                    tzinfo=timezone.utc)),),
+                source_revision="revision-1",
+                volume_metadata={"volume_source": "legacy", "volume_unit": "unknown"},
+                source="v1_sqlite_read_only",
+            )
+
+    probe = CB5MShadowMarketDataProbe(FakeAdapter()).inspect_bond(
+        code="123456", as_of=datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc),
+    )
+    assert probe["bar_count"] == 1
+    assert probe["time_semantics"] == "LEGACY_BAR_TIME_ONLY"
+    assert probe["exchange_ts_available"] is False
+    assert probe["source_batch_id_available"] is False
+    assert probe["live_signal_eligible"] is False
