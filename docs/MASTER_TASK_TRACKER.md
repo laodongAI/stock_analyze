@@ -2492,3 +2492,14 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 
 - Provider 注册安全加固：Registry 现在必须同时命中代码内显式批准的 provider_id / contract_version / evidence_id allowlist；默认 Composition Root 的批准清单为空，因此目前任何供应商都不能仅凭自报 VERIFIED 注册。即使后续登记，盘中 scan 仍为 NOT_WIRED，只有 replay context 可作为 Worker 启动条件。测试补充覆盖未列入批准清单及证据不匹配。
 - 追加提交：`d3910d373267276f60d719d63aa5c044835960de`（批准证据 allowlist）、`6c38b45e5768ce241b4582997e8cf88c12fc1a4c`（allowlist 测试）、`d233923f1d91d85f47af37a8be22ff87825a247b`（测试 provider_id 修正）。
+
+
+### CB5M 既有行情源时间语义审计（2026-12-28）
+
+- 审阅 EastMoney / Sina / Tencent 的原始 K 线解析与现有源测试：三者当前均输出数据源 K 线时间标签，未提供足以证明其为交易所事件时间的正式字段契约；Sina/Tencent 解析为无时区 datetime，EastMoney 标准化也未保留原始时区/批次/接收时间证据。
+- EastMoney 快照请求字段不含明确事件时间；Sina/Tencent 快照解析同样不能以本地接收时间代替 exchange_ts。
+- 明确 `MarketBar.timestamp_timezone` / `timestamp_semantics` 默认值只是领域对象默认，不是供应商认证；现有标准化不生成 source_batch_id、ingested_ts 或 bar 完成证据。
+- 新增 `docs/CB5M_PROVIDER_TIME_SEMANTICS_AUDIT.md`，列明逐源字段、已知/未知语义、风险、接入准入证据清单和当前安全状态。
+- 当前结论：`CODE_REVIEW_COMPLETE / VENDOR_EVIDENCE_PENDING / LIVE_PROVIDER_NOT_APPROVED`。不将任一现有时间标签映射为 `EXCHANGE_EVENT`；Provider allowlist 保持空；CB5M live scan 仍为 `NOT_WIRED`。未改变旧行情行为、未迁移数据库。
+- 本轮只做代码审计与文档固化，未运行 pytest、npm build 或 GitHub Actions；本机验收仍由用户执行。
+- 提交：`96fd5ec6534d2bfde1b2363d373d7ffa1af3eb09`（Provider 时间语义审计文档）。
