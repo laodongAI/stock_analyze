@@ -21,6 +21,7 @@ class CB5MProviderHealth:
     checked_at_utc: str
     reason_code: str
     live_signal_eligible: bool
+    live_scan_status: str
     replay_worker_eligible: bool
 
 
@@ -83,7 +84,11 @@ class CB5MProviderRegistry:
                 checked_at_utc=datetime.now(timezone.utc).isoformat(),
                 reason_code="PROVIDER_REGISTERED_WITH_REVIEWED_EVIDENCE"
                 if configured else "TRUSTED_PROVIDER_NOT_CONFIGURED",
-                live_signal_eligible=configured,
+                # The current HTTP scan route still deliberately probes legacy V1 bars.
+                # A verified adapter alone does not authorize live scan until the
+                # route is composed through that adapter and its risk/calendar context.
+                live_signal_eligible=False,
+                live_scan_status="NOT_WIRED" if configured else "UNKNOWN",
                 replay_worker_eligible=configured,
             )
         return asdict(result)
