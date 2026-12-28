@@ -267,6 +267,92 @@ def test_freshness_assumes_china_time_and_rejects_future():
     assert not fresh("2026-01-01 10:01:00", now)
     assert not fresh(None, now)
 
+def test_t0_cards_use_sell_reservations_and_keep_unverified_evidence_unknown(env):
+    client, key, manual, _, path = env
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """INSERT INTO fusion_manual_position
+               (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+                realized_pnl,opened_at,updated_at)
+               VALUES ('pos-1',?,?,100,98,0,100,0,?,?)""",
+            (key, "123001", stamp, stamp),
+        )
+        db.executescript("""
+            CREATE TABLE bond_profile(
+                code TEXT PRIMARY KEY,name TEXT,stock_code TEXT,expire_date TEXT,updated_at TEXT
+            );
+            CREATE TABLE market_tick(
+                code TEXT,ts TEXT,price REAL,name TEXT,trading_status TEXT,market_phase TEXT,
+                best_bid REAL,best_ask REAL,best_bid_size REAL,best_ask_size REAL,
+                available_notional REAL
+            );
+            CREATE TABLE bond_profile_event_history(
+                id INTEGER PRIMARY KEY,code TEXT,event_type TEXT,event_status TEXT,
+                announced_date TEXT,effective_date TEXT,last_trade_date TEXT,
+                redemption_date TEXT,observed_at TEXT,source TEXT
+            );
+        """)
+        db.execute(
+            "INSERT INTO bond_profile VALUES(?,?,?,?,?)",
+            ("123001", "测试转债", "600001", "2030-01-01", stamp),
+        )
+        db.execute(
+            "INSERT INTO market_tick VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            ("123001", stamp, 100, "测试转债", "trading", "continuous",
+             99.9, 100.1, 500, 600, 50000),
+        )
+        db.execute(
+            "INSERT INTO bond_profile_event_history VALUES(1,?,?,?,?,?,?,?,?,?)",
+            ("123001", "redeem", "announced", None, None, None, "2030-01-01", stamp, "local-history"),
+        )
+
+    manual.create_order(
+        account_id=key, code="123001", side="SELL", limit_price=100, quantity=30,
+        signal_at=(now - timedelta(minutes=1)).isoformat(),
+        expires_at=(now + timedelta(minutes=20)).isoformat(),
+    )
+    before = path.read_bytes()
+    body = client.get(f"{ROOT}/accounts/manual_paper/{key}/read-only-cards").json()
+    position = body["t0_sell_risk"]["positions"][0]
+    assert position["available_quantity"] == 70
+    assert position["frozen_quantity"] == 30
+    assert position["mapping_status"] == "OBSERVED_UNVERIFIED"
+    assert position["st_status"] == "UNKNOWN"
+    assert position["delist_risk_status"] == "UNKNOWN"
+    assert position["liquidity_status"] == "QUOTE_ONLY_UNVERIFIED"
+    assert position["best_bid_size"] == 500
+    assert position["best_ask_size"] == 600
+    assert position["available_notional"] == 50000
+    assert position["quote_time_semantics"] == "INGESTION_TIMESTAMP_NOT_EXCHANGE_TIME"
+    assert position["redemption_source"] == "local-history"
+    assert body["read_only"] is True and body["order_submission"] is False
+    assert path.read_bytes() == before
+
+
+def test_market_tick_optional_depth_columns_are_not_assumed(tmp_path):
+    market = tmp_path / "market.db"
+    with sqlite3.connect(market) as db:
+        db.execute(
+            """CREATE TABLE market_tick(
+                code TEXT,ts TEXT,price REAL,name TEXT,trading_status TEXT,market_phase TEXT,
+                best_bid REAL,best_ask REAL
+            )"""
+        )
+        db.execute(
+            "INSERT INTO market_tick VALUES(?,?,?,?,?,?,?,?)",
+            ("123001", "2026-12-28 10:00:00", 100, "测试转债",
+             "trading", "continuous", 99.9, 100.1),
+        )
+    reader = RiskReader(market, market, market)
+    tick = reader._market({"123001"})["123001"]["tick"]
+    assert tick["best_bid"] == 99.9 and tick["best_ask"] == 100.1
+    assert "best_bid_size" not in tick
+    assert "best_ask_size" not in tick
+    assert "available_notional" not in tick
+
+
 def test_read_only_risk_cards_api_fails_closed_without_order_side_effects(env):
     client, key, _, _, path = env
     before = path.read_bytes()
