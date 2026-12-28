@@ -109,9 +109,10 @@ def _stop_cb5m_replay_worker(timeout: float = 10.0) -> bool:
 def cb5m_replay_worker_status() -> dict:
     from backend.app.strategy_v2_composition import cb5m_provider_registry
     health = cb5m_provider_registry().health()
-    thread = _cb5m_replay_thread
     enabled = os.environ.get("SA_CB5M_REPLAY_WORKER_ENABLED", "").strip().lower() in {"1", "true", "yes"}
-    running = bool(thread is not None and thread.is_alive())
+    with _cb5m_replay_lock:
+        thread = _cb5m_replay_thread
+        running = bool(thread is not None and thread.is_alive())
     if running:
         status = "RUNNING"
     elif not enabled:
