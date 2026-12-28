@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 import pytest
 
 from backend.strategy_v2.application.cb5m_provider_registry import CB5MProviderRegistry
@@ -69,7 +67,8 @@ def test_registry_registers_only_explicitly_verified_provider():
     health = registry.health()
     assert registry.get_provider() is provider
     assert health["status"] == "VERIFIED"
-    assert health["live_signal_eligible"] is True
+    assert health["live_signal_eligible"] is False
+    assert health["live_scan_status"] == "NOT_WIRED"
     assert health["replay_worker_eligible"] is True
     assert health["evidence_id"] == "reviewed-evidence-1"
 
