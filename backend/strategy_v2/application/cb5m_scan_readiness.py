@@ -130,6 +130,14 @@ class CB5MScanReadinessService:
             times = [bar.exchange_ts for bar in bars]
             if times != sorted(times) or len(set(times)) != len(times):
                 raise ValueError("BOND_BAR_TIME_ORDER_INVALID")
+            if any(
+                (right - left).total_seconds() != 300
+                for left, right in zip(times, times[1:])
+            ):
+                raise ValueError("BOND_5M_BAR_GAP_OR_SESSION_BREAK")
+            ingested = [bar.ingested_ts for bar in bars]
+            if ingested != sorted(ingested):
+                raise ValueError("BOND_BAR_INGEST_TIME_ORDER_INVALID")
             if any((now - bar.exchange_ts).total_seconds() < -2 for bar in bars):
                 raise ValueError("BOND_BAR_FROM_FUTURE")
             age = (now - times[-1]).total_seconds()
@@ -188,9 +196,8 @@ class CB5MScanReadinessService:
             required = ("calendar_version", "evidence_id", "session_state", "trading_day", "valid_for_date")
             if result.get("status") != "VERIFIED" or any(not result.get(key) for key in required):
                 raise ValueError("TRADING_CALENDAR_EVIDENCE_INCOMPLETE")
-            if str(result["valid_for_date"]) != now.astimezone(
-                timezone(timedelta(hours=8))
-            ).date().isoformat():
+            local_date = now.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+            if str(result["valid_for_date"]) != local_date or str(result["trading_day"]) != local_date:
                 raise ValueError("TRADING_CALENDAR_DATE_MISMATCH")
             if result["session_state"] not in {"MORNING_SESSION", "AFTERNOON_SESSION"}:
                 raise ValueError("OUTSIDE_TRADING_SESSION")
