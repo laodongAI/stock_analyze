@@ -495,6 +495,8 @@ def test_shadow_gate_calculates_net_economics_from_linked_synthetic_fills():
         {
             "event_id": "entry-1", "event_type": "SYNTHETIC_EXECUTION",
             "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "strategy_version": "v1", "source_batch_id": "entry-batch",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
             "payload": {
                 "side": "BUY", "execution_leg": "ENTRY",
                 "executable": True, "synthetic_price": 100.0,
@@ -504,6 +506,8 @@ def test_shadow_gate_calculates_net_economics_from_linked_synthetic_fills():
         {
             "event_id": "exit-1", "event_type": "SYNTHETIC_EXECUTION",
             "signal_id": "signal-1", "pool_tier": "LINKAGE_CORE",
+            "strategy_version": "v1", "source_batch_id": "exit-batch",
+            "exchange_ts": "2026-12-01T02:30:00+00:00",
             "payload": {
                 "side": "SELL", "execution_leg": "EXIT",
                 "paired_entry_event_id": "entry-1",
@@ -545,12 +549,16 @@ def test_shadow_gate_ignores_unpaired_or_cross_pool_synthetic_exit():
         {
             "event_id": "entry-2", "event_type": "SYNTHETIC_EXECUTION",
             "signal_id": "signal-2", "pool_tier": "LINKAGE_CORE",
+            "strategy_version": "v1", "source_batch_id": "entry-batch",
+            "exchange_ts": "2026-12-01T02:00:00+00:00",
             "payload": {"side": "BUY", "executable": True, "synthetic_price": 100.0,
                        "fee_bps": 2.0, "spread_bps": 10.0, "slippage_bps": 8.0},
         },
         {
             "event_id": "exit-2", "event_type": "SYNTHETIC_EXECUTION",
             "signal_id": "signal-2", "pool_tier": "SPECULATIVE_GAMBLE",
+            "strategy_version": "v1", "source_batch_id": "exit-batch",
+            "exchange_ts": "2026-12-01T02:30:00+00:00",
             "payload": {"side": "SELL", "execution_leg": "EXIT",
                        "paired_entry_event_id": "entry-2", "executable": True,
                        "synthetic_price": 102.0, "fee_bps": 2.0,
