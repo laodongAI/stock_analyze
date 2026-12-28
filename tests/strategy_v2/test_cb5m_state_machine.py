@@ -9,6 +9,8 @@ from backend.strategy_v2.domain.cb5m_state_machine import (
 from backend.strategy_v2.infrastructure.cb5m_state_repository import (
     CB5MStateConflict, SQLiteCB5MStateRepository,
 )
+from backend.strategy_v2.application.cb5m_shadow_service import CB5MShadowService
+
 
 
 
@@ -258,3 +260,34 @@ def test_terminal_candidate_can_only_reenter_with_a_new_valid_accumulation():
     assert reentry.reason_code == "NEW_ACCUMULATION_CYCLE"
     assert reentry.state.breakout_low is None
     assert reentry.state.trigger_bar_index is None
+
+
+
+def test_shadow_service_requires_and_uses_imported_strategy_version(tmp_path):
+    config = _config()
+    config_values = {
+        field: getattr(config, field)
+        for field in config.__dataclass_fields__
+    }
+
+    class FakeStrategyRepository:
+        def find_asset_by_import_identity(self, namespace, strategy_id):
+            assert namespace == "stock_analyze.native"
+            assert strategy_id == "cb5m.accumulation_breakout"
+            return {"asset_id": "asset-1", "status": "active", "strategy_type": "buy"}
+
+        def get_version(self, asset_id, version):
+            assert asset_id == "asset-1"
+            assert version == 1
+            return {"metadata": {"cb5m_config": config_values}, "content_hash": "strategy-hash-v1"}
+
+    repository = SQLiteCB5MStateRepository(str(tmp_path / "strategy_v2.db"))
+    service = CB5MShadowService(repository, FakeStrategyRepository())
+    identity = CB5MState("cb5m.accumulation_breakout", 1, "113712")
+    result = service.advance(identity, observation(
+        1, accumulation=True, platform_high=100.0, platform_low=96.0,
+        invalidation_price=94.0,
+    ))
+    assert result.state.phase is CB5MPhase.WATCH_ACCUMULATION
+    assert result.strategy_content_hash == "strategy-hash-v1"
+    assert result.persisted is True
