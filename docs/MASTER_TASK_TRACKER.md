@@ -2541,3 +2541,51 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - `5b20442a3fd651fdc1d6708f01356d941f7e272f`：前端准入状态展示。
 
 - 准入回归用例进一步补充：Bar 超过420秒标记 `STALE_ALERT`；交易日历返回 CLOSED 时显示 `CLOSED`，不会误报为行情断流。测试仍未运行。提交：`81dfd61160ebd0d88cdb7c67e550373219140ff9`、`e598f29dca4ff4670b019f79fdc639fb25ce1daa`。
+
+
+### CB5M 交易日历与债券—正股 PIT Resolver（2026-12-28）
+
+**源码审计结论：**
+
+1. 交易日历：
+   - `backend/domains/market/trading_calendar.py` 只按 weekday + holidays 判断交易日；日历未加载时仍可能把工作日假日视为交易日。
+   - `backend/infrastructure/market_data/providers/akshare_calendar.py` 只返回交易日期集合，没有日历版本、发布批次、逐日有效日期、特殊休市和 session schedule。
+   - `backend/application/services/trading_calendar_loader.py` 加载失败后仅警告并允许周末回退；此策略只能用于一般业务兼容，不可用于 CB5M 交易准入。
+   - 原有 `is_trading_time` 只返回粗粒度 09:30–11:30 / 13:00–15:00，不能区分集合竞价、午休、收盘竞价、盘后和临时休市。
+2. 债券—正股映射：
+   - `BondStockMappingService` 直接返回 JSON cache hit；`bond_stock_map.json` 是当前值缓存，不包含有效起止日期、记录入库时间、来源版本、映射变更 ID。
+   - `AkShareBondStockMappingProvider` 只读取 `bond_zh_cov_info` 基本信息第一行，输出 stock_code / bond_name，无法重建历史变更。
+   - 现有 V1 历史 profile/event 数据不是已经证明的债券—正股映射 bitemporal ledger；不能仅因存在历史表或当前静态映射就标记 VERIFIED。
+
+**本轮实现：**
+
+- 新增 `backend/strategy_v2/application/cb5m_trading_calendar_resolver.py`：
+  - 要求显式日历版本、证据 ID、发布时间、适用日期、交易日标志及 session 列表。
+  - 验证发布时间不晚于查询时点；验证上海本地有效日期；要求 MORNING_SESSION / LUNCH_BREAK / AFTERNOON_SESSION 语义齐全。
+  - 支持 PRE_OPEN_AUCTION、MORNING_SESSION、LUNCH_BREAK、AFTERNOON_SESSION、CLOSING_AUCTION、AFTER_HOURS 分类；区间重叠或格式不合法返回 UNKNOWN；非交易日返回 HOLIDAY。
+  - 不把 AkShare date-only 结果自动提升为可信日历。
+- 新增 `backend/strategy_v2/application/cb5m_bond_underlying_resolver.py`：
+  - 仅从显式历史仓储 `get_history(bond_code=...)` 读取记录。
+  - 要求 valid_from / valid_to、recorded_at、source_id、source_version、mapping_id、change_id 完整；按上海交易日计算有效期，按 recorded_at 排除查询时点之后才获知的记录。
+  - 无有效记录、过期记录、来源字段缺失或同一最新记录时点出现冲突，均返回 UNKNOWN。
+  - 明确拒绝只有 bond_code / stock_code / bond_name 的静态 JSON cache 形状。
+- Composition Root 已装配两个 Resolver，但 source/history_repository 显式为 None；因此当前生产仍为 UNKNOWN，不会伪造 VERIFIED。
+- Scan Readiness 现在将同一 `as_of` 传入 PIT 映射解析，确保历史时点查询不会使用“当前正股映射”替代。
+- 新增 `tests/strategy_v2/test_cb5m_calendar_and_mapping_resolvers.py`，覆盖日历缺证据、午休/收盘竞价分类、date-only 拒绝、映射来源缺失、PIT + 来源证据通过、静态缓存/过期映射拒绝。并更新原 readiness 测试 mapper 接口以接收 as_of。
+
+**状态与限制：**
+
+- 源码审计：已完成（静态审查）。
+- Resolver 代码：已新增，待本机测试。
+- 生产数据源：未接入。AkShare 当前日历接口与静态 JSON 映射均不满足可信证据契约；不得改成 VERIFIED。
+- 本轮未运行 pytest、npm build、GitHub Actions；未执行 DB DDL/写入/迁移或交易动作。
+- 下一步：先用只读审计确认是否存在带有效期/来源/变更记录的真实映射历史表或原始公告归档；若没有，建立可版本化导入的映射历史文件/仓储方案，并取得有发布版本及 session 证据的交易日历源，再接入生产 Composition Root。
+
+**本批提交：**
+- `c94d231f37e24b0add6c43280af2acde48e863eb`：交易日历 Resolver。
+- `31aa354fc692e57ace441ef8c8a1f0f4b33bfc7f`：债券—正股 PIT Resolver。
+- `348632f6aee4a0033a375ea1628c1948856dfae6`：Resolver 测试。
+- `0ebf539e830e49933835bf6475803eec8e55c432`：Scan Readiness 传递 PIT as_of。
+- `2b035d0b1a6802bc0b661c445a0e5e13dd141d49`：更新 readiness mapper 测试端口。
+- `baa1c44ae7b00ad78a79113dbeeff3173056a4d5`：Composition Root 装配。
+- `c043b750fa7bb4b09af35cdf0713412a28eea68f`、`35d6e1fbfda1b8f90f61d16eb671bee0ccfb0988`：强化 session 语义和上海时区 PIT 日期。
