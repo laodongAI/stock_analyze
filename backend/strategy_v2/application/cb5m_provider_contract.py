@@ -45,6 +45,26 @@ class TrustedCB5MBar:
     volume_period: str
     completed: bool
 
+    def __post_init__(self) -> None:
+        for field in (
+            "symbol", "source_provider", "source_batch_id",
+            "provider_contract_version", "provider_evidence_id",
+            "volume_source", "volume_unit", "volume_mode", "volume_period",
+        ):
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"BAR_{field.upper()}_MISSING")
+        exchange_ts = _utc_timestamp(self.exchange_ts, "exchange_ts")
+        ingested_ts = _utc_timestamp(self.ingested_ts, "ingested_ts")
+        if ingested_ts < exchange_ts:
+            raise ValueError("INGEST_BEFORE_EXCHANGE_EVENT")
+        if self.completed is not True:
+            raise ValueError("BAR_INCOMPLETE")
+        for field in ("open", "high", "low", "close", "volume"):
+            value = getattr(self, field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"BAR_{field.upper()}_INVALID")
+
     @classmethod
     def from_mapping(cls, row: Mapping[str, Any]) -> "TrustedCB5MBar":
         if row.get("time_semantics") != "EXCHANGE_EVENT":
