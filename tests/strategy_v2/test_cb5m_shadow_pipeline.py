@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -155,3 +155,70 @@ def test_shadow_ledger_idempotency_includes_pool_and_batch_identity(tmp_path):
             pool_tier="SPECULATIVE_GAMBLE", strategy_version="v1",
             source_batch_id="batch-1", payload={"reason": "same"},
         )
+
+
+def _trusted_feature_inputs():
+    from backend.strategy_v2.domain.cb5m_state_machine import CB5MConfig
+
+    now = datetime(2026, 12, 28, 2, 0, 30, tzinfo=timezone.utc)
+    bars = []
+    for index in range(24):
+        stamp = now.replace(second=0, microsecond=0) - timedelta(minutes=5 * (23 - index))
+        bars.append({
+            "exchange_ts": stamp.isoformat(),
+            "ingested_ts": (stamp + timedelta(seconds=2)).isoformat(),
+            "source_provider": "eastmoney_push2his",
+            "source_batch_id": "batch-cb5m-1",
+            "time_semantics": "EXCHANGE_EVENT",
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 1000.0, "completed": True,
+            "volume_source": "eastmoney_push2his", "volume_unit": "手",
+            "volume_mode": "per_bar", "volume_period": "5",
+        })
+    stock = [{
+        "exchange_ts": bars[-1]["exchange_ts"],
+        "ingested_ts": bars[-1]["ingested_ts"],
+        "source_provider": "eastmoney_push2his",
+        "source_batch_id": "stock-batch-1",
+        "time_semantics": "EXCHANGE_EVENT",
+        "open": 100.0, "close": 100.5, "completed": True,
+    }]
+    config = CB5MConfig.from_mapping({
+        "accumulation_window_bars": 24, "accumulation_max_bars": 48,
+        "accumulation_max_range_pct": 0.06, "ma_compression_max_pct": 0.015,
+        "volume_contraction_max_ratio": 0.80, "breakout_volume_min_ratio": 1.5,
+        "breakout_max_bars": 3, "pullback_max_bars": 3,
+        "pullback_tolerance_pct": 0.01, "trigger_max_bars": 3,
+        "require_retest": True, "require_stock_confirmation": True,
+        "stop_on_breakout_low": True, "opening_noise_bars": 1,
+        "new_trigger_cutoff_local": "14:45",
+    })
+    return now, bars, stock, config
+
+
+def test_feature_evaluator_blocks_near_call_threshold_even_in_speculative_pool():
+    now, bars, stock, config = _trusted_feature_inputs()
+    result = evaluate_cb5m_features(
+        bond_bars=bars, stock_bars=stock, underlying_code="600000",
+        session_state="MORNING_SESSION", calendar_verified=True,
+        risk_assessment={"status": "PASS", "assessment_id": "risk-1"},
+        now_utc=now, strategy_config=config, pool_tier="SPECULATIVE_GAMBLE",
+        premium_pct=75.0, st_or_delist_risk=False,
+        call_status="CALL_NEAR_THRESHOLD", liquidity_gate="PASS",
+    )
+    assert result.observation.risk_gate is GateStatus.BLOCKED
+    assert "CALL_RISK" in result.blocked_reasons
+
+
+def test_feature_evaluator_blocks_thin_liquidity_in_speculative_pool():
+    now, bars, stock, config = _trusted_feature_inputs()
+    result = evaluate_cb5m_features(
+        bond_bars=bars, stock_bars=stock, underlying_code="600000",
+        session_state="MORNING_SESSION", calendar_verified=True,
+        risk_assessment={"status": "PASS", "assessment_id": "risk-1"},
+        now_utc=now, strategy_config=config, pool_tier="SPECULATIVE_GAMBLE",
+        premium_pct=75.0, st_or_delist_risk=False,
+        call_status="CLEAR", liquidity_gate="WARN_THIN",
+    )
+    assert result.observation.risk_gate is GateStatus.BLOCKED
+    assert "LIQUIDITY_BLOCKED" in result.blocked_reasons
