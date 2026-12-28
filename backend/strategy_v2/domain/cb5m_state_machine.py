@@ -218,8 +218,10 @@ def advance_cb5m_state(
                                  breakout_high=observation.high, breakout_low=observation.low,
                                  reason_code="BREAKOUT_CANDIDATE_ACCEPTED")
             return CB5MTransition(next_state, True, "ADVANCED", "BREAKOUT_CANDIDATE_ACCEPTED")
-        next_state = _cursor(state, observation, reason_code="WAITING_BREAKOUT")
-        return CB5MTransition(next_state, next_state != state, "NOOP", "WAITING_BREAKOUT")
+        reason = "BREAKOUT_CONDITION_UNKNOWN" if observation.breakout is None else "WAITING_BREAKOUT"
+        next_state = _cursor(state, observation, reason_code=reason)
+        decision = "UNKNOWN" if observation.breakout is None else "NOOP"
+        return CB5MTransition(next_state, next_state != state, decision, reason)
 
     if phase is CB5MPhase.BREAKOUT_CANDIDATE:
         if elapsed > config.breakout_max_bars:
@@ -231,8 +233,10 @@ def advance_cb5m_state(
                                  entered_bar_index=observation.bar_index,
                                  reason_code="BREAKOUT_CONTINUED")
             return CB5MTransition(next_state, True, "ADVANCED", "BREAKOUT_CONTINUED")
-        next_state = _cursor(state, observation, reason_code="WAITING_BREAKOUT_CONTINUATION")
-        return CB5MTransition(next_state, next_state != state, "NOOP", "WAITING_BREAKOUT_CONTINUATION")
+        reason = "BREAKOUT_CONTINUATION_UNKNOWN" if observation.continuation is None else "WAITING_BREAKOUT_CONTINUATION"
+        next_state = _cursor(state, observation, reason_code=reason)
+        decision = "UNKNOWN" if observation.continuation is None else "NOOP"
+        return CB5MTransition(next_state, next_state != state, decision, reason)
 
     if phase is CB5MPhase.PULLBACK_WAIT:
         if elapsed > config.pullback_max_bars:
