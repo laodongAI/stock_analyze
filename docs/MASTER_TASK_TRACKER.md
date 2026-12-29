@@ -2754,7 +2754,7 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - [x] 在原 `RiskAdmissionLabView.vue` 的全市场工作区增加行情健康条，不新建工作台或改变既有路由。
 - [x] 展示现有健康接口返回的组件状态、最近同步落库时间、尝试时间、连续失败等字段。
 - [x] 对当前接口尚未提供的全市场逐券覆盖率、正股映射覆盖率、交易所事件时间/完成Bar时间明确显示 UNKNOWN；不将缺失数据推断为健康。
-- [x] 修正 `get_market_data_health()` 装配：`market_tick.last_ts` 是本地行情同步落库时间，不再填入 `last_bar_timestamp`。
+- [x] 修正 `get_market_data_health()` 装配及 `MarketDataHealthRegistry.set_runtime_state()`：`market_tick.last_ts` 仅作为最近同步落库/接收时间，不再回填 `last_bar_timestamp`；未提供经核验的 Bar 时间时保持 UNKNOWN。
 - [ ] 补齐 market_sync 每轮 attempt/success/failure 观测，区分本轮请求、缓存/降级返回和真实网络成功；当前健康诊断事件注册表尚未接入 market_sync。
 - [ ] 建立全市场覆盖报告：universe总数、有效tick数、缺失代码、价格无效数、正股代码缺失数、正股报价缺失数、样本批次时间与批次ID。
 - [ ] 核对 market_tick、minute_bar 的时间语义和完成状态；不得将同步落库时间当作交易所事件时间。
