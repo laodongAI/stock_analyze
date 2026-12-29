@@ -315,7 +315,6 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
       :title="'T+0 风险证据接口失败，当前卡片按 UNKNOWN 展示：' + riskCardsError + '。不得把旧数据视为最新快照。'" />
     <div class="risk-cards-grid">
       <T0SellRiskCard :card="riskCards?.t0_sell_risk" />
-      <EntryGate15mCard :gate="riskCards?.entry_gate_15m" />
     </div>
     <el-alert v-if="report?.ledger_type==='live_account'" type="warning" :closable="false"
       title="券商快照账户：本页只核验已同步的资金、持仓和可获得的委托证据；在途委托、保护单或客户端状态未知时必须人工核实。本页不提供实盘准入。" />
