@@ -6,6 +6,7 @@ import EntryGate15mCard from "@/components/EntryGate15mCard.vue";
 import PriceStructure from "@/components/PriceStructure.vue";
 import AllMarketBondScanner from "@/components/AllMarketBondScanner.vue";
 import RiskAdvisorView from "@/views/RiskAdvisorView.vue";
+import MarketDataHealthStrip from "@/components/MarketDataHealthStrip.vue";
 const route=useRoute(),initialCode=computed(()=>String(route.query.code||""));
 const activeWorkspace=ref<"market"|"exit"|"gate">("market");
 const chart=ref<InstanceType<typeof PriceStructure>>(),activeCode=ref(initialCode.value),activePeriod=ref<"5"|"15">("5"),chartExpanded=ref(false);
@@ -22,6 +23,7 @@ watch(initialCode,async code=>{if(!code)return;activeCode.value=code;chartExpand
 </nav>
 
 <template v-if="activeWorkspace==='market'">
+<MarketDataHealthStrip/>
 <section class="lab-panel scanner-panel"><div class="panel-heading"><div><span>01</span><h2>全市场可转债观察池</h2></div><small>现有候选 API · 尚非后台实时扫描</small></div><AllMarketBondScanner @select="selectCandidate"/></section>
 <section class="rule-stage-grid">
 <article class="rule-stage"><header><b>基础过滤 · 先排雷</b><span>PRE-FILTER</span></header><p>价格分层：低价 80–150 元、常规联动 110–260 元；超低价 30–50 元单独高风险观察。</p><p>成交额大于 3000 万、剩余规模不超过 20 亿；核验强赎公告、停牌/跌停、溢价率和流动性。</p><p>联动型要求正股走强；高溢价妖债独立分层，不与稳健联动池混合。</p><small>当前 API 未返回完整排雷字段，未提供的条件不得显示通过。</small></article>
