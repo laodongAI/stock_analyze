@@ -382,7 +382,7 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
           当前来源：{{ healthSelected.active_source || healthSelected.provider_id || '未知' }}</p>
         <p>最后尝试：{{ displayTime(healthSelected.last_attempt_at) }} · 最后成功：{{ displayTime(healthSelected.last_success_at) }}</p>
         <p>最近 Bar：{{ displayTime(healthSelected.last_bar_timestamp) }} · 数据质量：{{ healthSelected.quality_status }}</p>
-        <p>降级源：{{ healthSelected.fallback_used ? '是' : '否' }} · 连续失败：{{ healthSelected.consecutive_failures }}</p>
+        <p>降级源：{{ healthSelected.fallback_used == null ? '未知' : healthSelected.fallback_used ? '是' : '否' }} · 连续失败：{{ healthSelected.consecutive_failures }}</p>
         <el-divider content-position="left">采集与异常记录（{{ healthTotal }}）</el-divider>
         <el-skeleton v-if="healthBusy" animated :rows="4" />
         <el-alert v-else-if="diagnosticsError" :title="diagnosticsError" type="warning" :closable="false" />
