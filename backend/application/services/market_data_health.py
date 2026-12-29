@@ -55,7 +55,7 @@ class MarketDataHealthRegistry:
     def record_attempt(
         self, component_id: str, *, provider_id: str | None, success: bool,
         started_at: float, bar_timestamp=None, received_at: str | None = None,
-        fallback_used: bool = False, quality_status: str = "unknown",
+        fallback_used: bool | None = None, quality_status: str = "unknown",
         error: BaseException | str | None = None, correlation_id: str | None = None,
         source_revision: str | None = None,
     ) -> str:
@@ -72,7 +72,7 @@ class MarketDataHealthRegistry:
             state["provider_id"] = provider_id
             state["active_source"] = provider_id if success else state["active_source"]
             state["latency_ms"] = round(latency, 2)
-            state["fallback_used"] = bool(fallback_used)
+            state["fallback_used"] = None if fallback_used is None else bool(fallback_used)
             state["quality_status"] = quality_status
             state["last_error"] = error_text
             if bar_timestamp is not None:
@@ -103,7 +103,7 @@ class MarketDataHealthRegistry:
                 "event_id": uuid4().hex, "component_id": component_id,
                 "occurred_at": now, "level": ("WARNING" if fallback_used else "INFO") if success else "ERROR",
                 "success": bool(success), "provider_id": provider_id,
-                "fallback_used": bool(fallback_used), "latency_ms": round(latency, 2),
+                "fallback_used": None if fallback_used is None else bool(fallback_used), "latency_ms": round(latency, 2),
                 "bar_timestamp": str(bar_timestamp) if bar_timestamp is not None else None,
                 "source_revision": source_revision,
                 "error_code": type(error).__name__ if isinstance(error, BaseException) else ("PROVIDER_ERROR" if error else None),
