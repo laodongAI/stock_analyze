@@ -14,7 +14,7 @@ async function selectCandidate(code:string,period:"5"|"15"){activeCode.value=cod
 watch(initialCode,async code=>{if(!code)return;activeCode.value=code;chartExpanded.value=true;await nextTick();chart.value?.select(code,"bond",false)},{immediate:true});
 </script>
 <template><main class="admission-lab">
-<header class="lab-heading"><div><div class="eyebrow">RISK WORKSPACE / ALL-MARKET SCANNER</div><h1>准入与门禁实验</h1><p>全市场候选优先；选中标的联动 15m 契约与 K 线。买入仅提供预览，真实委托未授权。</p></div><div class="lab-state"><i></i> SHADOW ONLY <b>只读</b></div></header>
+<header class="lab-heading"><div><div class="eyebrow">RISK WORKSPACE / ALL-MARKET SCANNER</div><h1>准入与门禁实验</h1><p>全市场机会观察与持仓风险保护；买入、卖出自动执行均关闭。</p></div><div class="lab-state"><i></i> SHADOW ONLY <b>只读</b></div></header>
 <section class="lab-banner"><strong>影子准入实验 · 全市场候选扫描与过滤</strong><span>缺证不评分；NOT_WIRED / UNKNOWN / PARTIAL 不得解释为审批通过。</span></section>
 <nav class="workspace-tabs" aria-label="准入与门禁实验工作区">
 <button :class="{active:activeWorkspace==='market'}" @click="activeWorkspace='market'"><b>01</b><span>全市场蓄势 / 起爆</span><small>机会发现</small></button>
