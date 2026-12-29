@@ -65,6 +65,27 @@ def set_quote_interval(seconds: int) -> dict:
     return {"ok": True, "interval": seconds, "msg": f"行情同步周期已设为 {seconds} 秒，已触发全量同步"}
 
 
+def _record_market_tick_health(started: float, *, success: bool, error=None,
+                               received_at: str | None = None) -> None:
+    """Record process-local sync attempt evidence without claiming provider or bar identity."""
+    try:
+        from application.services.market_data_health import market_data_health
+
+        market_data_health.record_attempt(
+            "market_tick",
+            provider_id="comparison_provider_chain_unresolved",
+            success=success,
+            started_at=started,
+            received_at=received_at,
+            fallback_used=None,
+            quality_status="unverified",
+            error=error,
+        )
+    except Exception:
+        # Health instrumentation must never stop or alter the quote-sync worker.
+        log.exception("记录 market_tick 健康状态失败")
+
+
 class MarketTickSync:
     """全市场 tick 同步器（进程内单例，start() 幂等）。"""
 
@@ -114,14 +135,29 @@ class MarketTickSync:
     @timed("market.sync_once")
     def sync_once(self) -> int:
         """拉一轮全市场行情并追加落库（写穿 TTL 缓存）。返回落库行数。"""
-        df = fetch_comparison(force=True)
-        age = comparison_last_ok_age()
-        if age is None or age > STALE_SKIP_SEC:
-            # 降级副本：本轮结果与上轮同源，追加只会制造重复时间戳的旧数据
-            log.warning("比价表 %.0fs 无真实网络成功，本轮跳过 tick 落库（降级副本不追加）",
-                        age or -1)
-            return 0
-        return self._persist_tick(df)
+        started = time.monotonic()
+        try:
+            df = fetch_comparison(force=True)
+            age = comparison_last_ok_age()
+            if age is None or age > STALE_SKIP_SEC:
+                # 降级副本：本轮结果与上轮同源，追加只会制造重复时间戳的旧数据
+                _record_market_tick_health(
+                    started, success=False, error="SOURCE_RESULT_STALE_OR_UNVERIFIED")
+                log.warning("比价表 %.0fs 无真实网络成功，本轮跳过 tick 落库（降级副本不追加）",
+                            age or -1)
+                return 0
+            rows = self._persist_tick(df)
+            if rows <= 0:
+                _record_market_tick_health(
+                    started, success=False, error="MARKET_TICK_PERSIST_RETURNED_ZERO")
+                return 0
+            _record_market_tick_health(
+                started, success=True,
+                received_at=datetime.now().astimezone().isoformat(timespec="seconds"))
+            return rows
+        except Exception as exc:
+            _record_market_tick_health(started, success=False, error=exc)
+            raise
 
     def _persist_tick(self, df) -> int:
         n = store.append_market_tick(df)
