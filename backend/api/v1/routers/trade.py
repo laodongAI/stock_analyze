@@ -33,7 +33,7 @@ def set_mode(body: dict = Body(...)):
     try:
         manager.set_mode(mode)
         return {"ok": True, "mode": str(manager.mode)}
-    except ValueError as e:
+    except (ValueError, PermissionError) as e:
         return err(e)
 
 

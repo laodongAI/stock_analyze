@@ -27,6 +27,7 @@ from .bonds import comparison_last_ok_age, fetch_comparison
 from .bond_trading_rules import validate_quantity
 from .bond_lifecycle import load_bond_lifecycle
 from .log import get_logger
+from .execution_authorization import require_live_submission, authorization_snapshot
 
 log = get_logger("trading")
 
@@ -728,9 +729,12 @@ class TradeManager:
             mode: 目标模式字符串；内部规范化为 TradeMode 枚举。
         """
         try:
-            self.mode = TradeMode(mode)
+            target = TradeMode(mode)
         except ValueError as exc:
             raise ValueError("非法模式") from exc
+        if target is TradeMode.LIVE:
+            require_live_submission()
+        self.mode = target
 
     def set_stoploss(self, enabled: bool, pct: float):
         if not 0.1 <= pct <= 30:
@@ -803,6 +807,8 @@ class TradeManager:
             expect_price: 用户在确认框看到的预估价格；传入时启用滑点保护，
                 现价相对它偏离超过 max_slippage_pct 直接拒单（A3.3）。
         """
+        if self.mode == "live":
+            require_live_submission()
         if side not in (OrderSide.BUY, OrderSide.SELL):
             raise ValueError("非法买卖方向")
         if not re.fullmatch(r"\d{6}", code):
@@ -1276,6 +1282,7 @@ class TradeManager:
             terms_ok = False
         inst = singleton.instance_info()
         return {"connected": connected, "login_state": state, "mode": str(self.mode),
+                "execution_authorization": authorization_snapshot(),
                 "stoploss_enabled": self.stoploss_enabled, "stoploss_pct": self.stoploss_pct,
                 "monitor_error": self.monitor_error, "trading": store.is_trading_time(),
                 "pending_count": pending_count, "terms_ready": terms_ok,

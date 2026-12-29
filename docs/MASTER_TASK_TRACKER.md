@@ -2708,3 +2708,16 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - [ ] 完成主巡检页持仓与 T+0 风险同源合并、P0/P1 证据抽屉及时间语义分层。
 - 安全边界：不调用 scan/advance 等可能追加 Shadow Ledger 证据的端点；不接交易 API。四个安全开关保持 false。
 - 本轮未运行 pytest、npm build 或 GitHub Actions；等待用户 Windows 本机验证。
+
+
+### 真实委托链路 P0-0：统一执行授权硬门禁（2026-12-29）
+
+- [x] 新增 `backend/stock_analysis/execution_authorization.py`：四个执行开关采用 fail-closed 环境配置读取；未显式设置时全部 false，不提供默认授权或自动启用逻辑。
+- [x] 人工发起的实盘委托必须同时满足 `EXECUTION_AUTHORIZED=true` 与 `ORDER_SUBMISSION=true`；策略信号发起的委托还必须满足 `FEATURE_EVALUATION_WIRED=true` 与 `LIVE_SIGNAL_ELIGIBLE=true`。
+- [x] `TradeManager.set_mode("live")` 与 `TradeManager.place_order(...)` 两处均在真实交易动作前执行授权检查，避免只保护 HTTP 路由而被内部调用绕过。
+- [x] `GET /api/trade/status` 增加有效授权状态与阻断原因；切换 live 被拒绝时返回业务错误。
+- [x] 新增授权 Guard 单元测试：默认关闭、人工委托双开关、策略信号四开关。
+- [ ] 用户本机执行新增授权测试及交易路由相关回归；本轮助手未运行 pytest、build 或 Actions。
+- [ ] 后续 P0：持久化 Order Intent/幂等键、订单事件状态机、券商委托 ID 映射、部分成交/撤单/UNKNOWN 恢复；本次尚未实现这些能力。
+- 安全限制：四个开关保持 false；没有启用 live 模式、没有调用券商客户端、没有下单、没有数据库写入或 DDL。
+- 配置名（部署环境变量）：`FEATURE_EVALUATION_WIRED`、`LIVE_SIGNAL_ELIGIBLE`、`EXECUTION_AUTHORIZED`、`ORDER_SUBMISSION`。不设置或设置为非 true 值均视为 false。
