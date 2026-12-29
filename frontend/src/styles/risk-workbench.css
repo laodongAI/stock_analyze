@@ -1,0 +1,22 @@
+/* Risk-only dark workstation theme, based on the approved reference image. */
+html.risk-workbench,html.risk-workbench body{background:#0b111c;color:#cbd5e1;color-scheme:dark}
+html.risk-workbench body{--el-bg-color:#111b2a;--el-bg-color-page:#0b111c;--el-bg-color-overlay:#172235;--el-text-color-primary:#e5edf8;--el-text-color-regular:#bdc8d8;--el-text-color-secondary:#8190a6;--el-border-color:#2b3a50;--el-border-color-light:#25344a;--el-border-color-lighter:#202e42;--el-fill-color:#1a2940;--el-fill-color-light:#172438;--el-fill-color-lighter:#1d2b40;--el-fill-color-blank:#111b2a;--el-color-primary:#4d8dff;--el-color-success:#37b987;--el-color-warning:#e3ad55;--el-color-danger:#e46d76}
+html.risk-workbench #app,html.risk-workbench .app-body,html.risk-workbench .app-main{background:#0b111c}
+html.risk-workbench .app-sidebar{background:#0d1725;border-right:1px solid #26364c}
+html.risk-workbench .brand{color:#e4edf9}
+html.risk-workbench .app-menu{background:transparent;border-right:0}
+html.risk-workbench .app-menu .el-menu-item,html.risk-workbench .app-menu .el-sub-menu__title{color:#9eacc0}
+html.risk-workbench .app-menu .el-menu-item:hover,html.risk-workbench .app-menu .el-sub-menu__title:hover{background:#1b2a40;color:#e5edf8}
+html.risk-workbench .app-menu .el-menu-item.is-active{color:#78aaff;background:#1b3150;border-left:2px solid #4d8dff}
+html.risk-workbench .advisor,html.risk-workbench .admission-lab{color:#cbd5e1}
+html.risk-workbench .advisor .panel,html.risk-workbench .advisor .risk-card,html.risk-workbench .advisor .cb5m-gate-slot,html.risk-workbench .advisor .position,html.risk-workbench .admission-lab .lab-panel{background:#111b2a;border-color:#2b3a50}
+html.risk-workbench .advisor .account-line,html.risk-workbench .advisor .dimension-grid>article{background:#152237}
+html.risk-workbench .advisor table th{background:#172438;color:#9eacc0}
+html.risk-workbench .advisor table td,html.risk-workbench .advisor table th{border-color:#2b3a50}
+html.risk-workbench .advisor .readonly-boundary{background:#172438;border:1px solid #30425c}
+html.risk-workbench .el-drawer,html.risk-workbench .el-dialog{background:#111b2a;color:#dce6f4}
+html.risk-workbench .el-drawer__header{color:#e5edf8;border-bottom:1px solid #2b3a50;padding-bottom:14px}
+html.risk-workbench .el-overlay{background:#050a12b8}
+html.risk-workbench .app-menu .el-sub-menu .el-menu{background:#0e1928}
+html.risk-workbench .advisor header{background:#0b111c}
+@media(max-width:1320px){html.risk-workbench .risk-sidebar.expanded{background:#0d1725}}
