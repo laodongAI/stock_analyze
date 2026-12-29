@@ -1230,8 +1230,9 @@ def get_market_data_health():
     market_data_health.set_runtime_state(
         "market_tick",
         running=bool(status.get("thread_alive")),
+        # last_ts is the local market_tick persistence timestamp, not an exchange
+        # event or completed-bar timestamp. Keep last_bar_timestamp UNKNOWN.
         last_success_at=status.get("last_ts"),
-        last_bar_timestamp=status.get("last_ts"),
         error=status.get("error"),
         provider_id="market_tick_sync",
     )
