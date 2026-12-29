@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { displayTime, get15mEntryGate, type EntryGate15mDTO } from "@/api/risk";
 
-const props = defineProps<{ gate?: EntryGate15mDTO }>();
-const code = ref("");
+const props = defineProps<{ gate?: EntryGate15mDTO; initialCode?: string }>();
+const code = ref(props.initialCode || "");
+watch(() => props.initialCode, value => { if (value && /^\d{6}$/.test(value)) code.value = value; });
 const fetchedGate = ref<EntryGate15mDTO>();
 const loading = ref(false);
 const error = ref("");
