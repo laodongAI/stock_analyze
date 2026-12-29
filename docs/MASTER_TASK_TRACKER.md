@@ -2747,3 +2747,18 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - 说明：本次仅做原页面的信息架构和展示边界调整；尚未实现后台实时扫描、蓄势/起爆状态机或新增卖出预警计算。未运行构建、pytest 或 Actions。
 - 安全：四个执行开关保持 false；无订单调用、无自动买卖、无数据库写入/DDL、无券商交互。
 - 更正：此前误创建的独立 `RiskTradingWorkbenchView.vue` 已删除；原 `/risk` 与 `/risk/admission` 路由均已恢复为基线定义，不增加第二套风控工作台。
+
+
+### 阶段1：行情覆盖与时间语义（2026-12-29）
+
+- [x] 在原 `RiskAdmissionLabView.vue` 的全市场工作区增加行情健康条，不新建工作台或改变既有路由。
+- [x] 展示现有健康接口返回的组件状态、最近同步落库时间、尝试时间、连续失败等字段。
+- [x] 对当前接口尚未提供的全市场逐券覆盖率、正股映射覆盖率、交易所事件时间/完成Bar时间明确显示 UNKNOWN；不将缺失数据推断为健康。
+- [x] 修正 `get_market_data_health()` 装配：`market_tick.last_ts` 是本地行情同步落库时间，不再填入 `last_bar_timestamp`。
+- [ ] 补齐 market_sync 每轮 attempt/success/failure 观测，区分本轮请求、缓存/降级返回和真实网络成功；当前健康诊断事件注册表尚未接入 market_sync。
+- [ ] 建立全市场覆盖报告：universe总数、有效tick数、缺失代码、价格无效数、正股代码缺失数、正股报价缺失数、样本批次时间与批次ID。
+- [ ] 核对 market_tick、minute_bar 的时间语义和完成状态；不得将同步落库时间当作交易所事件时间。
+- [ ] 建立正股映射与报价对齐审计：债券代码→stock_code映射覆盖率、重复/冲突映射、正股样本时间差、停牌/异常状态。
+- [ ] 本机验收：`npm run build`；浏览器核对行情健康区状态、错误/UNKNOWN呈现；只读 GET 健康接口与 diagnostics，不调用候选扫描或 Shadow scan。
+- 说明：`risk_candidates.candidates()` 当前按 universe 全量循环，取最新 market_tick 并逐券计算突破候选；当前不是后台快照服务。其结果不能代表蓄势状态或全市场实时覆盖达标。
+- 安全：无业务数据库写入/DDL、无券商调用、无订单、无 Shadow scan；四个执行开关继续 false。本轮未运行构建、pytest 或 Actions。
