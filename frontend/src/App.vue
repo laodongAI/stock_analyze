@@ -122,7 +122,7 @@ onUnmounted(() => {
     <button class="risk-nav" aria-label="工作台导航" :aria-expanded="navOpen" @click="navOpen=!navOpen">☰</button>
     <button v-if="navOpen" class="risk-backdrop" aria-label="关闭导航" @click="navOpen=false"/>
   </template>
-  <aside class="app-sidebar" :class="{'risk-sidebar':route.path==='/risk',expanded:navOpen}" @keydown.esc="navOpen=false">
+  <aside class="app-sidebar" :class="{'risk-sidebar':route.path.startsWith('/risk'),expanded:navOpen}" @keydown.esc="navOpen=false">
     <div class="brand">可转债交易工作台</div>
     <div class="sidebar-caption">交易</div>
     <el-menu :default-active="activePath" :default-openeds="openMenus" class="app-menu" @select="switchTab">
