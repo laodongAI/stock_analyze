@@ -133,7 +133,11 @@ class MarketDataHealthRegistry:
                 except ValueError:
                     pass
                 state["last_success_at"] = stamp
-                state["last_bar_timestamp"] = str(last_bar_timestamp or last_success_at)
+                # Runtime sync/persistence timestamps are not exchange event or
+                # completed-bar timestamps. Only set this field when a caller
+                # supplies an independently verified bar timestamp.
+                if last_bar_timestamp is not None:
+                    state["last_bar_timestamp"] = str(last_bar_timestamp)
                 state["last_received_at"] = stamp
             if error:
                 state["status"] = "FAILED"
