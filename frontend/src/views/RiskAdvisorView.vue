@@ -8,9 +8,7 @@ import { useRoute } from "vue-router";
 import PriceStructure from "@/components/PriceStructure.vue";
 import { Refresh, FirstAidKit } from "@element-plus/icons-vue";
 import RiskTrial from "@/components/RiskTrial.vue";
-import CB5MGateSlot from "@/components/CB5MGateSlot.vue";
 import T0SellRiskCard from "@/components/T0SellRiskCard.vue";
-import EntryGate15mCard from "@/components/EntryGate15mCard.vue";
 import { amount, assessAccount, displayTime, ledgerNames, listAccounts,
   getMarketDataHealth, getMarketDataDiagnostics,
   type Account, type Intent, type RiskReport, type MarketHealthSnapshot,
@@ -313,7 +311,6 @@ onUnmounted(()=>{ window.removeEventListener("keydown",switchKey); sequence++; w
     </header>
     <el-alert class="readonly-boundary" type="info" :closable="false" show-icon
       title="只读风险诊断：本页不控制下单、不暂停策略，也不发放交易准入。诊断阻断不代表交易入口已拦截；实际执行权限须以各交易入口的校验结果为准。" />
-    <CB5MGateSlot />
     <el-alert v-if="riskCardsError" type="warning" :closable="false"
       :title="'T+0 风险证据接口失败，当前卡片按 UNKNOWN 展示：' + riskCardsError + '。不得把旧数据视为最新快照。'" />
     <div class="risk-cards-grid">
