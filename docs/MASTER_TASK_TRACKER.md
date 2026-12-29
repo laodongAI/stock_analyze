@@ -2755,7 +2755,7 @@ E. 先让用户本机运行新增定向测试，修复后再跑本地 store.db �
 - [x] 展示现有健康接口返回的组件状态、最近同步落库时间、尝试时间、连续失败等字段。
 - [x] 对当前接口尚未提供的全市场逐券覆盖率、正股映射覆盖率、交易所事件时间/完成Bar时间明确显示 UNKNOWN；不将缺失数据推断为健康。
 - [x] 修正 `get_market_data_health()` 装配及 `MarketDataHealthRegistry.set_runtime_state()`：`market_tick.last_ts` 仅作为最近同步落库/接收时间，不再回填 `last_bar_timestamp`；未提供经核验的 Bar 时间时保持 UNKNOWN。
-- [ ] 补齐 market_sync 每轮 attempt/success/failure 观测，区分本轮请求、缓存/降级返回和真实网络成功；当前健康诊断事件注册表尚未接入 market_sync。
+- [x] 将 market_sync 每轮 attempt/success/failure 接入进程内健康诊断事件注册表；新鲜结果成功落库记 success，过期/未确认来源或零行落库记失败，异常记失败后继续向上抛出。Provider 链实际来源和 fallback_used 仍保持 UNKNOWN，不伪造东财/新浪/腾讯归属。\n- [ ] 将健康诊断事件历史持久化并增加稳定 batch_id；当前事件注册表仍是进程内有界队列，重启后不保留。
 - [ ] 建立全市场覆盖报告：universe总数、有效tick数、缺失代码、价格无效数、正股代码缺失数、正股报价缺失数、样本批次时间与批次ID。
 - [ ] 核对 market_tick、minute_bar 的时间语义和完成状态；不得将同步落库时间当作交易所事件时间。
 - [ ] 建立正股映射与报价对齐审计：债券代码→stock_code映射覆盖率、重复/冲突映射、正股样本时间差、停牌/异常状态。
