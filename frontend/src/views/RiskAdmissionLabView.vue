@@ -11,13 +11,14 @@ async function selectCandidate(code:string,period:"5"|"15"){activeCode.value=cod
 watch(initialCode,async code=>{if(!code)return;activeCode.value=code;chartExpanded.value=true;await nextTick();chart.value?.select(code,"bond",false)},{immediate:true});
 </script>
 <template><main class="admission-lab">
-<header class="lab-heading"><div><div class="eyebrow">RISK WORKSPACE / ALL-MARKET SCANNER</div><h1>准入与门禁实验</h1><p>全市场候选扫描、影子门禁与买入契约证据；只读观察，不产生交易授权。</p></div><div class="lab-state"><i></i> SHADOW ONLY <b>只读</b></div></header>
+<header class="lab-heading"><div><div class="eyebrow">RISK WORKSPACE / ALL-MARKET SCANNER</div><h1>准入与门禁实验</h1><p>全市场候选优先；选中标的联动 15m 契约与 K 线。买入仅提供预览，真实委托未授权。</p></div><div class="lab-state"><i></i> SHADOW ONLY <b>只读</b></div></header>
 <section class="lab-banner"><strong>影子准入实验 · 全市场候选扫描与过滤</strong><span>缺证不评分；NOT_WIRED / UNKNOWN / PARTIAL 不得解释为审批通过。</span></section>
-<div class="gate-grid">
+<section class="lab-panel scanner-panel"><div class="panel-heading"><div><span>03</span><h2>全市场可转债扫描池</h2></div><small>All-Market Bond Scanner · 本地快照</small></div><AllMarketBondScanner @select="selectCandidate"/></section>
+ <div class="gate-grid">
 <section class="lab-panel gate-panel"><div class="panel-heading"><div><span>01</span><h2>CB5M 风控门禁（影子准入）</h2></div><small>两池隔离 · Shadow only</small></div><CB5MGateSlot/></section>
 <section class="lab-panel gate-panel"><div class="panel-heading"><div><span>02</span><h2>15m 买入准入契约成熟度</h2></div><small>15M_FEATURE_GATE_NOT_CONNECTED</small></div><EntryGate15mCard :initial-code="activeCode"/></section>
 </div>
-<section class="lab-panel scanner-panel"><div class="panel-heading"><div><span>03</span><h2>全市场可转债扫描池</h2></div><small>All-Market Bond Scanner · 本地快照</small></div><AllMarketBondScanner @select="selectCandidate"/></section>
+
 <section class="lab-panel chart-panel"><details :open="chartExpanded" @toggle="chartExpanded=($event.target as HTMLDetailsElement).open">
 <summary><div><span>04</span><b>交易员视角 · 行情与做 T 预览（折叠）</b><small>{{activeCode?activeCode+" · "+activePeriod+"m 候选联动":"选择扫描标的后展开"}}</small></div><span class="chevron">⌄</span></summary>
 <div class="chart-content"><PriceStructure ref="chart" :initial="activeCode" :manual="false"/><footer>图表只用于行情结构观察；候选触发、支撑阻力和做 T 推演不代表成交事实、交易建议或执行授权。</footer></div></details></section>
